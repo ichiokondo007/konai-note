@@ -102,6 +102,7 @@ const STEPS = {
       'same/return.md': 'one\rtwo\n\nthree\n',
       'README.md': NOTE,
       'windows.md': '\uFEFF---\r\ntitle: a\r\n---\r\n# 見出し\r\n\r\n本文\r\n',
+      'mixed.md': 'one\r\n\r\ntwo\n\nthree\r\n',
       'return.md': 'one\rtwo\n\nthree\n',
       'long.md': `${lines(80, (i) => `${i} 行目`).join('\n\n')}\n`,
       // 6 in the text, one of them half bold, and 300 in code, most of it far below what is drawn.

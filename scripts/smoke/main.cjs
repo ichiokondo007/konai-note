@@ -156,9 +156,9 @@ async function until(get, test, tries = 50) {
 }
 
 /** `expected` against what `get` gives, once it is so or the time is up. */
-async function expectSoon(name, get, expected) {
+async function expectSoon(name, get, expected, tries) {
   const want = JSON.stringify(expected);
-  const got = await until(async () => JSON.stringify(await get()), (v) => v === want);
+  const got = await until(async () => JSON.stringify(await get()), (v) => v === want, tries);
   check(name, got === want, `expected ${want}, got ${got}`);
 }
 
@@ -1143,14 +1143,14 @@ async function outside(debug, js, wc, logged) {
   await expectSoon('outside:folder:followed', tree, ['api.md', 'more.md']);
 }
 
-async function view(debug, js, wc) {
+async function view(debug, js, wc, logged) {
   const { dir, disk, put, stamp, type, bar, text, dirty, status } = noteTools('view', debug, js);
   const viewNow = async () => (await debug('state')).view;
   const RIGHT = '.content .note-scroll .ProseMirror';
   const right = () => js(`document.querySelector('${RIGHT}')?.textContent ?? null`);
   const pressed = () => js(`[...document.querySelectorAll('.views button')].map((b) => [b.textContent, b.getAttribute('aria-pressed'), b.disabled])`);
   const notice = () => js(`document.querySelector('.view-notice').textContent`);
-  const composition = (kind) => js(`document.querySelector('.content .source .cm-content').dispatchEvent(new CompositionEvent(${JSON.stringify(kind)}, { bubbles: true, data: '' }))`);
+  const composition = (kind, at = '.source .cm-content') => js(`document.querySelector('.content ${at}').dispatchEvent(new CompositionEvent(${JSON.stringify(kind)}, { bubbles: true, data: '' }))`);
   const tell = (file) => wc.send('changed', [file]);
   const keys = async (...names) => {
     for (const name of names) {
@@ -1215,6 +1215,62 @@ async function view(debug, js, wc) {
   await type('字');
   await debug('setView', 'preview');
   await expectSoon('view:composing:switch', async () => [await viewNow(), (await text()).includes('漢字')], ['preview', true]);
+  // Nor does it keep the next pane from being saved, or the right side from being made.
+  await composition('compositionstart', '.ProseMirror');
+  await type('留');
+  await debug('setView', 'split');
+  await expectSoon('view:composing:lost:right', async () => (await right())?.includes('留'), true);
+  await type('後');
+  await expectSoon('view:composing:lost:saved', async () => [disk('README.md').includes('後'), await dirty()], [true, false]);
+
+  // --- What was typed is on the disk before a preview is made: that stops the page for long ---
+  await debug('setView', 'source');
+  const write = answers.write;
+  answers.write = async (...args) => { await sleep(300); return write(...args); };
+  await js(`(() => {
+    window.atMaking = [];
+    window.making = new MutationObserver((changes) => { for (const c of changes) for (const n of c.addedNodes) if (n.className === 'loading') atMaking.push(document.querySelector('.save-state').textContent); });
+    making.observe(document.querySelector('.note-scroll'), { childList: true });
+  })()`);
+  await type('先');
+  await debug('setView', 'preview');
+  check('view:saved-before-the-preview', (await js(`atMaking.join()`)) === '保存済み' && disk('README.md').includes('先'), `${await js(`atMaking.join()`)}, ${JSON.stringify(disk('README.md').slice(-20))}`);
+  answers.write = write;
+  await js(`making.disconnect()`);
+  // But not over what others have written: the question is still there after the switch.
+  await debug('setView', 'source');
+  await type('問');
+  put('README.md', '# 外\n');
+  tell('README.md');
+  await expectSoon('view:switch:ask', bar, 'changed');
+  await debug('setView', 'preview');
+  await expectSoon('view:switch:ask:stays', async () => [await viewNow(), await bar(), disk('README.md'), (await text()).includes('問')], ['preview', 'changed', '# 外\n', true]);
+  await debug('barAction', 'keep');
+  await expectSoon('view:switch:ask:keep', async () => [await bar(), disk('README.md').includes('問')], [null, true]);
+
+  // --- A right side that cannot be made is said ---
+  await js(`(() => { window.realAppend = Element.prototype.append; Element.prototype.append = function (...nodes) { if (this.className === 'loading') throw new Error('preview on purpose'); return realAppend.apply(this, nodes); }; })()`);
+  await debug('setView', 'split');
+  const failed = () => js(`document.querySelector('.note-scroll .notice')?.textContent ?? null`);
+  await expectSoon('view:split:failed', failed, '表示を切り替えられませんでした');
+  await logged('view:split:failed:logged', /preview on purpose/);
+  await debug('setView', 'preview');
+  const message = () => js(`document.querySelector('.message').textContent`);
+  await expectSoon('view:preview:failed', async () => [await viewNow(), await message()], ['split', '表示を切り替えられませんでした']);
+  await logged('view:preview:failed:logged', /preview on purpose/);
+  await js(`(() => { Element.prototype.append = realAppend; })()`);
+  await type('直');
+  await expectSoon('view:split:failed:over', async () => [await failed(), (await right())?.includes('直'), await status(), await message()], [null, true, '保存済み', '']);
+
+  // --- Mixed line endings: only the line that was typed in changes ---
+  for (const [next, mark, whole] of [['source', 'X', 'one\r\n\r\ntwo\n\nthree\r\nX'], ['preview', 'Y', null]]) {
+    await debug('setView', next);
+    put('mixed.md', 'one\r\n\r\ntwo\n\nthree\r\n');
+    await debug('open', 'mixed.md');
+    await type(mark);
+    await expectSoon(`view:mixed:${next}`, async () => [disk('mixed.md'), await text() === disk('mixed.md')], [whole ?? 'one\r\n\r\ntwo\n\nthreeY\r\n', true]);
+    await debug('open', 'README.md');
+  }
   await debug('setView', 'split');
 
   await debug('open', 'long.md');
@@ -1238,9 +1294,10 @@ async function view(debug, js, wc) {
   // --- In another view, the same place is on the screen, and what is typed goes in there ---
   await debug('setView', 'source');
   const middle = [];
+  await js(`document.querySelector('.source .cm-content').focus()`);
   for (const [next, scroller, mark] of [['preview', '.note-scroll', '甲'], ['source', LEFT, '乙']]) {
     await debug('setView', next);
-    middle.push(Math.abs(await ratio(scroller) - 0.5) < 0.1);
+    middle.push(Math.abs(await until(() => ratio(scroller), (r) => Math.abs(r - 0.5) < 0.1) - 0.5) < 0.1);
     await wc.insertText(mark);
     await until(text, (t) => t.includes(mark));
     const line = Number(/(\d+) 行目/.exec((await text()).slice((await text()).indexOf(mark)))?.[1]);
@@ -1266,7 +1323,8 @@ async function view(debug, js, wc) {
   await js(`document.querySelector('.source .cm-content').focus()`);
   await keys('control+Home', 'Down', 'Down', 'End');
   await js(`document.querySelector('.source .cm-scroller').scrollTop = 900; 0`);
-  await sleep(200);
+  // Until the lines there are drawn.
+  await until(() => js(`(() => { const r = document.querySelector('.source .cm-scroller').getBoundingClientRect(); return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.cm-line'); })()`), Boolean);
   put('long.md', long.replace('80 行目', '80 行目（外）'));
   tell('long.md');
   await expectSoon('view:source:reload', async () => [(await text()).includes('（外）'), await dirty(), await bar(), await js(`document.querySelector('.source .cm-scroller').scrollTop`)], [true, false, null, 900]);
@@ -1310,8 +1368,9 @@ async function view(debug, js, wc) {
   // --- The buttons, the key and the menu ---
   await debug('open', 'README.md');
   const [P, S, B] = ['プレビュー', 'ソース', '並べる'];
-  const buttons = (on, off = false) => [P, S, B].map((label) => [label, String(label === on), off && label !== S]);
+  const buttons = (on, ...off) => [P, S, B].map((label) => [label, String(label === on), off.includes(label)]);
   await expectSoon('view:buttons', pressed, buttons(P));
+  await js(`document.querySelector('.content .ProseMirror').focus()`);
   await click(wc, '.views button:nth-child(2)');
   await expectSoon('view:buttons:press', async () => [await viewNow(), await pressed(), await js(`document.activeElement.classList.contains('cm-content')`)], ['source', buttons(S), true]);
   await keys('control+/', 'control+/');
@@ -1320,6 +1379,15 @@ async function view(debug, js, wc) {
   await expectSoon('view:menu', viewNow, 'split');
   menuItem(wc, '表示', P);
   await expectSoon('view:menu:preview', viewNow, 'preview');
+  // The keyboard stays where it was when that is not the note.
+  await js(`document.querySelector('.tree').focus()`);
+  await keys('control+/');
+  await expectSoon('view:focus:list', async () => [await viewNow(), await js(`document.activeElement === document.querySelector('.tree')`)], ['source', true]);
+  // Tab indents; after Esc it leaves the source.
+  await js(`document.querySelector('.source .cm-content').focus()`);
+  await keys('Escape', 'Tab');
+  await expectSoon('view:source:esc-tab', async () => [await js(`document.activeElement.classList.contains('cm-content')`), await dirty()], [false, false]);
+  await debug('setView', 'preview');
 
   // --- Find, in the preview ---
   const find = () => js(`(() => { const b = document.querySelector('.find-bar'); return b && [b.querySelector('input').value, b.querySelector('.count').textContent, CSS.highlights.size, document.activeElement === b.querySelector('input')]; })()`);
@@ -1349,6 +1417,20 @@ async function view(debug, js, wc) {
   await expectSoon('view:find:changed', async () => (await find())[1], '306 / 307');
   await keys('Escape');
   await expectSoon('view:find:closed', async () => [await find(), await js(`[CSS.highlights.size, document.activeElement === document.querySelector('.content .ProseMirror')]`)], [null, [0, true]]);
+  // Esc in the text closes it as well, and leaves the keyboard there.
+  await keys('control+F');
+  await expectSoon('view:find:esc-in-text:open', async () => (await find()) !== null, true);
+  await js(`document.querySelector('.content .ProseMirror').focus()`);
+  await keys('Escape');
+  await expectSoon('view:find:esc-in-text', async () => [await find(), await js(`document.activeElement === document.querySelector('.content .ProseMirror')`)], [null, true]);
+  // Back to the note, also when its editor is another one by then.
+  await expectSoon('view:find:reload:saved', dirty, false);
+  await keys('control+F');
+  put('find.md', '# 新しい\n');
+  tell('find.md');
+  await expectSoon('view:find:reload', text, '# 新しい\n');
+  await keys('Escape');
+  await expectSoon('view:find:reload:focus', async () => [await find(), await js(`document.activeElement === document.querySelector('.content .ProseMirror')`)], [null, true]);
   await debug('open', 'same/ai-doc.md');
   const count = await debug('find', 'api');
   check('view:find:debug', count > 0 && await js(`CSS.highlights.size > 0`), String(count));
@@ -1375,13 +1457,42 @@ async function view(debug, js, wc) {
 
   // --- Large notes ---
   await debug('open', 'large.md');
-  await expectSoon('view:large', async () => [await viewNow(), await pressed(), await notice()], ['source', buttons(S), '大きいノートなので、ソース表示で開きました']);
+  await expectSoon('view:large', async () => [await viewNow(), await pressed(), await notice()], ['source', buttons(S, B), '大きいノートなので、ソース表示で開きました']);
   await shot(wc, 'view-large');
+  const NO_SPLIT = '0.3 MB を超えるノートは、並べて表示できません';
+  await expectSoon('view:large:tooltip', () => js(`document.querySelector('.views button:nth-child(3)').title`), NO_SPLIT);
+  menuItem(wc, '表示', B);
+  await expectSoon('view:large:split', async () => [await viewNow(), await message()], ['source', NO_SPLIT]);
   await type('大');
   await expectSoon('view:large:saved', async () => [disk('large.md').endsWith('\n大'), await dirty()], [true, false]);
-  await debug('open', 'huge.md');
-  await expectSoon('view:huge', async () => [await viewNow(), await pressed(), await js(`document.querySelector('.views button').title`)], ['source', buttons(S, true), '1 MB を超えるノートは、ソース表示だけで開けます']);
+  // Ctrl+/ goes past the view it cannot have, and says that it is at work.
+  await js(`(() => {
+    window.said = [];
+    window.saying = new MutationObserver(() => said.push(document.querySelector('.view-notice').textContent));
+    saying.observe(document.querySelector('.view-notice'), { childList: true, characterData: true, subtree: true });
+  })()`);
+  // A letter typed while that is being drawn is on the disk before the page stands still, too.
+  await js(`(() => {
+    window.atMaking = [];
+    window.making = new MutationObserver((changes) => { for (const c of changes) for (const n of c.addedNodes) if (n.className === 'loading') atMaking.push(document.querySelector('.save-state').textContent); });
+    making.observe(document.querySelector('.note-scroll'), { childList: true });
+    const notice = document.querySelector('.view-notice');
+    new MutationObserver((_, me) => { if (notice.textContent.includes('作って')) { me.disconnect(); __konaiNoteDebug.type('急'); } }).observe(notice, { childList: true });
+  })()`);
   await keys('control+/');
+  await expectSoon('view:large:key', viewNow, 'preview', 600);
+  await expectSoon('view:large:typed-late', async () => [await js(`atMaking.join()`), disk('large.md').includes('大急')], ['保存済み', true]);
+  await js(`making.disconnect()`);
+  await expectSoon('view:large:key:said', async () => [await js(`said.includes('プレビューを作っています…')`), await notice(), await message()], [true, '', '']);
+  await js(`saying.disconnect()`);
+  await keys('control+/');
+  await expectSoon('view:large:key:back', viewNow, 'source');
+  await debug('open', 'README.md');
+  await debug('setView', 'preview');
+  await debug('open', 'huge.md');
+  await expectSoon('view:huge', async () => [await viewNow(), await pressed(), await js(`document.querySelector('.views button').title`)], ['source', buttons(S, P, B), '1 MB を超えるノートは、ソース表示だけで開けます']);
+  await keys('control+/');
+  await expectSoon('view:huge:key', message, '1 MB を超えるノートは、ソース表示だけで開けます');
   await debug('setView', 'split');
   check('view:huge:stays', await viewNow() === 'source', await viewNow());
   await debug('open', 'README.md');
@@ -1389,7 +1500,7 @@ async function view(debug, js, wc) {
   // A small note that has become very large outside is not made into a preview.
   put('README.md', disk('huge.md'));
   tell('README.md');
-  await expectSoon('view:grown-outside', async () => [await viewNow(), await text() === disk('huge.md'), await pressed(), await notice()], ['source', true, buttons(S, true), '大きいノートなので、ソース表示で開きました']);
+  await expectSoon('view:grown-outside', async () => [await viewNow(), await text() === disk('huge.md'), await pressed(), await notice()], ['source', true, buttons(S, P, B), '大きいノートなので、ソース表示で開きました']);
 }
 
 /** What each start of a step checks. */

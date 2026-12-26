@@ -5,10 +5,11 @@ import type { View } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
 import { crepeLabelsJa } from '../core/labels.ts';
 import { splitFrontMatter } from '../core/text.ts';
-import { followWait } from '../core/view.ts';
+import { followWait, slowPreview } from '../core/view.ts';
 import { createFindBar } from './findBar.ts';
 import { createPane, type EditorPane } from './preview.ts';
 import { createSource, scrollRatio, scrollTo, type SourcePane } from './source.ts';
+import { noticeView } from './viewers.ts';
 
 export interface Views {
   /** All panes are in it, and nothing else. */
@@ -36,7 +37,15 @@ export interface ViewsHost {
   onChange(): void;
   /** Whether a conversion of Japanese input is going on. */
   composing(): boolean;
+  /** A preview that takes long is being made, or is there. Not told of the first view. */
+  onMaking(making: boolean): void;
 }
+
+/** Resolves when what was changed on the page can be seen; soon, also when the window is hidden and nothing is drawn. */
+const painted = (): Promise<void> => new Promise((resolve) => {
+  requestAnimationFrame(() => setTimeout(resolve));
+  setTimeout(resolve, 100);
+});
 
 interface Preview {
   pane: EditorPane;
@@ -62,7 +71,7 @@ export async function createViews(host: HTMLElement, first: { view: View; conten
   body.className = 'note-body';
   body.append(root);
   host.append(body);
-  const findBar = createFindBar(body, scroller, () => preview?.pane.root ?? null, on.say);
+  const findBar = createFindBar(host, body, scroller, () => preview?.pane ?? null, on.say);
 
   let view = first.view;
   /** null when the view has none; side by side, until the first one is made. */
@@ -72,6 +81,9 @@ export async function createViews(host: HTMLElement, first: { view: View; conten
   let made: string | null = null;
   let cost = 0;
   let gone = false;
+  /** The first view is there. */
+  let opened = false;
+  let making = 0;
 
   async function makePreview(content: string): Promise<Preview> {
     const { frontMatter, body } = splitFrontMatter(content);
@@ -93,6 +105,22 @@ export async function createViews(host: HTMLElement, first: { view: View; conten
     } catch (cause) {
       loading.remove();
       throw cause;
+    }
+  }
+
+  /**
+   * makePreview, saying first that it is at work when it will take long: the page stands still then. null when it is
+   * not to be made any more by the time that is on the screen: what was typed meanwhile must be saved before.
+   */
+  async function makeSaying(content: string, still: () => boolean): Promise<Preview | null> {
+    if (!opened || !slowPreview(content.length)) return makePreview(content);
+    making++;
+    on.onMaking(true);
+    try {
+      await painted();
+      return still() ? await makePreview(content) : null;
+    } finally {
+      if (--making === 0) on.onMaking(false);
     }
   }
 
@@ -135,8 +163,16 @@ export async function createViews(host: HTMLElement, first: { view: View; conten
   // --- Side by side: the right follows the left ---
   let timer = 0;
   let following = false;
+  /** Over the right side: it could not be made, and what is under it, if anything, is an older one. */
+  let failure: HTMLElement | null = null;
   /** How long the last preview took to make. */
   let took = 0;
+
+  function showFailure(failed: boolean): void {
+    failure?.remove();
+    failure = failed ? noticeView(on.say('viewFailed')) : null;
+    if (failure) scroller.prepend(failure);
+  }
 
   function followSoon(): void {
     clearTimeout(timer);
@@ -149,20 +185,22 @@ export async function createViews(host: HTMLElement, first: { view: View; conten
     // What is being converted is not the text yet, and must not wait for the preview.
     if (on.composing()) return followSoon();
     const shown = content();
-    const start = performance.now();
     following = true;
     try {
-      const next = await makePreview(shown);
+      const start = performance.now();
+      const next = await (preview ? makePreview(shown) : makeSaying(shown, () => !gone && view === 'split'));
+      if (!next) return;
       took = performance.now() - start;
       if (gone || view !== 'split') return void next.takeDown();
       next.pane.setReadonly(true);
       const { scrollTop } = scroller;
+      showFailure(false);
       place(next);
       scroller.scrollTop = scrollTop;
       followScroll();
     } catch (cause) {
-      // The one before stays.
       console.error(cause);
+      if (!gone && view === 'split') showFailure(true);
     } finally {
       following = false;
     }
@@ -194,7 +232,8 @@ export async function createViews(host: HTMLElement, first: { view: View; conten
 
   async function show(next: View, text: string, still: () => boolean): Promise<boolean> {
     if (next === 'preview') {
-      const coming = await makePreview(text);
+      const coming = await makeSaying(text, still);
+      if (!coming) return false;
       if (!still()) {
         await coming.takeDown();
         return false;
@@ -230,10 +269,7 @@ export async function createViews(host: HTMLElement, first: { view: View; conten
       findBar.close();
       cost = 0;
       source = makeSource(text);
-      if (ratio) {
-        scrollTo(source.scroller, ratio);
-        source.setCursorInSight();
-      }
+      if (ratio) source.goTo(ratio);
     }
     made = text;
     if (next === 'split') void follow();
@@ -242,12 +278,14 @@ export async function createViews(host: HTMLElement, first: { view: View; conten
 
   function setView(next: View): void {
     view = next;
+    showFailure(false);
     // Which panes are seen is in the CSS.
     root.dataset.view = next;
   }
 
   setView(first.view);
   await show(first.view, first.content, () => true);
+  opened = true;
 
   return {
     root,

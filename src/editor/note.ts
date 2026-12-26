@@ -3,8 +3,8 @@
 import type { FileContent, View } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
 import { outsideChange, saveStep, saveWait, writeStep, type Bar, type Question, type SaveState } from '../core/saving.ts';
-import { unwrap, wrap } from '../core/text.ts';
-import { canPreview, viewFor } from '../core/view.ts';
+import { rewrap, unwrap } from '../core/text.ts';
+import { canShow, viewFor } from '../core/view.ts';
 import type { EditorPane } from './preview.ts';
 import type { SourcePane } from './source.ts';
 import { createViews } from './views.ts';
@@ -24,8 +24,8 @@ export interface Note {
   /** The one that is typed in now. For the smoke test. */
   readonly pane: EditorPane | SourcePane;
   readonly view: View;
-  /** Shows the note in another view, with what was typed. Does nothing when the note is too large for it. */
-  setView(view: View): Promise<void>;
+  /** Shows the note in another view, and saves it before. false when the note is too large for that view. */
+  setView(view: View): Promise<boolean>;
   /** Opens the search. */
   find(): void;
   /** The text as it would be written to the file: as long as nothing is edited, the file's own, to the byte. */
@@ -52,8 +52,10 @@ export interface Note {
 /** What the buttons for the views show. */
 export interface ViewState {
   view: View;
-  /** false: the note is too large for a preview. */
-  canPreview: boolean;
+  /** The size of the file: some views are only for smaller ones. */
+  bytes: number;
+  /** The preview for the view that was asked for is being made, and that takes long. */
+  making: boolean;
   /** It is in the source view because it is large, not because the person wanted that. */
   forced: boolean;
 }
@@ -98,14 +100,14 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
 
   /** The text last read from the file or written to it. */
   let disk = fileText;
-  /** What the views show of a file's text, and what puts the rest back round it. */
+  /** What the views show of a file's text, and what the rest of it is. */
   function takeApart(fileText: string) {
     const { bom, eol, frontMatter, body } = unwrap(fileText);
-    return { wrapped: { bom, eol, frontMatter: '' }, content: frontMatter + body };
+    return { wrapped: { bom, eol }, content: frontMatter + body };
   }
   const { content, ...opened } = takeApart(fileText);
   let { wrapped } = opened;
-  /** A content, and the text of the whole file for it: wrap would make its mixed line endings the same. */
+  /** A content, and the text of the file for it. */
   let known = { content, text: fileText };
   let bar: Question | null = null;
   let barElement: HTMLElement | null = null;
@@ -117,10 +119,23 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   let bytes = byteLength(fileText);
   const firstView = viewFor(bytes, wanted);
   let forced = firstView !== wanted;
-  const views = await createViews(host, { view: firstView, content }, { say: on.say, onChange: changed, composing: () => composing });
+  let making = false;
+  const views = await createViews(host, { view: firstView, content }, {
+    say: on.say,
+    onChange: changed,
+    composing: () => composing,
+    onMaking: (value) => {
+      making = value;
+      showView();
+    },
+  });
 
+  /** The last one made: the same text is asked for several times in a row. */
+  let last = known;
   function textOf(content: string): string {
-    return content === known.content ? known.text : wrap(wrapped, content);
+    if (content === known.content) return known.text;
+    if (content !== last.content) last = { content, text: rewrap(wrapped, known.text, content) };
+    return last.text;
   }
   const text = (): string => textOf(views.content());
   const isDirty = (): boolean => text() !== disk;
@@ -201,7 +216,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   /** The file has this text now, and it is that of this content. */
   function onDisk(content: string, fileText: string): void {
     disk = fileText;
-    known = { content, text: fileText };
+    known = last = { content, text: fileText };
     bytes = byteLength(fileText);
     showView();
   }
@@ -209,7 +224,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   function showView(): void {
     // The buttons may be those of another note by now.
     if (closed) return;
-    on.onView({ view: views.view, canPreview: canPreview(bytes), forced });
+    on.onView({ view: views.view, bytes, making, forced });
   }
 
   function showBar(kind: Bar | null): void {
@@ -264,9 +279,10 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     }
     const next = takeApart(now.text);
     // It may have become too large for the view it is in.
-    const view = canPreview(byteLength(now.text)) ? views.view : 'source';
+    const view = canShow(byteLength(now.text), views.view) ? views.view : 'source';
     const moved = view !== views.view;
     if (!await views.show(view, next.content, () => discarding || !(composing || isDirty()))) return follow();
+    if (composing) compositionOver();
     forced ||= moved;
     wrapped = next.wrapped;
     clearTimeout(timer);
@@ -274,19 +290,38 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     showBar(null);
   }
 
-  async function setView(next: View): Promise<void> {
-    while (!closed) {
+  /**
+   * Saves until nothing is left that was typed meanwhile. false when that cannot be done before a bar is answered;
+   * rejects when a save fails.
+   */
+  async function saveAll(): Promise<boolean> {
+    for (;;) {
+      const step = saveStep('leave', saving(null));
+      if (step === 'nothing') return true;
+      if (step === 'refuse') return false;
+      await write(null);
+    }
+  }
+
+  /** false when the note is too large for the view. */
+  async function setView(next: View): Promise<boolean> {
+    while (!closed && next !== views.view) {
       await endComposition();
+      // Making a preview may stop the page for seconds, and the window may be closed meanwhile. What cannot be saved
+      // stays in the note, and that has been said.
+      await saveAll().catch((cause: unknown) => console.error(cause));
       const content = views.content();
-      // By what is typed by now, which may not be in the file yet.
-      if (next === views.view || (next !== 'source' && !canPreview(byteLength(textOf(content))))) break;
+      // By what is typed by now, which may not be in the file.
+      if (!canShow(byteLength(textOf(content)), next)) return false;
       // Again when something was typed while the preview was being made.
       if (await views.show(next, content, () => !closed && views.content() === content)) {
         forced = false;
-        break;
+        // The conversion went with the old pane, which may not have told its end.
+        if (composing) compositionOver();
+        showView();
       }
     }
-    showView();
+    return true;
   }
 
   // --- Conversion of Japanese input ---
@@ -295,15 +330,17 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     clearTimeout(settling);
     composing = true;
   });
+  function compositionOver(): void {
+    clearTimeout(settling);
+    composing = false;
+    const { save, follow: toFollow } = afterComposition;
+    afterComposition = { save: null, follow: false };
+    if (toFollow) void followInTurn();
+    if (save) void inTurn(() => saveFor(save));
+  }
   function compositionEnds(): void {
     clearTimeout(settling);
-    settling = window.setTimeout(() => {
-      composing = false;
-      const { save, follow: toFollow } = afterComposition;
-      afterComposition = { save: null, follow: false };
-      if (toFollow) void followInTurn();
-      if (save) void inTurn(() => saveFor(save));
-    }, SETTLE_MS);
+    settling = window.setTimeout(compositionOver, SETTLE_MS);
   }
   views.root.addEventListener('compositionend', compositionEnds);
   // An input that is taken away in a conversion never tells its end; the next ordinary key does.
@@ -328,7 +365,11 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     get bar() { return bar?.kind ?? null; },
     get pane() { return views.pane; },
     get view() { return views.view; },
-    setView: (view) => enqueue(() => setView(view)),
+    setView: async (view) => {
+      let shown = true;
+      await enqueue(async () => { shown = await setView(view); });
+      return shown;
+    },
     find: views.find,
     text,
     save: () => {
@@ -339,13 +380,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     flush: async () => {
       await endComposition();
       await enqueue(async () => {
-        // Again for what was typed while it was being written.
-        for (;;) {
-          const step = saveStep('leave', saving(null));
-          if (step === 'nothing') return;
-          if (step === 'refuse') throw new Error('the note was changed outside, and the person has not answered yet');
-          await write(null);
-        }
+        if (!await saveAll()) throw new Error('the note was changed outside, and the person has not answered yet');
       });
     },
     follow: followInTurn,

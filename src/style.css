@@ -50,6 +50,7 @@ html, body {
 [data-view="split"] .milkdown .ProseMirror { padding: 24px 28px; }
 /* Beside the first line of the source. The first element may be the cursor that Crepe draws. */
 [data-view="split"] .milkdown .ProseMirror > :is(:first-child, .prosemirror-virtual-cursor:first-child + *) { margin-top: 0; }
+[data-view="split"] .note-scroll > .notice { height: auto; padding: 12px 28px; color: var(--error); }
 .source { flex: 1 1 0; min-width: 0; }
 .source .cm-editor { height: 100%; }
 .source .cm-editor.cm-focused { outline: none; }

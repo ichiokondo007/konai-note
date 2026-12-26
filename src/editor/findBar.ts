@@ -3,6 +3,7 @@
 import { EditorView } from '@codemirror/view';
 import { findAll } from '../core/find.ts';
 import type { Key } from '../core/i18n.ts';
+import type { EditorPane } from './preview.ts';
 
 export interface FindBar {
   /** Opens it, or goes back to it. */
@@ -96,8 +97,8 @@ function matchesInCode(code: EditorView, query: string): Match[] {
   });
 }
 
-/** The bar goes into host, over scroller, in which root is the document to search. */
-export function createFindBar(host: HTMLElement, scroller: HTMLElement, root: () => HTMLElement | null, say: (key: Key) => string): FindBar {
+/** The bar goes into body, over scroller, in which the pane to search is. note is the whole note: Esc is heard there. */
+export function createFindBar(note: HTMLElement, body: HTMLElement, scroller: HTMLElement, pane: () => EditorPane | null, say: (key: Key) => string): FindBar {
   const input = document.createElement('input');
   input.type = 'text';
   input.placeholder = say('find');
@@ -134,7 +135,7 @@ export function createFindBar(host: HTMLElement, scroller: HTMLElement, root: ()
   });
 
   function search(): void {
-    const shown = root();
+    const shown = pane()?.root;
     matches = shown ? matchesIn(shown, input.value) : [];
     current = Math.max(0, Math.min(current, matches.length - 1));
     paint();
@@ -175,7 +176,9 @@ export function createFindBar(host: HTMLElement, scroller: HTMLElement, root: ()
   function leave(): void {
     const back = before;
     close();
-    if (back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true });
+    // The note may have been read again meanwhile, with a new pane.
+    if (back instanceof HTMLElement && back !== document.body && back.isConnected) back.focus({ preventScroll: true });
+    else pane()?.focus();
   }
 
   function close(): void {
@@ -199,10 +202,13 @@ export function createFindBar(host: HTMLElement, scroller: HTMLElement, root: ()
     paint();
     reveal();
   });
-  bar.addEventListener('keydown', (e) => {
+  note.addEventListener('keydown', (e) => {
+    if (!bar.isConnected) return;
+    const inBar = e.target instanceof Node && bar.contains(e.target);
     // Enter and Esc in a conversion are for the conversion.
     if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === 'Escape') leave();
+    // In the text, the focus is where the person wants it.
+    if (e.key === 'Escape') (inBar ? leave : close)();
     else if (e.key === 'Enter' && e.target === input) step(e.shiftKey ? -1 : 1);
     else return;
     e.preventDefault();
@@ -214,7 +220,7 @@ export function createFindBar(host: HTMLElement, scroller: HTMLElement, root: ()
       if (!bar.isConnected) {
         before = document.activeElement;
         current = 0;
-        host.append(bar);
+        body.append(bar);
         observer.observe(scroller, { childList: true, characterData: true, subtree: true });
         search();
       }

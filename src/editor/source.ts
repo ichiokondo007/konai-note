@@ -20,8 +20,8 @@ export interface SourcePane {
   undo(): void;
   redo(): void;
   focus(): void;
-  /** Puts the cursor at the start of the first line on the screen. */
-  setCursorInSight(): void;
+  /** Scrolls down to this part of the text, from 0 to 1, and puts the cursor on the first line there. */
+  goTo(ratio: number): void;
   readonly root: HTMLElement;
   /** What scrolls. */
   readonly scroller: HTMLElement;
@@ -104,11 +104,13 @@ export function createSource(host: HTMLElement, text: string, say: (key: Key) =>
     undo: () => { undo(view); },
     redo: () => { redo(view); },
     focus: () => view.focus(),
-    setCursorInSight: () => {
-      const { left, top } = view.scrollDOM.getBoundingClientRect();
-      // A little lower, so that it is not a line that is cut off.
-      const at = view.posAtCoords({ x: left + 1, y: top + 20 }, false);
-      view.dispatch({ selection: { anchor: view.state.doc.lineAt(at).from } });
+    goTo: (ratio) => {
+      // Has the text measured, in a view that is new.
+      view.coordsAtPos(0);
+      const height = ratio * (view.contentHeight - view.scrollDOM.clientHeight);
+      const { from } = view.lineBlockAtHeight(Math.max(0, height));
+      // Not by scrollTop: CodeMirror only guesses the heights of lines it has not drawn, and corrects them as it goes.
+      view.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: 'start' }) });
     },
     destroy: () => {
       view.destroy();

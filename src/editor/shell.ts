@@ -4,7 +4,7 @@ import type { Opened, View } from '../core/api.ts';
 import { langOf, t, type Key } from '../core/i18n.ts';
 import { basename, fileKind, isWithin } from '../core/paths.ts';
 import type { SaveState } from '../core/saving.ts';
-import { nextView } from '../core/view.ts';
+import { canShow, nextView } from '../core/view.ts';
 import { findIn, installDebug, typeAtEnd } from './debug.ts';
 import { openNote, type Note, type ViewState } from './note.ts';
 import { osActions } from './osActions.ts';
@@ -20,7 +20,8 @@ const STATE_TEXTS: Record<SaveState, Key> = { saved: 'saved', saving: 'saving', 
 /** The buttons for the views, in their order. */
 const VIEWS: [View, Key][] = [['preview', 'viewPreview'], ['source', 'viewSource'], ['split', 'viewSplit']];
 /** What it says when something about the note did not work. */
-const NOTE_MESSAGES: Key[] = ['noteNotClosed', 'answerFirst', 'outsideFailed'];
+const VIEW_MESSAGES: Key[] = ['viewFailed', 'sourceOnly', 'noSplit'];
+const NOTE_MESSAGES: Key[] = ['noteNotClosed', 'answerFirst', 'outsideFailed', ...VIEW_MESSAGES];
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: Node[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -60,12 +61,14 @@ export async function startShell(app: HTMLElement): Promise<void> {
   toggle.title = say('toggleSide');
   toggle.setAttribute('aria-label', say('toggleSide'));
   toggle.addEventListener('click', toggleSide);
-  // Why the note is not in the view the person had last.
+  // Why the note is not in the view the person had last, or that one is being made.
   const viewNotice = element('span', 'view-notice');
   const viewButtons = VIEWS.map(([view, key]) => {
     const button = element('button', '');
     button.textContent = say(key);
     button.addEventListener('click', () => void chooseView(view));
+    // A press leaves the keyboard in the note.
+    button.addEventListener('mousedown', (e) => e.preventDefault());
     return button;
   });
   const views = element('div', 'views', ...viewButtons);
@@ -112,6 +115,11 @@ export async function startShell(app: HTMLElement): Promise<void> {
     message.textContent = say(failure);
   }
 
+  /** Takes the message away when it is one of these. */
+  function clearMessage(keys: Key[]): void {
+    if (keys.some((key) => message.textContent === say(key))) message.textContent = '';
+  }
+
   /** The file asked for last: one that was asked for before it and is still waiting is not opened. */
   let wanted: string | null = null;
   function open(path: string): Promise<void> {
@@ -154,19 +162,24 @@ export async function startShell(app: HTMLElement): Promise<void> {
   let wantedView: View = 'preview';
   /** The one that was asked for and is not there yet. */
   let comingView: View | null = null;
+  let viewState: ViewState | null = null;
+
+  /** Why a note of this size cannot be shown in a view. */
+  const whyNot = (bytes: number): Key => (canShow(bytes, 'preview') ? 'noSplit' : 'sourceOnly');
 
   /** null: no note is open. */
   function showViews(state: ViewState | null): void {
+    viewState = state;
     views.hidden = !state;
-    viewNotice.textContent = state?.forced ? say('openedAsSource') : '';
+    viewNotice.textContent = state?.making ? say('makingPreview') : state?.forced ? say('openedAsSource') : '';
     viewNotice.title = viewNotice.textContent;
     if (!state) return;
     for (const [i, [view]] of VIEWS.entries()) {
       const button = viewButtons[i]!;
-      const barred = view !== 'source' && !state.canPreview;
+      const barred = view !== state.view && !canShow(state.bytes, view);
       button.setAttribute('aria-pressed', String(view === state.view));
       button.disabled = barred;
-      button.title = barred ? say('sourceOnly') : '';
+      button.title = barred ? say(whyNot(state.bytes)) : '';
     }
   }
 
@@ -174,11 +187,17 @@ export async function startShell(app: HTMLElement): Promise<void> {
     const { note } = shown;
     if (!note) return;
     comingView = view;
+    clearMessage(VIEW_MESSAGES);
+    const wasInNote = content.contains(document.activeElement);
     try {
-      await note.setView(view);
-      // Not when the note is too large for it.
-      if (note.view === view) wantedView = view;
-      if (shown.note === note && comingView === view) note.focus();
+      if (!await note.setView(view)) {
+        if (shown.note === note) message.textContent = say(whyNot(viewState!.bytes));
+        return;
+      }
+      wantedView = view;
+      // The pane that had the focus is gone. The person may have gone on to somewhere else meanwhile.
+      const at = document.activeElement;
+      if (shown.note === note && wasInNote && (at === document.body || content.contains(at))) note.focus();
     } catch (cause) {
       tell('viewFailed', cause);
     } finally {
@@ -187,7 +206,11 @@ export async function startShell(app: HTMLElement): Promise<void> {
   }
 
   function chooseNextView(): void {
-    if (shown.note) void chooseView(nextView(comingView ?? shown.note.view));
+    if (!shown.note || !viewState) return;
+    const from = comingView ?? shown.note.view;
+    const next = nextView(from, viewState.bytes);
+    if (next === from) message.textContent = say(whyNot(viewState.bytes));
+    else void chooseView(next);
   }
 
   async function show(path: string, keyboard: 'follows' | 'stays' = 'follows'): Promise<void> {
@@ -246,8 +269,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
         saveState.textContent = say(STATE_TEXTS[state]);
         saveState.classList.toggle('failed', state === 'failed');
         // What the person was told of the note is over.
-        const over = NOTE_MESSAGES.some((key) => message.textContent === say(key));
-        if (state === 'saved' && over) message.textContent = '';
+        if (state === 'saved') clearMessage(NOTE_MESSAGES);
       },
       onView: showViews,
       onOutsideFailed: (cause) => tell('outsideFailed', cause),

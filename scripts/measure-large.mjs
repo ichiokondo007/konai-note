@@ -1,5 +1,5 @@
 // Measures large notes in the real app, in the source view: `npm run measure`. `npm run measure -- preview 0.5 1` is
-// for another view (preview, source or split) and other sizes (MB; the views with a preview go up to 1).
+// for another view (preview, source or split) and other sizes (MB; the preview goes up to 1, side by side to 0.3).
 // Not a test: nothing passes or fails, and CI does not run it. The numbers are written down in docs/large-files.md.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { join } from 'node:path';
 const MB = 1024 * 1024;
 const args = process.argv.slice(2);
 const view = ['preview', 'source', 'split'].includes(args[0]) ? args.shift() : 'source';
-const largest = view === 'source' ? 5 : 1;
+const largest = { source: 5, preview: 1, split: 0.3 }[view];
 const sizes = args.length > 0 ? args.map(Number) : [0.3, 1, 3, 5].filter((size) => size <= largest);
 if (sizes.some((size) => !(size > 0 && size <= largest))) {
   console.error(`sizes are in MB, up to ${largest}: larger files are not opened in this view`);
