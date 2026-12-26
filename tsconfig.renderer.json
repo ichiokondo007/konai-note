@@ -1,0 +1,11 @@
+{
+  // The page's code: bundled by esbuild for the browser, so it resolves imports the way a bundler does
+  // and has no Node.js types.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "types": []
+  },
+  "include": ["src/*.ts", "src/editor/**/*.ts"]
+}

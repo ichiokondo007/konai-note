@@ -1,0 +1,72 @@
+// The preview that is edited in place: makes and destroys the editor part (Milkdown Crepe).
+import { Crepe } from '@milkdown/crepe';
+import { editorViewCtx } from '@milkdown/kit/core';
+import type { EditorView } from '@milkdown/kit/prose/view';
+import type { CrepeLabels } from '../core/labels.ts';
+
+export interface EditorPane {
+  getMarkdown(): string;
+  setReadonly(value: boolean): void;
+  /** Called at once at every change of the document, also one the editor makes itself: compare getMarkdown(). */
+  onChange(cb: () => void): void;
+  focus(): void;
+  readonly root: HTMLElement;
+  destroy(): Promise<void>;
+}
+
+export interface PaneOptions {
+  labels: CrepeLabels;
+  domUrl?: (src: string) => string;
+  onUpload?: (file: File) => Promise<string>;
+}
+
+const views = new WeakMap<EditorPane, EditorView>();
+
+/** The ProseMirror view inside a pane, for what the pane itself does not offer (the smoke test types with it). */
+export function viewOf(pane: EditorPane): EditorView {
+  const view = views.get(pane);
+  if (!view) throw new Error('not a pane of createPane');
+  return view;
+}
+
+/**
+ * Makes a new Crepe inside host. markdown is the body that unwrap gives. To show other content, destroy the pane
+ * and make a new one: the text a block was loaded with is kept from here.
+ */
+export async function createPane(host: HTMLElement, markdown: string, options: PaneOptions): Promise<EditorPane> {
+  const root = document.createElement('div');
+  root.className = 'pane';
+  host.append(root);
+  const crepe = new Crepe({
+    root,
+    defaultValue: markdown,
+    preserveSource: true,
+    locale: options.labels,
+    features: {
+      [Crepe.Feature.Latex]: false,
+      [Crepe.Feature.TopBar]: false,
+      [Crepe.Feature.AI]: false,
+      [Crepe.Feature.Mdx]: false,
+    },
+    featureConfigs: {
+      [Crepe.Feature.ImageBlock]: { proxyDomURL: options.domUrl, onUpload: options.onUpload },
+    },
+  });
+  await crepe.create();
+  const view = crepe.editor.action((ctx) => ctx.get(editorViewCtx));
+  const pane: EditorPane = {
+    root,
+    getMarkdown: () => crepe.getMarkdown(),
+    setReadonly: (value) => { crepe.setReadonly(value); },
+    onChange: (cb) => {
+      crepe.on((listener) => listener.stateUpdated((_ctx, state, before) => { if (!state.doc.eq(before.doc)) cb(); }));
+    },
+    focus: () => view.focus(),
+    destroy: async () => {
+      await crepe.destroy();
+      root.remove();
+    },
+  };
+  views.set(pane, view);
+  return pane;
+}

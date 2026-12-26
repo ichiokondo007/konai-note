@@ -1,0 +1,30 @@
+// What a Markdown file has round its text: a byte order mark, the kind of line ending, and front matter. The
+// editor gets the text without them (LF only), and they are put back when the file is written.
+
+export interface Wrapped {
+  bom: boolean;
+  eol: '\n' | '\r\n';
+  /** From `---` to `---` with the line ending after it, in LF; '' when the file has none. */
+  frontMatter: string;
+  body: string;
+}
+
+const BOM = '\uFEFF';
+const FRONT_MATTER = /^---[ \t]*\n(?:[^]*?\n)?---[ \t]*(?:\n|$)/;
+
+/** Takes the byte order mark and the front matter off, and makes every line ending LF. */
+export function unwrap(fileText: string): Wrapped {
+  const bom = fileText.startsWith(BOM);
+  const raw = bom ? fileText.slice(BOM.length) : fileText;
+  const crlf = raw.split('\r\n').length - 1;
+  const lf = raw.split('\n').length - 1 - crlf;
+  const text = raw.replaceAll('\r\n', '\n');
+  const frontMatter = FRONT_MATTER.exec(text)?.[0] ?? '';
+  return { bom, eol: crlf > lf ? '\r\n' : '\n', frontMatter, body: text.slice(frontMatter.length) };
+}
+
+/** The reverse of unwrap, with another body: the file's text as it is to be written. */
+export function wrap(w: Wrapped, body: string): string {
+  const text = w.frontMatter + body;
+  return (w.bom ? BOM : '') + (w.eol === '\r\n' ? text.replaceAll('\n', '\r\n') : text);
+}
