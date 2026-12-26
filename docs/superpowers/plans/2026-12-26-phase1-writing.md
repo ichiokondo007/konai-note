@@ -454,6 +454,33 @@ tests/core/*.test.ts  tests/main/*.test.ts  tests/fixtures/roundtrip/*.md
 
 ---
 
+### Task 6.5: 既定のアプリで開く種類、大きなファイルの計測、Windows の持ち運び版（2026-12-27 に追加）
+
+**Files:**
+- Create: `src/core/openKind.ts`、`tests/core/openKind.test.ts`、`scripts/measure-large.mjs`、`docs/large-files.md`、`.github/workflows/windows-build.yml`
+- Modify: `src/core/api.ts`、`src/main/main.ts`、`src/main/preload.ts`、`src/main/projectFs.ts`、`src/editor/viewers.ts`、`src/editor/shell.ts`、`src/editor/tree.ts`、`src/core/i18n.ts`、`scripts/smoke/main.cjs`、`package.json`、`docs/e2e.md`
+
+**Interfaces:**
+- Produces（`src/core/openKind.ts`）：
+  ```ts
+  /** 既定のアプリで開いてよい種類か。拡張子で決める（大文字小文字を問わない）。'open' は開く、'reveal' はフォルダで表示するだけ。 */
+  export function openKind(name: string): 'open' | 'reveal'
+  ```
+  `open` にするのは、決めた一覧にある拡張子だけ：PDF、画像（`fileKind === 'image'` と `.ico` `.tif` `.tiff` `.heic`）、音声・動画（`.mp3` `.wav` `.ogg` `.flac` `.m4a` `.mp4` `.mov` `.webm` `.mkv` `.avi`）、Office と OpenDocument（`.doc` `.docx` `.xls` `.xlsx` `.ppt` `.pptx` `.odt` `.ods` `.odp`）、文字（`.txt` `.md` `.markdown` `.csv` `.tsv` `.json` `.yaml` `.yml` `.toml` `.xml` `.log`）、`.zip`、`.konai`。**ほかはすべて `reveal`**：`.exe` `.bat` `.cmd` `.com` `.msi` `.ps1` `.vbs` `.js` `.jar` `.lnk` `.scr` `.sh` `.desktop` `.app` `.html` `.htm` `.svg` を含む、一覧に無い拡張子、拡張子なし、末尾が `.` や空白の名前。（`.svg` は画像として右に出すが、既定のアプリ＝ブラウザでスクリプトが動くので `reveal`。）
+- `KonaiNoteApi`：`openWithOs(path)` は、main が実体（symlink をたどった先）の名前で `openKind` を調べ、`open` のときだけ `shell.openPath`。`reveal` なら reject。足す：`revealInFolder(path: string): Promise<void>`（`shell.showItemInFolder`。プロジェクトの中だけ）。
+- 画面：「既定のアプリで開く」を出す所（右の表示、一覧の右クリック）は、`openKind` が `reveal` なら「フォルダで表示」を出す。画面側の判定は表示のためだけで、止めるのは main。
+- `read` の `heldBytes`：負でない安全な整数だけを受け、上限 64MB で切る（`NaN`・`Infinity` で 5MB の制限が外れない）。
+- **計測**（`scripts/measure-large.mjs`。CI では回さない）：1MB・3MB・5MB の Markdown（見出し・段落・リスト・表・コードが混ざる、現実に近い文書）で、開くまでの時間、末尾に 1 文字打ってから画面に出るまでの時間（10 回の中央値）、保存にかかる時間を測り、`docs/large-files.md` に PC・OS・数字を書く。打つ遅れが 100ms を超える大きさがあれば、案（上限を下げる、大きいものはソース表示で開く）を同じファイルに書く。
+- **Windows の持ち運び版**（`.github/workflows/windows-build.yml`）：`workflow_dispatch` と、`build/windows` ブランチへの push でだけ走る（main に workflow が入るまでは手動実行が選べないため。`feat/phase1` や `main` への push では走らない）。`windows-latest`、権限は `contents: read`。`npm ci` → `npm test` → `npm run build` → electron-builder で portable（`--publish never`、インストール不要の `konai-note-<版>-<commit の先頭 7 文字>-portable.exe`）→ `actions/upload-artifact`。リリースは作らない。アプリの「ヘルプ > konai-note について」（メニュー）に版と commit を出す（ビルド時に esbuild の `define` で埋める。開発中は `dev`）。`package.json` に `build`（Task 10 の Interfaces のとおり。`win.target` はここでは `portable` だけ使う）と `electron-builder` を入れる。
+
+- [ ] **Step 1: `tests/core/openKind.test.ts`** — 一覧の種類は `open`、`.exe` `.BAT` `.lnk` `.sh` `.desktop` `.svg` `README`（拡張子なし）`a.pdf.exe` `a.txt.` `a.txt ` `x.unknown` は `reveal`。`tests/main/projectFs.test.ts` に、`safe.txt` という名前の symlink が `run.sh` を指すとき実体の名前で判定されること、`heldBytes` に `NaN`・`Infinity`・負・小数を渡しても 5MB を超えるファイルが `tooLarge` になること。
+- [ ] **Step 2: → FAIL。Step 3: 実装。Step 4: スモークテスト `open` に、`.sh` と拡張子なしのファイルで「フォルダで表示」が出て `openWithOs` が reject されること、`.pdf` で「既定のアプリで開く」が出ること（実際には起動しない。main の `shell.openPath` をスモークテストでは差し替える）を足す。`npm test && npm run smoke` → すべて通る。**
+- [ ] **Step 5: 計測して `docs/large-files.md` を書く。**
+- [ ] **Step 6: `windows-build.yml` を入れ、`build/windows` に push して artifact ができることを確かめる。`docs/e2e.md` に、Windows の実機で確かめること（起動のしかた、打つ、日本語入力、保存、外での変更、ごみ箱）を書く。**
+- [ ] **Step 7: Commit** — `feat: only known kinds open with the OS (others are shown in their folder); large files measured; a portable Windows build by hand`
+
+---
+
 ### Task 7: 表示の切り替え（プレビュー・ソース・並べる）と、ファイル内検索
 
 **Files:**
