@@ -2,7 +2,9 @@
 import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import type { View } from '../core/api.ts';
+import type { Bar } from '../core/saving.ts';
 import { crepeLabelsJa } from '../core/labels.ts';
+import type { BarAction } from './note.ts';
 import { createPane, viewOf, type EditorPane } from './preview.ts';
 import type { TreeAction } from './tree.ts';
 
@@ -15,6 +17,12 @@ export interface ShellDebug {
    * in the input and entered. Gives the reason shown when it was not done, or null.
    */
   treeAction(action: TreeAction, path: string, name?: string): Promise<string | null>;
+  /** Types at the end of the open note, in a paragraph of its own when the last block is something else. */
+  type(text: string): Promise<void>;
+  /** Which bar is over the open note. */
+  bar(): Bar | null;
+  /** What the bar's buttons do. */
+  barAction(which: BarAction): Promise<void>;
   /** What is shown; tree is the paths of the visible rows of the list. */
   state(): { file: string | null; kind: string; dirty: boolean; view: View; text: string | null; tree: string[] };
 }
@@ -62,6 +70,14 @@ function type(view: EditorView, text: string): void {
   const { from, to } = view.state.selection;
   const insert = () => view.state.tr.insertText(text, from, to);
   if (!view.someProp('handleTextInput', (handle) => handle(view, from, to, text, insert))) view.dispatch(insert());
+}
+
+export function typeAtEnd(pane: EditorPane, text: string): void {
+  const view = viewOf(pane);
+  const { doc, schema } = view.state;
+  if (doc.lastChild?.type.name !== 'paragraph') view.dispatch(view.state.tr.insert(doc.content.size, schema.nodes.paragraph.create()));
+  view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
+  type(view, text);
 }
 
 export function installDebug(shell: ShellDebug): void {

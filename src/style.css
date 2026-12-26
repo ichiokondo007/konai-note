@@ -24,8 +24,11 @@ html, body {
 /* The frame: the list and the file side by side, the bar under them */
 .frame { height: 100%; display: flex; flex-direction: column; }
 .panes { flex: 1; min-height: 0; display: flex; }
-.status { box-sizing: border-box; flex: none; height: 26px; border-top: 1px solid var(--line); background: var(--side); }
-.message { display: block; padding: 0 10px; line-height: 25px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status { box-sizing: border-box; flex: none; height: 26px; display: flex; gap: 14px; padding: 0 10px; border-top: 1px solid var(--line); background: var(--side); }
+.status > * { line-height: 25px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.save-state { flex: none; color: var(--muted); }
+.save-state:empty { display: none; }
+.save-state.failed { color: var(--error); font-weight: 600; }
 
 .side { flex: none; width: 250px; display: flex; flex-direction: column; overflow: hidden; background: var(--side); }
 /* Hidden, not only narrow, so that Tab does not go into it. */
@@ -34,6 +37,16 @@ html, body {
 .side-top, .main-top { box-sizing: border-box; flex: none; height: 34px; display: flex; align-items: center; gap: 4px; padding: 0 6px; border-bottom: 1px solid var(--line); }
 .content { flex: 1; min-height: 0; overflow: auto; user-select: text; }
 .host { height: 100%; }
+
+/* A note: a question about it, and under that what scrolls */
+.host.note { display: flex; flex-direction: column; }
+.note-scroll { flex: 1; min-height: 0; position: relative; overflow: auto; }
+.note-scroll > .loading { position: absolute; inset: 0 0 auto; height: 0; overflow: hidden; visibility: hidden; }
+.bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 6px 14px; border-bottom: 1px solid #ecd9a0; background: #fdf6e0; user-select: none; }
+.bar span { flex: 1 1 auto; }
+.bar button { height: 26px; padding: 0 12px; font: inherit; color: inherit; background: var(--panel); border: 1px solid #d9c78f; border-radius: 6px; cursor: pointer; }
+.bar button:hover { background: var(--hover); }
+.bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .project, .toggle-side, .menu button, .notice button {
   font: inherit;

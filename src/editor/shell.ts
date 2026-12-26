@@ -3,7 +3,8 @@
 import type { Opened } from '../core/api.ts';
 import { langOf, t, type Key } from '../core/i18n.ts';
 import { basename, fileKind, isWithin } from '../core/paths.ts';
-import { installDebug } from './debug.ts';
+import type { SaveState } from '../core/saving.ts';
+import { installDebug, typeAtEnd } from './debug.ts';
 import { openNote, type Note } from './note.ts';
 import { createTree, type Tree } from './tree.ts';
 import { noticeView, pictureView, textView } from './viewers.ts';
@@ -11,6 +12,9 @@ import { noticeView, pictureView, textView } from './viewers.ts';
 /** What is on the right. kind is a FileKind, a FileContent's kind when that cannot be shown, `failed`, or `none`. */
 interface Shown { file: string | null; kind: string; note: Note | null }
 const NOTHING: Shown = { file: null, kind: 'none', note: null };
+
+/** What the bottom bar says of a note. */
+const STATE_TEXTS: Record<SaveState, Key> = { saved: 'saved', saving: 'saving', unsaved: 'unsaved', failed: 'saveFailed' };
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: Node[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -52,10 +56,11 @@ export async function startShell(app: HTMLElement): Promise<void> {
   toggle.addEventListener('click', toggleSide);
   const content = element('div', 'content');
   const main = element('main', 'main', element('div', 'main-top', fileName, toggle), content);
-  // TODO(Task 6, Task 9): the state of saving and the path on the left, the settings on the right.
+  // TODO(Task 9): the path after the state of saving, the settings on the right.
+  const saveState = element('span', 'save-state');
   const message = element('span', 'message');
   message.setAttribute('role', 'status');
-  const status = element('footer', 'status', message);
+  const status = element('footer', 'status', saveState, message);
   const panes = element('div', 'panes', side, main);
   const frame = element('div', 'frame', status);
   app.replaceChildren(frame);
@@ -110,10 +115,15 @@ export async function startShell(app: HTMLElement): Promise<void> {
       tell('noteNotClosed', cause);
       return false;
     }
+    empty();
+    return true;
+  }
+
+  function empty(): void {
     shown = NOTHING;
     fileName.textContent = '';
+    saveState.textContent = '';
     content.replaceChildren();
-    return true;
   }
 
   async function show(path: string, keyboard: 'follows' | 'stays' = 'follows'): Promise<void> {
@@ -153,7 +163,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     }
     const file = await api.read(path);
     if (file.kind === 'text') {
-      if (kind === 'markdown') return { kind, note: await openNote(host, path, file.text) };
+      if (kind === 'markdown') return { kind, note: await openShownNote(host, path, file.text) };
       host.append(textView(file.text));
       return { kind, note: null };
     }
@@ -161,6 +171,25 @@ export async function startShell(app: HTMLElement): Promise<void> {
     else if (file.kind === 'tooLarge') host.append(withOs(say('tooLarge', { size: (file.bytes / 1024 / 1024).toFixed(1) }), path));
     else host.append(withOs(say(file.kind), path));
     return { kind: file.kind, note: null };
+  }
+
+  async function openShownNote(host: HTMLElement, path: string, text: string): Promise<Note> {
+    const note = await openNote(host, path, text, {
+      say,
+      onState: (state) => {
+        saveState.textContent = say(STATE_TEXTS[state]);
+        saveState.classList.toggle('failed', state === 'failed');
+        // It has been saved after all.
+        if (state === 'saved' && message.textContent === say('noteNotClosed')) message.textContent = '';
+      },
+      onUnreadable: () => void inTurn('failed', async () => {
+        if (shown.note !== note) return;
+        await note.discard();
+        empty();
+        await show(path, 'stays');
+      }),
+    });
+    return note;
   }
 
   /** A message with the button that opens the file in the OS's app. */
@@ -261,12 +290,21 @@ export async function startShell(app: HTMLElement): Promise<void> {
   // --- Keys and the menu bar ---
   window.addEventListener('keydown', (e) => {
     const mod = navigator.platform.startsWith('Mac') ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    if (!mod || !e.shiftKey || e.altKey || e.key.toLowerCase() !== 'l') return;
+    const key = e.key.toLowerCase();
+    const run = !mod || e.altKey ? null
+      : key === 'l' && e.shiftKey ? toggleSide
+      : key === 's' && !e.shiftKey ? save
+      : null;
+    if (!run) return;
     // Whatever has the focus does not get it as well.
     e.preventDefault();
     e.stopPropagation();
-    if (!e.repeat) toggleSide();
+    if (!e.repeat) run();
   }, { capture: true });
+
+  function save(): void {
+    void shown.note?.save();
+  }
 
   /** In the note, but in an ordinary input (a link's address, a picture's caption) on what was typed there. */
   function stepHistory(step: 'undo' | 'redo'): void {
@@ -278,6 +316,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   api.onMenu((action) => {
     switch (action) {
       case 'openFolder': void pickFolder(); break;
+      case 'save': save(); break;
       case 'undo':
       case 'redo': stepHistory(action); break;
       case 'toggleSide': toggleSide(); break;
@@ -285,7 +324,29 @@ export async function startShell(app: HTMLElement): Promise<void> {
     }
   });
 
+  api.onChanged((paths) => {
+    const { note } = shown;
+    if (note && paths.some((path) => isWithin(note.path, path))) void note.follow();
+    void tree?.follow(paths);
+  });
+
+  api.onFlush(async () => {
+    try {
+      // Not in its turn: a dialog or a slow file may be holding the others up.
+      await shown.note?.flush();
+      return true;
+    } catch (cause) {
+      console.error(cause);
+      return false;
+    }
+  });
+
   await inTurn('folderFailed', async () => showProject(await api.opened()));
+
+  function openedNote(): Note {
+    if (!shown.note) throw new Error('no note is open');
+    return shown.note;
+  }
 
   installDebug({
     open,
@@ -293,6 +354,9 @@ export async function startShell(app: HTMLElement): Promise<void> {
       if (!tree) throw new Error('no folder is open');
       return tree.act(action, path, name);
     },
+    type: async (text) => typeAtEnd(openedNote().pane, text),
+    bar: () => shown.note?.bar ?? null,
+    barAction: (which) => openedNote().answer(which),
     state: () => ({
       file: shown.file,
       kind: shown.kind,

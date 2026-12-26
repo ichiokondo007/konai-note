@@ -2,6 +2,7 @@
 import { Crepe } from '@milkdown/crepe';
 import { editorViewCtx } from '@milkdown/kit/core';
 import { redo, undo } from '@milkdown/kit/prose/history';
+import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import type { CrepeLabels } from '../core/labels.ts';
 import { keepDefinitions } from './keepDefinitions.ts';
@@ -14,6 +15,10 @@ export interface EditorPane {
   undo(): void;
   redo(): void;
   focus(): void;
+  /** Where the cursor is in the document. */
+  cursor(): number;
+  /** Puts it there, or at the nearest place that can have it. */
+  setCursor(at: number): void;
   readonly root: HTMLElement;
   destroy(): Promise<void>;
 }
@@ -76,6 +81,11 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
     undo: () => { undo(view.state, view.dispatch); },
     redo: () => { redo(view.state, view.dispatch); },
     focus: () => view.focus(),
+    cursor: () => view.state.selection.head,
+    setCursor: (at) => {
+      const { doc, tr } = view.state;
+      view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(Math.min(at, doc.content.size)))));
+    },
     destroy: async () => {
       await crepe.destroy();
       root.remove();

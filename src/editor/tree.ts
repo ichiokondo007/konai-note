@@ -10,6 +10,8 @@ export type TreeAction = 'newNote' | 'newFolder' | 'rename' | 'delete';
 export interface Tree {
   /** Reads dir and the open folders under it again (the whole list without dir). */
   refresh(dir?: string): Promise<void>;
+  /** Reads the open folders that these paths are in again. */
+  follow(paths: string[]): Promise<void>;
   /** Marks the row of the opened file, opening the folders it is in. The keyboard goes there too, or stays. */
   select(path: string, keyboard: 'follows' | 'stays'): void;
   /** For the smoke test: see treeAction in debug.ts. */
@@ -77,6 +79,17 @@ export function createTree(host: HTMLElement, lang: Lang, on: TreeRequests): Tre
   async function refresh(dir = ''): Promise<void> {
     await loadOpen(dir);
     render();
+  }
+
+  async function follow(paths: string[]): Promise<void> {
+    const dirs = new Set(paths.map(dirname).filter((dir) => dir === '' || open.has(dir)));
+    // One inside another is read with it, if it is still there.
+    const tops = [...dirs].filter((dir) => ![...dirs].some((other) => other !== dir && isWithin(dir, other)));
+    const known = (): string => JSON.stringify([...read]);
+    const before = known();
+    await Promise.all(tops.map(loadOpen));
+    // Every save comes here. New rows would take a press away that is still on an old one.
+    if (known() !== before) render();
   }
 
   function rowOf(entry: Entry, depth: number): HTMLElement {
@@ -376,6 +389,7 @@ export function createTree(host: HTMLElement, lang: Lang, on: TreeRequests): Tre
 
   return {
     refresh,
+    follow,
     select: (path, keyboard) => {
       selected = path;
       if (keyboard === 'follows') cursor = path;

@@ -72,7 +72,25 @@ const STEPS = {
     return [[dir], [join(dir, 'docs', 'api.md')], []];
   },
   files: () => [[project('files', { 'docs/api.md': '# API\n', 'deep/inner/old.md': '', 'slow/a.md': '', 'top.md': NOTE })]],
+  save: () => {
+    const first = project('save', {
+      'docs/api.md': '# API\n',
+      'README.md': '# README\n',
+      'windows.md': '\uFEFF---\r\ntitle: a\r\n---\r\n# 見出し\r\n\r\n本文\r\n',
+      'mixed.md': 'one\r\n\r\ntwo\n\nthree\r\n',
+    });
+    const leave = project('leave', { 'close.md': '# C\n', 'quit.md': '# Q\n', 'fail.md': '# F\n', 'hang.md': '# H\n' });
+    project('other', { 'other.md': '' });
+    return [[first], ...['close', 'quit', 'fail', 'hang'].map((name) => [join(leave, `${name}.md`)])];
+  },
+  outside: () => {
+    const lines = Array.from({ length: 80 }, (_, i) => `${i + 1} 行目`).join('\n\n');
+    return [[project('outside', { 'docs/api.md': '# API\n', 'README.md': NOTE, 'long.md': `${lines}\n`, 'gone/a.md': '# G\n' })]];
+  },
 };
+
+/** The steps that lean on the OS's notices of changed files: not on CI's Windows, where a person checks them. */
+const BY_HAND = process.platform === 'win32' && process.env.CI ? ['outside'] : [];
 
 const TIMEOUT_MS = Number(process.env.KONAI_NOTE_TIMEOUT_MS) || 300000;
 
@@ -144,6 +162,10 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 try {
   for (const step of (process.env.KONAI_NOTE_STEPS || Object.keys(STEPS).join()).split(',')) {
     if (stopped) break;
+    if (BY_HAND.includes(step)) {
+      console.log(`--- ${step}: skipped on Windows CI, checked by hand (docs/e2e.md) ---`);
+      continue;
+    }
     console.log(`--- ${step} ---`);
     for (const [index, args] of STEPS[step]().entries()) if (!stopped) await run(step, index, args);
   }

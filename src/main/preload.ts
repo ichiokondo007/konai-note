@@ -21,6 +21,13 @@ const api: KonaiNoteApi = {
   onMenu: (cb) => {
     ipcRenderer.on('menu', (_e, action: unknown) => { if (isMenuAction(action)) cb(action); });
   },
+  onFlush: (cb) => { flush = cb; },
 };
+
+// Answered from the start: a window that has shown nothing yet has nothing to save.
+let flush = async (): Promise<boolean> => true;
+ipcRenderer.on('flush', async (_e, id: number) => {
+  ipcRenderer.send('flushed', id, await flush().catch(() => false));
+});
 
 contextBridge.exposeInMainWorld('konaiNote', api);

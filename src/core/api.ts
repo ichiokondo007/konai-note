@@ -13,7 +13,7 @@ export type FileContent =
 export type View = 'preview' | 'source' | 'split';
 
 /** What the menu bar asks of the page. */
-export const MENU_ACTIONS = ['openFolder', 'undo', 'redo', 'toggleSide'] as const;
+export const MENU_ACTIONS = ['openFolder', 'save', 'undo', 'redo', 'toggleSide'] as const;
 export type MenuAction = (typeof MENU_ACTIONS)[number];
 
 export function isMenuAction(v: unknown): v is MenuAction {
@@ -46,7 +46,9 @@ export interface KonaiNoteApi {
   trash(path: string): Promise<void>;
   confirm(message: string, okLabel: string): Promise<boolean>;
   openWithOs(path: string): Promise<void>;
-  /** The paths changed by something other than this app. */
+  /** The paths that were changed, by this app or anything else. */
   onChanged(cb: (paths: string[]) => void): void;
   onMenu(cb: (action: MenuAction) => void): void;
+  /** The window is about to close: cb saves, and gives whether nothing is left unsaved. The person is asked if not. */
+  onFlush(cb: () => Promise<boolean>): void;
 }

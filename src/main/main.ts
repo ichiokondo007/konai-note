@@ -1,6 +1,6 @@
 // The main process: the window, and what the page may ask for (window.konaiNote, see core/api.ts).
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from 'electron';
-import type { MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions } from 'electron';
+import type { IpcMainEvent, MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,8 +10,11 @@ import { fileKind } from '../core/paths.ts';
 import { target } from './args.ts';
 import type { Target } from './args.ts';
 import * as projectFs from './projectFs.ts';
+import { watch } from './watch.ts';
 
 const APP_NAME = 'konai-note';
+/** How long the page may take to save before the window closes; the person is asked then. */
+const FLUSH_TIMEOUT_MS = 3000;
 
 /** The opened folder, and the file named on the command line. Only the command line and the folder dialog set it. */
 let current: Target | null = target(launchArgs(), process.env.OWD ?? process.cwd(), statKind);
@@ -44,6 +47,13 @@ function openRoot(): string {
   return current.root;
 }
 
+let stopWatching = (): void => {};
+/** Tells the page the changes in the opened folder, and those of the one before no more. */
+function followOpened(): void {
+  stopWatching();
+  stopWatching = current ? watch(current.root, (paths) => BrowserWindow.getAllWindows()[0]?.webContents.send('changed', paths)) : () => {};
+}
+
 // What the page sends is checked here before use.
 function str(v: unknown): string {
   if (typeof v !== 'string') throw new TypeError('a string is expected');
@@ -71,8 +81,23 @@ function showMessageBox(options: MessageBoxOptions) {
   return win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options);
 }
 
+/** Asks the person; false unless they press okLabel. */
+async function confirm(message: string, okLabel: string): Promise<boolean> {
+  // The smoke test: no one is there to answer.
+  if (process.env.KONAI_NOTE_CONFIRM === 'yes') return true;
+  const { response } = await showMessageBox({
+    type: 'question',
+    message,
+    buttons: [okLabel, cancelLabel()],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  });
+  return response === 0;
+}
+
 /** The handlers of window.konaiNote, one for each method that asks something of this process. */
-const handlers: { [K in Exclude<keyof KonaiNoteApi, 'onChanged' | 'onMenu'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi[K]> } = {
+const handlers: { [K in Exclude<keyof KonaiNoteApi, 'onChanged' | 'onMenu' | 'onFlush'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi[K]> } = {
   opened: async () => openedNow(),
   pickFolder: async () => {
     const { canceled, filePaths } = await showOpenDialog({ properties: ['openDirectory'] });
@@ -84,6 +109,7 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'onChanged' | 'onMenu'>]: (.
     if (picked === null) throw new Error('no folder was picked');
     current = { root: picked, file: null };
     picked = null;
+    followOpened();
     return openedNow();
   },
   list: async (dir) => projectFs.list(openRoot(), str(dir)),
@@ -93,19 +119,7 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'onChanged' | 'onMenu'>]: (.
   create: async (rel, dir) => projectFs.create(openRoot(), str(rel), bool(dir)),
   rename: async (from, to) => projectFs.rename(openRoot(), str(from), str(to)),
   trash: async (rel) => shell.trashItem(await projectFs.changeablePath(openRoot(), str(rel))),
-  confirm: async (message, okLabel) => {
-    // The smoke test: no one is there to answer.
-    if (process.env.KONAI_NOTE_CONFIRM === 'yes') return true;
-    const { response } = await showMessageBox({
-      type: 'question',
-      message: str(message),
-      buttons: [str(okLabel), cancelLabel()],
-      defaultId: 1,
-      cancelId: 1,
-      noLink: true,
-    });
-    return response === 0;
-  },
+  confirm: async (message, okLabel) => confirm(str(message), str(okLabel)),
   openWithOs: async (rel) => {
     // openPath does not reject: it gives the reason, or '' when it worked.
     const reason = await shell.openPath(await projectFs.entryPath(openRoot(), str(rel)));
@@ -143,6 +157,7 @@ function buildMenu(lang: Lang): Menu {
       label: t(lang, 'menuFile'),
       submenu: [
         { label: t(lang, 'openFolderMenu'), accelerator: 'CmdOrCtrl+O', click: ask('openFolder') },
+        { label: t(lang, 'menuSave'), ...shown('CmdOrCtrl+S'), click: ask('save') },
         { type: 'separator' },
         role('menuQuit', 'quit'),
       ],
@@ -167,6 +182,41 @@ function buildMenu(lang: Lang): Menu {
   ]);
 }
 
+let flushes = 0;
+/** Has the page save what is not saved. false when it could not, or has not in time. */
+function flush(contents: WebContents): Promise<boolean> {
+  const id = ++flushes;
+  return new Promise((resolve) => {
+    const finish = (saved: boolean): void => {
+      clearTimeout(timer);
+      ipcMain.removeListener('flushed', onFlushed);
+      resolve(saved);
+    };
+    // The answer to an earlier question, come too late, is not about what was typed since.
+    const onFlushed = (_e: IpcMainEvent, answered: unknown, saved: unknown): void => { if (answered === id) finish(saved === true); };
+    const timer = setTimeout(() => finish(false), FLUSH_TIMEOUT_MS);
+    ipcMain.on('flushed', onFlushed);
+    contents.send('flush', id);
+  });
+}
+
+/** Saves before win closes, also when the app quits: that closes the window, and the app ends with its last one. */
+function saveBeforeClosing(win: BrowserWindow): void {
+  let state: 'open' | 'saving' | 'closing' = 'open';
+  win.on('close', (e) => {
+    if (state === 'closing' || win.webContents.isDestroyed() || win.webContents.isCrashed()) return;
+    e.preventDefault();
+    if (state === 'saving') return;
+    state = 'saving';
+    void (async () => {
+      const lang = langOf(app.getLocale());
+      const go = await flush(win.webContents) || await confirm(t(lang, 'discardQuestion'), t(lang, 'discardOk'));
+      state = go ? 'closing' : 'open';
+      if (go && !win.isDestroyed()) win.close();
+    })();
+  });
+}
+
 function createWindow(): void {
   const win = new BrowserWindow({
     width: 1280,
@@ -187,12 +237,15 @@ function createWindow(): void {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.on('page-title-updated', (e) => e.preventDefault());
+  saveBeforeClosing(win);
 }
 
 app.whenReady().then(() => {
   protocol.handle('konai-asset', asset);
   // TODO(Task 9): from the settings.
   Menu.setApplicationMenu(buildMenu(langOf(app.getLocale())));
+  // Before the page reads any file: a change after that must not go unheard.
+  followOpened();
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
