@@ -21,13 +21,17 @@ export function join(dir: string, name: string): string {
   return dir === '' ? name : `${dir}/${name}`;
 }
 
-/** The link to toFile as seen from fromFile's folder. A space is written %20, everything else as it is. */
+/**
+ * The link to toFile as seen from fromFile's folder. A space and `% # ? ( )` are written %xx, everything else as it is.
+ * A name with `:` cannot be linked: resolveLink refuses it.
+ */
 export function relativeLink(fromFile: string, toFile: string): string {
   const from = dirname(fromFile).split('/').filter(Boolean);
   const to = toFile.split('/');
   let same = 0;
   while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
-  return [...from.slice(same).map(() => '..'), ...to.slice(same)].join('/').replaceAll(' ', '%20');
+  const link = [...from.slice(same).map(() => '..'), ...to.slice(same)].join('/');
+  return link.replace(/[ %#?()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
 /** %xx back to characters; a run that is not valid UTF-8 (or a lone `%`) stays as it is. */
@@ -48,8 +52,8 @@ function decode(text: string): string {
 export function resolveLink(fromFile: string, link: string): string | null {
   if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(link)) return null;
   const target = decode(link.replace(/[?#].*/s, ''));
-  // Windows takes `\` as a separator too, so `..\` would get out of the project there.
-  if (target === '' || target.includes('\\')) return null;
+  // On Windows `..\` and a drive letter (`D:`, hidden as %3A) would get out of the project; no file name has a NUL.
+  if (target === '' || /[\\:\0]/.test(target)) return null;
   const parts = target.startsWith('/') ? [] : dirname(fromFile).split('/').filter(Boolean);
   for (const part of target.split('/')) {
     if (part === '' || part === '.') continue;
@@ -83,6 +87,8 @@ export function compareEntries(a: { name: string; dir: boolean }, b: { name: str
 
 /** Whether it can be a file's name, on Windows as well. */
 export function validName(name: string): boolean {
+  // Windows keeps the device names for itself, with any extension.
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name)) return false;
   // A trailing `.` also rules out `.` and `..`.
   return name !== '' && !/[/\\<>:"|?*\x00-\x1f]|[. ]$/.test(name);
 }

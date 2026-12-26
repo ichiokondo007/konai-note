@@ -52,3 +52,22 @@ test('isExternal', () => {
   for (const l of ['http://a', 'HTTPS://a', '//a/b']) assert.equal(isExternal(l), true);
   for (const l of ['a.md', '/a.md', 'mailto:a@example.com', '#top']) assert.equal(isExternal(l), false);
 });
+test('%3A で隠したドライブ名や %00 は null', () => {
+  for (const l of ['D%3A/secret', '/D%3A/secret', 'docs/a%3Ab.png', 'a%00.md']) assert.equal(resolveLink('README.md', l), null);
+});
+test('relativeLink の結果は resolveLink で元のパスに戻る', () => {
+  assert.equal(relativeLink('a.md', '%#?() .png'), '%25%23%3F%28%29%20.png');
+  for (const from of ['a.md', 'docs/a.md']) {
+    for (const to of ['asset/構成 図.png', 'C#.png', 'what?.png', '100%41.png', '50%.png', 'a%20b.png', 'x (1).png', 'a).png', '(資料)/#1/メモ?.md']) {
+      assert.equal(resolveLink(from, relativeLink(from, to)), to);
+    }
+  }
+});
+test('プロジェクトの先頭を指すリンクは空文字', () => assert.equal(resolveLink('docs/a.md', '..'), ''));
+test('validName は制御文字を許さない', () => {
+  for (const n of ['a\0', 'a\nb', 'a\tb', '\x1fa']) assert.equal(validName(n), false);
+});
+test('validName は Windows の予約名を許さない', () => {
+  for (const n of ['CON', 'prn', 'Aux', 'NUL', 'nul.md', 'com1', 'COM9.txt', 'lpt1', 'LPT9.tar.gz']) assert.equal(validName(n), false, n);
+  for (const n of ['console.md', 'com0', 'com10', 'lpt', 'a.nul', 'nul-2.md']) assert.equal(validName(n), true, n);
+});
