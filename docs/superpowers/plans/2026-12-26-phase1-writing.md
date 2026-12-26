@@ -368,6 +368,24 @@ tests/core/*.test.ts  tests/main/*.test.ts  tests/fixtures/roundtrip/*.md
 
 ---
 
+### Task 4.5: 最小限の CI（Task 10 から前倒し。2026-12-27）
+
+画面を作り進める前に、Linux と Windows の両方で確かめられるようにする。配布物（AppImage、Windows 版）、リリース、起動時間は Task 10 のまま。
+
+**Files:**
+- Create: `.github/workflows/ci.yml`
+
+- `feat/phase1` と `main` への push で走る（PR は使わない）。`ubuntu-latest` と `windows-latest`、Node 22。権限は `contents: read` だけ。
+- `npm ci` → `npm test`（型と単体テスト）→ `npm run build` → `npm run smoke`（Linux は `xvfb-run -a` と、konai-draw と同じ sysctl の 1 行）。
+- **CI に置くのは、結果が毎回同じになるものだけ**：型、core の単体テスト、往復テスト、一時フォルダでのファイル操作、ビルド。時間待ち・ファイル監視の通知・フォーカス・描画に頼るテストは、Windows の CI の必須にしない。ロジックは時計や監視を差し替えて単体テストで確かめ、実物の動きは実機で確かめる。
+- Windows で落ちたら、不具合か不安定かを切り分ける。毎回同じ所で落ちるなら直す。再実行で通るなら原因を 1 回は調べ、安定しないテストは待ち時間を延ばしたり再試行で隠したりせず、Windows の CI から外して `docs/e2e.md`（実機で確かめること）に移す。黙って消さない。
+- **これ以後の Task は、必須にした CI が Linux と Windows の両方で緑になってから完了とする。**
+
+- [ ] **Step 1: `ci.yml` を入れて push し、両方が緑になるまで直す。**
+- [ ] **Step 2: Commit** — `ci: types, tests, build and the smoke test on Linux and Windows, on every push`
+
+---
+
 ### Task 5: 新規・名前の変更・削除
 
 **Files:**
@@ -592,7 +610,7 @@ tests/core/*.test.ts  tests/main/*.test.ts  tests/fixtures/roundtrip/*.md
 - `npm run dist` は、回した OS の分を作る（Linux で AppImage、Windows で Windows 版）。Windows 版は CI の `windows-latest` で作る。
 - `scripts/check-package.mjs`：`dist/linux-unpacked/konai-note`（Windows は `dist/win-unpacked/konai-note.exe`）を、一時フォルダ（`a.md` 入り）を引数にヘッドレスで起動し、`KONAI_NOTE_CHECK=1` のときアプリが「一覧に `a.md` が出た」時点で `ok packaged` を標準出力に出して終わる。出なければ FAIL。
 - **起動時間**：`KONAI_NOTE_TIMING=1` のとき、main がプロセスの開始（`process.getCreationTime()`）から、画面が「ノートを打てる状態になった」と知らせる（IPC `ready`）までのミリ秒を標準出力に `startup <ms>` と出す。
-- CI（`ci.yml`。konai-draw の `ci.yml` を写す）：`ubuntu-latest` と `windows-latest`、Node 22。`npm ci` → `npm test` → `npm run smoke`（Linux は `xvfb-run -a` と、konai-draw と同じ sysctl の 1 行）→ `npm run dist` → `npm run check-package` → できたもの（AppImage、Windows のインストーラーと portable）を artifact に上げる。
+- CI（`ci.yml`。Task 4.5 で入れたものに足す）：`npm ci` → `npm test` → `npm run build` → `npm run smoke` のあとに `npm run dist` → `npm run check-package` → できたもの（AppImage、Windows のインストーラーと portable）を artifact に上げる。
 - `README.md`（日本語。英語は フェーズ 5）：何をするアプリか、入れ方、**`konai-note .` を打てるようにする手順**（Linux：AppImage を `~/Applications/` などに置いて実行権を付け、`ln -s <AppImage の絶対パス> ~/.local/bin/konai-note`。Windows：インストール先のフォルダを PATH に足す、または portable の `konai-note.exe` を PATH の通ったフォルダに置く）、使い方（開く、表示の切り替え、画像、ショートカットの一覧）、開発のしかた（`npm start -- <フォルダ>`、`npm test`、`npm run smoke`）、決まり（Markdown を変えない、通信しない、フォルダに何も書かない）。
 - `THIRD_PARTY_LICENSES.md`：`out/app.js` に入るパッケージ（Milkdown、ProseMirror、remark、Vue、CodeMirror、DOMPurify、KaTeX が入っていればそれも、ほか）の名前・版・ライセンス。
 
