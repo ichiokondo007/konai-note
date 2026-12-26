@@ -348,7 +348,7 @@ tests/core/*.test.ts  tests/main/*.test.ts  tests/fixtures/roundtrip/*.md
 - Produces（`src/editor/tree.ts`）：`export function createTree(host: HTMLElement, on: { open(path: string): void }): { refresh(dir?: string): Promise<void>; select(path: string): void }`。フォルダは押したときに `list` する（開いたフォルダは覚えておく）。`node_modules` と `.` で始まる名前は薄く出す。キーボード：↑↓ で移動、→← で開く・閉じる、Enter で開く。
 - `konai-asset:`：`protocol.registerSchemesAsPrivileged`（`standard: true, secure: true`）と `protocol.handle('konai-asset', …)`。`konai-asset://p/<path>` を `inside(root, path)` で絶対パスにして `net.fetch(pathToFileURL(...))`。外・無いものは 404。画像の種類（`fileKind === 'image'`）以外は 403。
 - 配置（設計書 6.2 とモック）：ウィンドウ ＝ 左（幅 250px）＋右、下に高さ 26px の帯（左に保存の状態とパス、右に設定。中身は Task 6・9）。左の上にプロジェクト名（フェーズ 1 では押すと「フォルダを開く…」だけ）。右の上に高さ 34px の帯（開いているファイル名、右端に表示の切り替えと左を閉じるボタン。Task 7）。
-- **左を閉じる・開く**：ボタンと Ctrl+B（macOS は Cmd+B）。状態は Task 9 で設定に入れる（それまでは覚えない）。
+- **左を閉じる・開く**：ボタンと Ctrl+Shift+L（macOS は Cmd+Shift+L）。Ctrl+B はノートの太字のまま。状態は Task 9 で設定に入れる（それまでは覚えない）。
 - **メニューバー**（main の `buildMenu(lang)`）：ファイル（フォルダを開く…、終了）、編集（元に戻す・やり直す・切り取り・コピー・貼り付け・すべて選択。Electron の role）、表示（左の一覧を開く・閉じる）。あとの Task で、保存（Task 6）、表示の切り替えと検索（Task 7）、文字の大きさ・言語・テーマ（Task 9）を足す。
 - `debug.ts` に足す：`open(path: string): Promise<void>`、`state(): { file: string | null; kind: string; dirty: boolean; view: View; text: string | null; tree: string[] }`（`tree` は見えている行のパス）。
 
@@ -359,7 +359,8 @@ tests/core/*.test.ts  tests/main/*.test.ts  tests/fixtures/roundtrip/*.md
   - `open('src/x.ts')` → `pre` に中身があり、`contenteditable` でない。
   - `open('bin.dat')`・`open('sjis.md')` → それぞれの文言が出て、落ちない。
   - `docs/api.md` を引数にして起動 → `state().file === 'docs/api.md'`（`.git` のあるフォルダが開く）。
-  - Ctrl+B を送る → 左の幅が 0。もう一度 → 250。
+  - Ctrl+Shift+L を送る → 左の幅が 0。もう一度 → 250。
+  - ノートで文字を選んで Ctrl+B を送る → 太字になり、左の幅は変わらない。
 - [ ] **Step 2: `KONAI_NOTE_STEPS=open npm run smoke` → FAIL。**
 - [ ] **Step 3: 実装**（shell、tree、viewers、note、`konai-asset:`、CSS）。
 - [ ] **Step 4: `npm run smoke` → `roundtrip` も `open` も ok。`npm start -- <手元のリポジトリ>` で目でも確かめる（`node_modules` のあるフォルダを開いて、すぐ出ること）。**

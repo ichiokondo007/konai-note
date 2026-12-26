@@ -16,6 +16,9 @@ const APP_NAME = 'konai-note';
 /** The opened folder, and the file named on the command line. Only the command line and the folder dialog set it. */
 let current: Target | null = target(launchArgs(), process.env.OWD ?? process.cwd(), statKind);
 
+/** The folder chosen in the dialog, until the page has closed what it has open and asks for it (openPicked). */
+let picked: string | null = null;
+
 /** The command line without the program, its flags and (when started as `electron <app>`) the app. */
 function launchArgs(): string[] {
   return process.argv.slice(1).filter((arg) => !arg.startsWith('-')).slice(process.defaultApp ? 1 : 0);
@@ -73,8 +76,14 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'onChanged' | 'onMenu'>]: (.
   opened: async () => openedNow(),
   pickFolder: async () => {
     const { canceled, filePaths } = await showOpenDialog({ properties: ['openDirectory'] });
-    if (canceled || !filePaths[0]) return null;
-    current = { root: filePaths[0], file: null };
+    if (canceled || !filePaths[0]) return false;
+    picked = filePaths[0];
+    return true;
+  },
+  openPicked: async () => {
+    if (picked === null) throw new Error('no folder was picked');
+    current = { root: picked, file: null };
+    picked = null;
     return openedNow();
   },
   list: async (dir) => projectFs.list(openRoot(), str(dir)),
@@ -124,6 +133,8 @@ async function asset(request: Request): Promise<Response> {
 
 function buildMenu(lang: Lang): Menu {
   const ask = (action: MenuAction) => () => BrowserWindow.getAllWindows()[0]?.webContents.send('menu', action);
+  // For keys the page takes itself: here they are only shown.
+  const shown = (accelerator: string): MenuItemConstructorOptions => ({ accelerator, registerAccelerator: false });
   const role = (key: Key, name: MenuItemConstructorOptions['role']): MenuItemConstructorOptions => ({ label: t(lang, key), role: name });
   return Menu.buildFromTemplate([
     {
@@ -137,8 +148,9 @@ function buildMenu(lang: Lang): Menu {
     {
       label: t(lang, 'menuEdit'),
       submenu: [
-        role('menuUndo', 'undo'),
-        role('menuRedo', 'redo'),
+        // Not the roles: they know the browser's history, and a note has its editor's own.
+        { label: t(lang, 'menuUndo'), ...shown('CmdOrCtrl+Z'), click: ask('undo') },
+        { label: t(lang, 'menuRedo'), ...shown('CmdOrCtrl+Shift+Z'), click: ask('redo') },
         { type: 'separator' },
         role('menuCut', 'cut'),
         role('menuCopy', 'copy'),
@@ -148,8 +160,7 @@ function buildMenu(lang: Lang): Menu {
     },
     {
       label: t(lang, 'menuView'),
-      // The page takes the key itself: here it is only shown.
-      submenu: [{ label: t(lang, 'toggleSide'), accelerator: 'CmdOrCtrl+B', registerAccelerator: false, click: ask('toggleSide') }],
+      submenu: [{ label: t(lang, 'toggleSide'), ...shown('CmdOrCtrl+Shift+L'), click: ask('toggleSide') }],
     },
   ]);
 }

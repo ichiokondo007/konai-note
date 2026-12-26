@@ -2,7 +2,7 @@
 //   KONAI_NOTE_STEP=roundtrip  the Markdown of tests/fixtures/roundtrip/, opened and written back
 //   KONAI_NOTE_STEP=open       the window: the file list, and what is shown for each kind of file
 // KONAI_NOTE_RUN is which start of the step this is (from 0); scripts/run-smoke.mjs has the files and arguments of each.
-const { app, BrowserWindow, dialog, Menu, net } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, net } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -12,6 +12,13 @@ if (!profile) throw new Error('KONAI_NOTE_PROFILE is required');
 app.setPath('userData', profile);
 // The texts checked are the Japanese ones, whatever this computer's language is.
 app.commandLine.appendSwitch('lang', 'ja');
+// What the main process answers the page with, by name: a check may put its own answer in for a while.
+const answers = {};
+const handle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (name, answer) => {
+  answers[name] = answer;
+  handle(name, (...args) => answers[name](...args));
+};
 require('../../out/main.cjs');
 
 const root = path.join(__dirname, '..', '..');
@@ -118,10 +125,10 @@ async function roundtrip(debug) {
   }
 }
 
-/** Waits until what `get` gives passes `test` (30 s at most), and gives the last one. */
-async function until(get, test) {
+/** Waits until what `get` gives passes `test` (5 s at most, by default), and gives the last one. */
+async function until(get, test, tries = 50) {
   let value = await get();
-  for (let i = 0; i < 300 && !test(value); i++) {
+  for (let i = 0; i < tries && !test(value); i++) {
     await sleep(100);
     value = await get();
   }
@@ -140,18 +147,30 @@ function press(wc, keyCode, modifiers = []) {
   wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
 }
 
-const TOP = ['asset', 'docs', 'node_modules', 'src', 'big.md', 'bin.dat', 'plan.konai', 'sjis.md'];
+/** Presses the middle of an element with the mouse. */
+async function click(wc, selector) {
+  const { x, y } = await wc.executeJavaScript(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+  for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 });
+}
+
+/** Presses an item of the menu bar. */
+function menuItem(wc, menu, label) {
+  const { submenu } = Menu.getApplicationMenu().items.find((item) => item.label === menu);
+  submenu.items.find((item) => item.label === label).click(undefined, BrowserWindow.fromWebContents(wc), wc);
+}
+
+const TOP = ['asset', 'docs', 'node_modules', 'src', '.env', 'big.md', 'bin.dat', 'mixed.md', 'plan.konai', 'sjis.md'];
 /** What the right side says (a message), or null. */
 const NOTICE = `document.querySelector('.content .notice p')?.textContent ?? null`;
 
-async function openFolder(debug, js, wc) {
+async function openFolder(debug, js, wc, logged) {
   const tree = async () => (await debug('state')).tree;
   const shown = async () => { const { file, kind, dirty, view, text } = await debug('state'); return { file, kind, dirty, view, text }; };
   const nothing = { dirty: false, view: 'preview', text: null };
   await expectSoon('open:list', async () => (await tree()).slice().sort(), TOP.slice().sort());
   check('open:list:folders-first', (await tree()).slice(0, 4).sort().join() === TOP.slice(0, 4).join(), String(await tree()));
   await expectSoon('open:project-name', () => js(`document.querySelector('.project').textContent`), 'open');
-  await expectSoon('open:faint', () => js(`[...document.querySelectorAll('.tree .faint')].map((row) => row.dataset.path)`), ['node_modules']);
+  await expectSoon('open:faint', () => js(`[...document.querySelectorAll('.tree .faint')].map((row) => row.dataset.path).sort()`), ['.env', 'node_modules']);
   await expectSoon('open:nothing-yet', shown, { file: null, kind: 'none', ...nothing });
 
   await debug('open', 'docs/api.md');
@@ -177,19 +196,26 @@ async function openFolder(debug, js, wc) {
   await expectSoon('open:text', () => js(`(() => { const pre = document.querySelector('.content pre'); return [pre?.textContent, pre?.isContentEditable]; })()`), ['const x = 1;\n', false]);
   await expectSoon('open:text:state', shown, { file: 'src/x.ts', kind: 'other', ...nothing });
 
+  await debug('open', 'mixed.md');
+  await expectSoon('open:mixed-line-endings', shown, { file: 'mixed.md', kind: 'markdown', dirty: false, view: 'preview', text: 'one\r\n\r\ntwo\n\nthree\r\n' });
+
   const buttons = () => js(`document.querySelectorAll('.content .notice button').length`);
   for (const [file, kind, message, count] of [
     ['bin.dat', 'binary', '表示できません', 1],
     ['sjis.md', 'notUtf8', 'UTF-8 ではないので開けません', 1],
     ['big.md', 'tooLarge', '大きすぎるので開けません（5.0 MB）', 1],
     ['gone.md', 'missing', 'ファイルが見つかりません', 0],
+    ['asset/gone.png', 'missing', 'ファイルが見つかりません', 0],
+    ['asset/broken.png', 'binary', '表示できません', 1],
     ['plan.konai', 'konai', 'konai-draw の図です（フェーズ 2 で開けるようになります）', 0],
     ['docs', 'failed', '開けませんでした', 0],
   ]) {
     await debug('open', file);
-    await expectSoon(`open:${kind}`, async () => [await js(NOTICE), await buttons()], [message, count]);
-    await expectSoon(`open:${kind}:state`, shown, { file, kind, ...nothing });
+    await expectSoon(`open:${file}`, async () => [await js(NOTICE), await buttons()], [message, count]);
+    await expectSoon(`open:${file}:state`, shown, { file, kind, ...nothing });
   }
+  // The list never opens a folder this way: it is a failure no one expects, and only those are logged.
+  await logged('open:docs:logged', /not a file/);
 
   // Of two asked for at once, the last one stays.
   await Promise.all([debug('open', 'docs/api.md'), debug('open', 'src/x.ts')]);
@@ -232,16 +258,73 @@ async function openFolder(debug, js, wc) {
   const heights = () => js(`['.side-top', '.main-top', '.status'].map((s) => document.querySelector(s).getBoundingClientRect().height)`);
   await expectSoon('open:sizes', async () => [await width(), ...await heights()], [250, 34, 34, 26]);
   await js(`document.querySelector('.content .ProseMirror').focus()`);
+  press(wc, 'L', ['control', 'shift']);
+  await expectSoon('open:shortcut:closes', width, 0);
+  press(wc, 'L', ['control', 'shift']);
+  await expectSoon('open:shortcut:opens', width, 250);
+  const text = async () => (await shown()).text;
+  press(wc, 'A', ['control']);
+  await sleep(150);
   press(wc, 'B', ['control']);
-  await expectSoon('open:ctrl-b:closes', width, 0);
-  press(wc, 'B', ['control']);
-  await expectSoon('open:ctrl-b:opens', width, 250);
+  await expectSoon('open:ctrl-b:bold', async () => [await text(), await width()], ['# **API**\n', 250]);
+  press(wc, 'Z', ['control']);
+  await expectSoon('open:ctrl-z', text, '# API\n');
   await js(`document.querySelector('.toggle-side').click()`);
   await expectSoon('open:button:closes', width, 0);
-  const view = Menu.getApplicationMenu().items.find((item) => item.label === '表示');
-  view.submenu.items[0].click();
+  menuItem(wc, '表示', '左の一覧を開く・閉じる');
   await expectSoon('open:menu:opens', width, 250);
   await expectSoon('open:unchanged', async () => (await shown()).dirty, false);
+
+  await js(`document.querySelector('.content .ProseMirror').focus()`);
+  press(wc, 'End', ['control']);
+  await sleep(150);
+  await wc.insertText('X');
+  await expectSoon('open:typed', text, '# APIX\n');
+  menuItem(wc, '編集', '元に戻す');
+  await expectSoon('open:menu:undo', text, '# API\n');
+  menuItem(wc, '編集', 'やり直す');
+  await expectSoon('open:menu:redo', text, '# APIX\n');
+  // In an ordinary input they are about what was typed there.
+  await js(`(() => { const input = document.createElement('input'); input.id = 'probe'; document.body.append(input); input.focus(); })()`);
+  await wc.insertText('abc');
+  const both = async () => [await js(`document.querySelector('#probe').value`), await text()];
+  await expectSoon('open:input:typed', both, ['abc', '# APIX\n']);
+  menuItem(wc, '編集', '元に戻す');
+  await expectSoon('open:input:undo', both, ['', '# APIX\n']);
+  menuItem(wc, '編集', 'やり直す');
+  await expectSoon('open:input:redo', both, ['abc', '# APIX\n']);
+  await js(`document.querySelector('#probe').remove()`);
+
+  const menuOpen = () => js(`document.querySelector('.menu').matches(':popover-open')`);
+  await click(wc, '.project');
+  await expectSoon('open:project-menu:opens', menuOpen, true);
+  await click(wc, '.project');
+  await sleep(300);
+  await expectSoon('open:project-menu:closes', menuOpen, false);
+
+  // Two readings of one folder: the later one counts, also when the earlier one ends last.
+  const list = answers.list;
+  const waits = [600, 0];
+  answers.list = async (_e, dir) => {
+    const wait = waits.shift();
+    await sleep(wait);
+    return [{ name: wait ? 'old' : 'new', path: `${dir}/${wait ? 'old' : 'new'}`, dir: false }];
+  };
+  await js(`(() => { for (let i = 0; i < 3; i++) document.querySelector('.tree [data-path="node_modules"]').click(); })()`);
+  await sleep(1000);
+  await expectSoon('open:list:latest-reading', async () => (await tree()).filter((p) => p.startsWith('node_modules/')), ['node_modules/new']);
+  answers.list = async () => { throw new Error('unreadable on purpose'); };
+  await js(`(() => { for (let i = 0; i < 2; i++) document.querySelector('.tree [data-path="node_modules"]').click(); })()`);
+  await expectSoon('open:list:unreadable', () => js(`document.querySelector('.tree .unreadable')?.textContent`), '読めませんでした');
+  await logged('open:list:unreadable:logged', /unreadable on purpose/);
+  answers.list = list;
+
+  // An editor that cannot be taken down does not keep the next file from being opened.
+  await js(`document.querySelector('.content .ProseMirror').pmViewDesc.destroy = () => { throw new Error('destroy on purpose'); }; 0`);
+  await debug('open', 'src/x.ts').catch(() => undefined);
+  await debug('open', 'docs/api.md').catch(() => undefined);
+  await expectSoon('open:after-failed-destroy', async () => [(await shown()).file, await js(`document.querySelectorAll('.content .milkdown').length`)], ['docs/api.md', 1]);
+  await logged('open:after-failed-destroy:logged', /destroy on purpose/);
 }
 
 async function openFile(debug) {
@@ -249,7 +332,7 @@ async function openFile(debug) {
   await expectSoon('open:file-argument:list', async () => (await debug('state')).tree.filter((p) => p.startsWith('docs')), ['docs', 'docs/api.md']);
 }
 
-async function openNothing(debug, js) {
+async function openNothing(debug, js, wc, logged) {
   await expectSoon('open:no-folder', () => js(`document.querySelector('.notice button')?.textContent`), 'フォルダを開く');
   const dir = path.join(process.env.KONAI_NOTE_TEMP, 'open');
   // No one can answer a real dialog here.
@@ -258,12 +341,35 @@ async function openNothing(debug, js) {
   await js(`document.querySelector('.notice button').click()`);
   await sleep(300);
   await expectSoon('open:pick:cancelled', async () => [(await debug('state')).tree, await js(`!!document.querySelector('.notice button')`)], [[], true]);
+  const message = () => js(`document.querySelector('.status')?.textContent`);
+  const pickFolder = answers.pickFolder;
+  answers.pickFolder = async () => { throw new Error('pick on purpose'); };
+  await js(`document.querySelector('.notice button').click()`);
+  await expectSoon('open:pick:failed', message, 'フォルダを開けませんでした');
+  await logged('open:pick:failed:logged', /pick on purpose/);
+  answers.pickFolder = pickFolder;
+  // There is no list to hide yet.
+  menuItem(wc, '表示', '左の一覧を開く・閉じる');
   answer = { canceled: false, filePaths: [dir] };
   await js(`document.querySelector('.notice button').click()`);
   await expectSoon('open:pick', async () => (await debug('state')).tree.slice().sort(), TOP.slice().sort());
+  await expectSoon('open:pick:list-shown', async () => [await js(`document.querySelector('.side').getBoundingClientRect().width`), await message()], [250, '']);
 
   await debug('open', 'docs/api.md');
   answer = { canceled: false, filePaths: [path.join(dir, 'docs')] };
+  // The note is closed before the main process changes folders; when that fails, the old folder is still the one open.
+  const openPicked = answers.openPicked;
+  let noteThere = null;
+  answers.openPicked = async () => {
+    noteThere = await js(`document.querySelectorAll('.content .milkdown').length`);
+    throw new Error('change on purpose');
+  };
+  menuItem(wc, 'ファイル', 'フォルダを開く…');
+  await expectSoon('open:change:failed', async () => [await message(), noteThere, (await debug('state')).file], ['フォルダを開けませんでした', 0, null]);
+  await logged('open:change:failed:logged', /change on purpose/);
+  await debug('open', 'docs/api.md');
+  await expectSoon('open:change:failed:goes-on', async () => [await message(), (await debug('state')).text], ['', '# API\n']);
+  answers.openPicked = openPicked;
   await js(`document.querySelector('.project').click()`);
   await js(`document.querySelector('.menu button').click()`);
   await expectSoon('open:pick:another', async () => { const { tree, file } = await debug('state'); return { tree, file }; }, { tree: ['api.md'], file: null });
@@ -279,10 +385,16 @@ app.whenReady().then(async () => {
   const problems = [];
   wc.on('console-message', (e) => { if (e.level === 'error' || e.level === 'warning') problems.push(`${e.level}: ${e.message}`); });
   const js = (code) => wc.executeJavaScript(code);
+  /** Checks that the page logged this, and takes it from the problems. */
+  const logged = async (name, pattern) => {
+    const there = await until(() => problems.some((p) => pattern.test(p)), Boolean);
+    check(name, there, `not in the console: ${pattern}`);
+    for (let i = problems.length - 1; i >= 0; i--) if (pattern.test(problems[i])) problems.splice(i, 1);
+  };
   // The page puts it there when it has shown what it was started with.
-  const up = await until(() => js('!!window.__konaiNoteDebug').catch(() => false), Boolean);
+  const up = await until(() => js('!!window.__konaiNoteDebug').catch(() => false), Boolean, 300);
   check('the page starts', up, problems.join(' | '));
-  if (up) await run((name, ...args) => js(`window.__konaiNoteDebug.${name}(...${JSON.stringify(args)})`), js, wc);
+  if (up) await run((name, ...args) => js(`window.__konaiNoteDebug.${name}(...${JSON.stringify(args)})`), js, wc, logged);
   check('the page has no errors or warnings', problems.length === 0, problems.join(' | '));
   app.exit(failures ? 1 : 0);
 }).catch((err) => {

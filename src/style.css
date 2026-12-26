@@ -24,6 +24,7 @@ html, body {
 .frame { height: 100%; display: flex; flex-direction: column; }
 .panes { flex: 1; min-height: 0; display: flex; }
 .status { box-sizing: border-box; flex: none; height: 26px; border-top: 1px solid var(--line); background: var(--side); }
+.message { display: block; padding: 0 10px; line-height: 25px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .side { flex: none; width: 250px; display: flex; flex-direction: column; overflow: hidden; background: var(--side); }
 /* Hidden, not only narrow, so that Tab does not go into it. */
@@ -68,7 +69,7 @@ html, body {
 .picture { box-sizing: border-box; min-height: 100%; display: grid; place-items: center; padding: 24px; }
 .picture img { max-width: 100%; }
 .text { box-sizing: border-box; min-height: 100%; margin: 0; padding: 16px 20px; font: 13px/1.6 ui-monospace, Consolas, "Noto Sans Mono CJK JP", monospace; tab-size: 4; outline: none; }
-.notice { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--muted); }
+.notice { height: 100%; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--muted); }
 .notice p { margin: 0; }
 .notice button { height: 32px; padding: 0 16px; color: #ffffff; background: var(--accent); }
 .notice button:hover { background: #115e59; }

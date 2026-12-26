@@ -1,6 +1,7 @@
 // The preview that is edited in place: makes and destroys the editor part (Milkdown Crepe).
 import { Crepe } from '@milkdown/crepe';
 import { editorViewCtx } from '@milkdown/kit/core';
+import { redo, undo } from '@milkdown/kit/prose/history';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import type { CrepeLabels } from '../core/labels.ts';
 import { keepDefinitions } from './keepDefinitions.ts';
@@ -10,6 +11,8 @@ export interface EditorPane {
   setReadonly(value: boolean): void;
   /** Called at once at every change of the document, also one the editor makes itself: compare getMarkdown(). */
   onChange(cb: () => void): void;
+  undo(): void;
+  redo(): void;
   focus(): void;
   readonly root: HTMLElement;
   destroy(): Promise<void>;
@@ -70,6 +73,8 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
     onChange: (cb) => {
       crepe.on((listener) => listener.stateUpdated((_ctx, state, before) => { if (!state.doc.eq(before.doc)) cb(); }));
     },
+    undo: () => { undo(view.state, view.dispatch); },
+    redo: () => { redo(view.state, view.dispatch); },
     focus: () => view.focus(),
     destroy: async () => {
       await crepe.destroy();

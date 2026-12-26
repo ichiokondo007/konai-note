@@ -12,7 +12,7 @@ import { noticeView, pictureView, textView } from './viewers.ts';
 interface Shown { file: string | null; kind: string; note: Note | null }
 const NOTHING: Shown = { file: null, kind: 'none', note: null };
 
-function element(tag: string, className: string, ...children: Node[]): HTMLElement {
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: Node[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   e.className = className;
   e.append(...children);
@@ -36,7 +36,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
   // A popover closes by itself on Esc and on a press outside.
   const menu = element('div', 'menu', pick);
   menu.popover = 'auto';
-  project.addEventListener('click', () => menu.togglePopover());
+  // Not a click handler: the press would close the menu and the click open it again.
+  project.popoverTargetElement = menu;
   pick.addEventListener('click', () => {
     menu.hidePopover();
     void pickFolder();
@@ -52,9 +53,16 @@ export async function startShell(app: HTMLElement): Promise<void> {
   const content = element('div', 'content');
   const main = element('main', 'main', element('div', 'main-top', fileName, toggle), content);
   // TODO(Task 6, Task 9): the state of saving and the path on the left, the settings on the right.
-  const frame = element('div', 'frame', element('div', 'panes', side, main), element('footer', 'status'));
+  const message = element('span', 'message');
+  message.setAttribute('role', 'status');
+  const status = element('footer', 'status', message);
+  const panes = element('div', 'panes', side, main);
+  const frame = element('div', 'frame', status);
+  app.replaceChildren(frame);
 
   function toggleSide(): void {
+    // The welcome has no list.
+    if (!tree) return;
     const closed = side.classList.toggle('closed');
     toggle.setAttribute('aria-expanded', String(!closed));
   }
@@ -62,38 +70,53 @@ export async function startShell(app: HTMLElement): Promise<void> {
 
   // --- What is on the right ---
   // One change at a time: what was there is closed (and saved) before the next one is made.
-  let queue: Promise<unknown> = Promise.resolve();
-  function inTurn<T>(work: () => Promise<T>): Promise<T> {
-    const done = queue.then(work);
-    queue = done.catch(() => undefined);
-    return done;
+  let queue: Promise<void> = Promise.resolve();
+  /** Never rejects: when work does, the person is told `failure`. */
+  function inTurn(failure: Key, work: () => Promise<void>): Promise<void> {
+    queue = queue.then(work).catch((cause: unknown) => tell(failure, cause));
+    return queue;
+  }
+
+  /** Says in the bottom bar what failed, until the next thing is opened. */
+  function tell(failure: Key, cause: unknown): void {
+    console.error(cause);
+    message.textContent = say(failure);
   }
 
   /** The file asked for last: one that was asked for before it and is still waiting is not opened. */
   let wanted: string | null = null;
   function open(path: string): Promise<void> {
     wanted = path;
-    return inTurn(async () => { if (wanted === path) await show(path); });
+    return inTurn('failed', async () => { if (wanted === path) await show(path); });
   }
 
-  async function close(): Promise<void> {
-    await shown.note?.close();
+  /** Empties the right side. false when the note there could not be saved: it stays, with what was typed. */
+  async function close(): Promise<boolean> {
+    try {
+      await shown.note?.close();
+    } catch (cause) {
+      tell('noteNotClosed', cause);
+      return false;
+    }
     shown = NOTHING;
     fileName.textContent = '';
     content.replaceChildren();
+    return true;
   }
 
   async function show(path: string): Promise<void> {
-    tree?.select(path);
+    message.textContent = '';
     // The note that is open stays as it is, with its undo history.
-    if (shown.note?.path === path) return;
-    await close();
+    if (shown.note?.path !== path && !await close()) return;
+    tree?.select(path);
+    if (shown.note) return;
     fileName.textContent = basename(path);
     const host = element('div', 'host');
     content.append(host);
     try {
       shown = { file: path, ...await fill(host, path) };
-    } catch {
+    } catch (cause) {
+      console.error(cause);
       host.replaceChildren(noticeView(say('failed')));
       shown = { file: path, kind: 'failed', note: null };
     }
@@ -103,8 +126,14 @@ export async function startShell(app: HTMLElement): Promise<void> {
   async function fill(host: HTMLElement, path: string): Promise<{ kind: string; note: Note | null }> {
     const kind = fileKind(path);
     if (kind === 'image') {
-      host.append(pictureView(path, () => host.replaceChildren(withOs(say('binary'), path))));
-      return { kind, note: null };
+      const picture = await pictureView(path);
+      if (picture) {
+        host.append(picture);
+        return { kind, note: null };
+      }
+      const gone = (await api.read(path)).kind === 'missing';
+      host.append(gone ? noticeView(say('missing')) : withOs(say('binary'), path));
+      return { kind: gone ? 'missing' : 'binary', note: null };
     }
     if (kind === 'konai') {
       host.append(noticeView(say('konai')));
@@ -123,31 +152,31 @@ export async function startShell(app: HTMLElement): Promise<void> {
   }
 
   /** A message with the button that opens the file in the OS's app. */
-  function withOs(message: string, path: string): HTMLElement {
-    const view = noticeView(message, {
+  function withOs(text: string, path: string): HTMLElement {
+    return noticeView(text, {
       label: say('openWithOs'),
       run: () => {
-        api.openWithOs(path).catch(() => view.replaceWith(noticeView(say('openWithOsFailed'))));
+        api.openWithOs(path).catch((cause: unknown) => tell('openWithOsFailed', cause));
       },
     });
-    return view;
   }
 
   // --- The folder ---
   function pickFolder(): Promise<void> {
-    return inTurn(async () => {
+    return inTurn('folderFailed', async () => {
+      message.textContent = '';
+      if (!await api.pickFolder()) return;
       // Before the main process changes folders: what is written later would go into the new one.
-      await shown.note?.flush();
-      const opened = await api.pickFolder();
-      if (opened) await showProject(opened);
+      if (await close()) await showProject(await api.openPicked());
     });
   }
 
+  /** The right side must be empty by now. */
   async function showProject(opened: Opened): Promise<void> {
+    // Files of the old folder that are still waiting are not opened.
     wanted = null;
-    await close();
     if (opened.root === null) {
-      app.replaceChildren(noticeView(say('welcome'), { label: say('openFolder'), run: () => { void pickFolder(); } }));
+      frame.replaceChildren(noticeView(say('welcome'), { label: say('openFolder'), run: () => { void pickFolder(); } }), status);
       return;
     }
     project.textContent = opened.rootName;
@@ -157,26 +186,39 @@ export async function startShell(app: HTMLElement): Promise<void> {
     list = element('div', 'tree');
     old.replaceWith(list);
     tree = createTree(list, lang, { open: (path) => { void open(path); } });
-    app.replaceChildren(frame);
+    frame.replaceChildren(panes, status);
     await tree.refresh();
     if (opened.file !== null) await show(opened.file);
   }
 
-  // Taken before the editor gets it, where Ctrl+B would be bold.
+  // --- Keys and the menu bar ---
   window.addEventListener('keydown', (e) => {
     const mod = navigator.platform.startsWith('Mac') ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    if (!mod || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'b') return;
+    if (!mod || !e.shiftKey || e.altKey || e.key.toLowerCase() !== 'l') return;
+    // Whatever has the focus does not get it as well.
     e.preventDefault();
     e.stopPropagation();
     if (!e.repeat) toggleSide();
   }, { capture: true });
+
+  /** In the note, but in an ordinary input (a link's address, a picture's caption) on what was typed there. */
+  function stepHistory(step: 'undo' | 'redo'): void {
+    const at = document.activeElement;
+    if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) document.execCommand(step);
+    else shown.note?.[step]();
+  }
+
   api.onMenu((action) => {
-    if (action === 'openFolder') void pickFolder();
-    else toggleSide();
+    switch (action) {
+      case 'openFolder': void pickFolder(); break;
+      case 'undo':
+      case 'redo': stepHistory(action); break;
+      case 'toggleSide': toggleSide(); break;
+      default: action satisfies never;
+    }
   });
 
-  const start = await api.opened();
-  await inTurn(() => showProject(start));
+  await inTurn('folderFailed', async () => showProject(await api.opened()));
 
   installDebug({
     open,

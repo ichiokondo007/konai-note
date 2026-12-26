@@ -8,17 +8,21 @@ export function assetUrl(path: string): string {
 
 let shownPictures = 0;
 
-export function pictureView(path: string, onError: () => void): HTMLElement {
+/** null when there is no picture to show: the file is gone, or is not one. */
+export async function pictureView(path: string): Promise<HTMLElement | null> {
   const view = document.createElement('div');
   view.className = 'picture';
   const img = document.createElement('img');
   img.alt = path;
-  img.addEventListener('error', onError);
   // The page keeps a picture by its address, also when the file has changed or another folder is open: a new
   // address each time.
   img.src = `${assetUrl(path)}?${++shownPictures}`;
+  const loaded = await new Promise<boolean>((resolve) => {
+    img.addEventListener('load', () => resolve(true));
+    img.addEventListener('error', () => resolve(false));
+  });
   view.append(img);
-  return view;
+  return loaded ? view : null;
 }
 
 /** Text that can be selected but not changed. */

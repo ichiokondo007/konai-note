@@ -26,13 +26,28 @@ export function createTree(host: HTMLElement, lang: Lang, on: { open(path: strin
   /** The row the keyboard is on. */
   let cursor: string | null = null;
 
-  async function load(dir: string): Promise<void> {
-    read.set(dir, await window.konaiNote.list(dir).catch(() => null));
+  /** The last request for each folder: what an earlier one brings after it is out of date. */
+  const requests = new Map<string, symbol>();
+
+  async function load(dir: string): Promise<Entry[] | null> {
+    const request = Symbol();
+    requests.set(dir, request);
+    const entries = await window.konaiNote.list(dir).catch((cause: unknown) => {
+      console.error(cause);
+      return null;
+    });
+    if (requests.get(dir) === request) read.set(dir, entries);
+    return entries;
+  }
+
+  /** dir and the open folders in it. From the top down: an open folder that is gone is not asked for. */
+  async function loadOpen(dir: string): Promise<void> {
+    const entries = await load(dir) ?? [];
+    await Promise.all(entries.filter((e) => e.dir && open.has(e.path)).map((e) => loadOpen(e.path)));
   }
 
   async function refresh(dir = ''): Promise<void> {
-    const under = [...open].filter((d) => d !== dir && (dir === '' || d.startsWith(`${dir}/`)));
-    await Promise.all([dir, ...under].map(load));
+    await loadOpen(dir);
     render();
   }
 
@@ -145,13 +160,18 @@ export function createTree(host: HTMLElement, lang: Lang, on: { open(path: strin
 
   /** Opens the folders that path is in. */
   async function reveal(path: string): Promise<void> {
-    const closed: string[] = [];
-    for (let dir = dirname(path); dir !== ''; dir = dirname(dir)) if (!open.has(dir)) closed.push(dir);
-    if (closed.length > 0) {
-      for (const dir of closed) open.add(dir);
-      await Promise.all(closed.map(load));
-      render();
+    const dirs: string[] = [];
+    for (let dir = dirname(path); dir !== ''; dir = dirname(dir)) dirs.unshift(dir);
+    let changed = false;
+    for (const dir of dirs) {
+      const siblings = read.get(dirname(dir)) ?? await load(dirname(dir));
+      if (!siblings?.some((e) => e.dir && e.path === dir)) break;
+      if (open.has(dir)) continue;
+      open.add(dir);
+      await load(dir);
+      changed = true;
     }
+    if (changed) render();
     scrollToCursor();
   }
 

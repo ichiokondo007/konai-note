@@ -13,7 +13,12 @@ export type FileContent =
 export type View = 'preview' | 'source' | 'split';
 
 /** What the menu bar asks of the page. */
-export type MenuAction = 'openFolder' | 'toggleSide';
+export const MENU_ACTIONS = ['openFolder', 'undo', 'redo', 'toggleSide'] as const;
+export type MenuAction = (typeof MENU_ACTIONS)[number];
+
+export function isMenuAction(v: unknown): v is MenuAction {
+  return (MENU_ACTIONS as readonly unknown[]).includes(v);
+}
 
 /** root is the folder's absolute path in the OS's form, only to be shown; null when no folder is open. */
 export interface Opened { root: string | null; rootName: string; file: string | null }
@@ -24,8 +29,10 @@ export interface Opened { root: string | null; rootName: string; file: string | 
  */
 export interface KonaiNoteApi {
   opened(): Promise<Opened>;
-  /** The folder picked becomes the opened one. null when the user cancels. */
-  pickFolder(): Promise<Opened | null>;
+  /** Asks for a folder; false when the user cancels. The opened folder stays as it is until openPicked. */
+  pickFolder(): Promise<boolean>;
+  /** The folder picked last becomes the opened one. Save and close what is open before: its paths are of the old one. */
+  openPicked(): Promise<Opened>;
   /** In the order to show. `.git` is left out. */
   list(dir: string): Promise<Entry[]>;
   read(path: string): Promise<FileContent>;

@@ -43,6 +43,9 @@ const STEPS = {
       'big.md': 'x'.repeat(5 * 1024 * 1024 + 1),
       'plan.konai': '{}',
       'node_modules/m/index.js': '',
+      '.env': 'A=1\n',
+      'mixed.md': 'one\r\n\r\ntwo\n\nthree\r\n',
+      'asset/broken.png': 'not a picture',
       '.git/HEAD': 'ref: refs/heads/main\n',
     });
     project('.', { 'outside.png': PIXEL });
