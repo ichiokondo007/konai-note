@@ -18,32 +18,67 @@ const check = (name, ok, reason) => {
   if (!ok) failures++;
 };
 
-// Where to type in each file: in an ordinary paragraph, and in what the file is about (twice for the lists: one
-// written the way the serializer writes, one not).
+// Where to type in each file: in an ordinary paragraph, and in what the file is about. The block typed in is the
+// outermost Markdown block (a whole list, table, quote or code block). It is the run of non-blank lines round the
+// anchor; where it is not, the table says its first and last line.
 const ANCHORS = {
   'ai-doc': ['JSON Schema で検査し', '送信元ごとに数える'],
   'table-aligned': ['そろえた表の前', '日本語の名前'],
-  'nested-list': ['段落をはさみ', '準備をする', '4 つ空白の項目'],
+  'nested-list': [
+    '段落をはさみ',
+    { anchor: '準備をする', first: '1. 準備をする', last: '3. 確かめる' },
+    { anchor: '4 つ空白の項目', first: '* 4 つ空白の項目', last: '* 最後の項目' },
+  ],
   'task-list': ['来週の分', 'テストを書く'],
-  code: ['言語なしの囲み', 'let inner'],
+  code: ['言語なしの囲み', 'let inner', { anchor: 'total', first: '    $ ls -la', last: '    total 0' }],
   'links-images': ['参照のリンク', '脚注のある文'],
   html: ['コメントの後ろの段落', '折りたたみの中の段落'],
   japanese: ['絵文字は', '全角のコロン'],
   escapes: ['最後の段落', '番号ではない'],
   'quote-rule': ['星の線の前', '引用の中のリスト'],
-  spacing: ['空行が 3 行あと', '空行なしの段落'],
+  spacing: [
+    '空行が 3 行あと',
+    { anchor: '空行なしの段落', first: '空行なしの段落です。', last: '空行なしの段落です。' },
+    { anchor: '空行なしのリスト', first: '- 空行なしのリスト', last: '- 2 つ目' },
+  ],
   'no-trailing-newline': ['途中の段落', '改行がありません'],
 };
 
-/** body cut round the run of non-blank lines that has anchor. */
-function cut(body, anchor) {
-  const at = body.indexOf(anchor);
-  if (at < 0 || body.indexOf(anchor, at + 1) >= 0) throw new Error(`the anchor ${anchor} must be in the file exactly once`);
+/** Where text is in body; it must be there exactly once. */
+function placeOf(body, text) {
+  const at = body.indexOf(text);
+  if (at < 0 || body.indexOf(text, at + 1) >= 0) throw new Error(`${JSON.stringify(text)} must be in the file exactly once`);
+  return at;
+}
+
+/** body cut round the block of a place in the table. */
+function cut(body, { anchor, first, last }) {
+  const at = placeOf(body, anchor);
+  if (first) {
+    // Whole lines, so that `first` and `last` cannot stand for less than the table shows.
+    const lines = `\n${body}\n`;
+    const start = placeOf(lines, `\n${first}\n`);
+    const end = placeOf(lines, `\n${last}\n`) + last.length;
+    if (at < start || at >= end) throw new Error(`${anchor} is not between its first and last line`);
+    return { before: body.slice(0, start), after: body.slice(end) };
+  }
   for (const run of body.matchAll(/[^\n]*\S[^\n]*(?:\n[^\n]*\S[^\n]*)*/g)) {
     const end = run.index + run[0].length;
-    if (at < end) return { before: body.slice(0, run.index), block: run[0], after: body.slice(end) };
+    if (at < end) return { before: body.slice(0, run.index), after: body.slice(end) };
   }
   throw new Error('unreachable');
+}
+
+/**
+ * Whether only the block changed. The blank lines next to it may change in number; the rest of the file, its last
+ * line ending included, may not.
+ */
+function onlyBlockChanged(body, { before, after }, r) {
+  const head = before.replace(/(?:\n[ \t]*)+$/, '');
+  const tail = /[^ \t\n]/.test(after) ? after.replace(/^(?:[ \t]*\n)+/, '') : after;
+  if (r === body || r.length < head.length + tail.length || !r.startsWith(head) || !r.endsWith(tail)) return false;
+  const middle = r.slice(head.length, r.length - tail.length);
+  return (head === '' || middle.startsWith('\n')) && (tail === '' || tail === after || middle.endsWith('\n'));
 }
 
 /** Where two texts part, and 200 characters of each from there. */
@@ -65,11 +100,12 @@ async function roundtrip(debug) {
     check(`roundtrip:${name}:same`, same === body, difference(body, same));
 
     const reasons = [];
-    for (const anchor of anchors) {
-      const { before, block, after } = cut(body, anchor);
+    for (const entry of anchors) {
+      const place = typeof entry === 'string' ? { anchor: entry } : entry;
+      const { anchor } = place;
       const r = await debug('typeAfter', body, anchor, 'X');
-      if (r.startsWith(before) && r.endsWith(after) && r !== body) continue;
-      reasons.push(`after ${anchor}: ${r === body ? 'nothing changed' : difference(before + block.replace(anchor, `${anchor}X`) + after, r)}`);
+      if (onlyBlockChanged(body, cut(body, place), r)) continue;
+      reasons.push(`after ${anchor}: ${r === body ? 'nothing changed' : difference(body.replace(anchor, `${anchor}X`), r)}`);
     }
     check(`roundtrip:${name}:block`, reasons.length === 0, reasons.join(' / '));
   }
