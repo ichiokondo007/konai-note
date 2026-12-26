@@ -15,7 +15,10 @@ export type View = 'preview' | 'source' | 'split';
 /** root is the folder's absolute path in the OS's form, only to be shown; null when no folder is open. */
 export interface Opened { root: string | null; rootName: string; file: string | null }
 
-/** A failure rejects with a short reason in English; the page shows its own words. */
+/**
+ * A failure rejects. Its message is for the developer only (Electron puts its own words before it, and it may hold
+ * absolute paths): the page must not match on it or show it, but say what failed in its own words.
+ */
 export interface KonaiNoteApi {
   opened(): Promise<Opened>;
   /** The folder picked becomes the opened one. null when the user cancels. */

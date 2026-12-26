@@ -30,11 +30,10 @@ function contains(dir: string, p: string): boolean {
   return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
-/**
- * rel as an absolute path in the project, whether something is there or not. null when it is absolute (in the
- * POSIX or the Windows form), has a NUL, or leads out of the project — by `..` or through a symlink.
- */
-export async function inside(root: string, rel: string): Promise<string | null> {
+/** Where a path in the project is: abs as asked for, and real with the symlinks followed, seen from the real root. */
+interface Place { abs: string; real: string }
+
+async function locate(root: string, rel: string): Promise<Place | null> {
   if (rel.includes('\0') || path.posix.isAbsolute(rel) || path.win32.isAbsolute(rel)) return null;
   const abs = path.resolve(root, rel);
   if (!contains(path.resolve(root), abs)) return null;
@@ -43,7 +42,10 @@ export async function inside(root: string, rel: string): Promise<string | null> 
   for (let p = abs; ; p = path.dirname(p)) {
     try {
       const real = await orNull(fs.realpath(p));
-      if (real !== null) return contains(realRoot, real) ? abs : null;
+      if (real !== null) {
+        if (!contains(realRoot, real)) return null;
+        return { abs, real: path.relative(realRoot, path.join(real, path.relative(p, abs))) };
+      }
       // A link to nothing: writing there could make its target, wherever that is.
       if (await orNull(fs.lstat(p))) return null;
     } catch {
@@ -54,21 +56,43 @@ export async function inside(root: string, rel: string): Promise<string | null> 
   }
 }
 
-async function insideOrThrow(root: string, rel: string): Promise<string> {
-  const abs = await inside(root, rel);
-  if (abs === null) throw new Error('outside the project');
-  return abs;
+/**
+ * rel as an absolute path in the project, whether something is there or not. null when it is absolute (in the
+ * POSIX or the Windows form), has a NUL, or leads out of the project — by `..` or through a symlink.
+ */
+export async function inside(root: string, rel: string): Promise<string | null> {
+  return (await locate(root, rel))?.abs ?? null;
+}
+
+async function locateOrThrow(root: string, rel: string): Promise<Place> {
+  const place = await locate(root, rel);
+  if (!place) throw new Error('outside the project');
+  return place;
+}
+
+async function locateEntry(root: string, rel: string): Promise<Place> {
+  const place = await locateOrThrow(root, rel);
+  // Not ===: on Windows `../PROJ` is the project as well, and path.relative knows it.
+  if (path.relative(root, place.abs) === '') throw new Error('the project itself is not an entry');
+  return place;
 }
 
 /** The absolute path of a file or folder in the project; fails for what is outside, and for the project itself. */
 export async function entryPath(root: string, rel: string): Promise<string> {
-  const abs = await insideOrThrow(root, rel);
-  if (abs === path.resolve(root)) throw new Error('the project itself is not an entry');
+  return (await locateEntry(root, rel)).abs;
+}
+
+/** entryPath for what will be changed, moved or deleted: fails for the project's `.git` and all in it as well. */
+export async function changeablePath(root: string, rel: string): Promise<string> {
+  const { abs, real } = await locateEntry(root, rel);
+  for (const p of [path.relative(root, abs), real]) {
+    if (p.split(path.sep)[0].toLowerCase() === '.git') throw new Error('.git is not to be changed');
+  }
   return abs;
 }
 
 export async function list(root: string, dir: string): Promise<Entry[]> {
-  const abs = await insideOrThrow(root, dir);
+  const { abs } = await locateOrThrow(root, dir);
   const base = path.relative(root, abs).split(path.sep).join('/');
   const entries = await Promise.all((await fs.readdir(abs, { withFileTypes: true }))
     .filter((d) => d.name !== '.git')
@@ -87,7 +111,7 @@ async function isDir(root: string, rel: string): Promise<boolean> {
 
 /** The text comes as it is on the disk, with its BOM and line endings. */
 export async function read(root: string, rel: string): Promise<FileContent> {
-  const abs = await insideOrThrow(root, rel);
+  const { abs } = await locateOrThrow(root, rel);
   const stat = await orNull(fs.stat(abs));
   if (!stat) return { kind: 'missing' };
   if (!stat.isFile()) throw new Error('not a file');
@@ -124,10 +148,14 @@ async function writeAtomic(abs: string, data: string | Uint8Array): Promise<void
   // Through a symlink, the file it leads to is written and the link stays.
   const file = await orNull(fs.realpath(abs)) ?? abs;
   const old = await orNull(fs.stat(file));
+  // The rename would replace a read-only file without asking.
+  if (old) await fs.access(file, fs.constants.W_OK);
+  const mode = old ? old.mode & 0o777 : 0o666;
   const tmp = path.join(path.dirname(file), `.konai-note-${randomUUID()}.tmp`);
   try {
-    await fs.writeFile(tmp, data, { flag: 'wx', flush: true });
-    if (old) await fs.chmod(tmp, old.mode & 0o777);
+    await fs.writeFile(tmp, data, { flag: 'wx', flush: true, mode });
+    // The umask may have taken some of the old permissions away.
+    if (old) await fs.chmod(tmp, mode);
     await replaceFile(tmp, file);
   } catch (err) {
     await fs.rm(tmp, { force: true }).catch(() => undefined);
@@ -136,27 +164,27 @@ async function writeAtomic(abs: string, data: string | Uint8Array): Promise<void
 }
 
 export async function write(root: string, rel: string, text: string): Promise<void> {
-  await writeAtomic(await entryPath(root, rel), text);
+  await writeAtomic(await changeablePath(root, rel), text);
 }
 
 /** Makes the folders on the way. */
 export async function writeBytes(root: string, rel: string, bytes: Uint8Array): Promise<void> {
-  const abs = await entryPath(root, rel);
+  const abs = await changeablePath(root, rel);
   await fs.mkdir(path.dirname(abs), { recursive: true });
   await writeAtomic(abs, bytes);
 }
 
 /** An empty file or folder; fails when the name is taken. */
 export async function create(root: string, rel: string, dir: boolean): Promise<void> {
-  const abs = await entryPath(root, rel);
+  const abs = await changeablePath(root, rel);
   if (dir) await fs.mkdir(abs);
   else await fs.writeFile(abs, '', { flag: 'wx' });
 }
 
 /** Fails when `to` is taken. */
 export async function rename(root: string, from: string, to: string): Promise<void> {
-  const absFrom = await entryPath(root, from);
-  const absTo = await entryPath(root, to);
+  const absFrom = await changeablePath(root, from);
+  const absTo = await changeablePath(root, to);
   const there = await orNull(fs.lstat(absTo, { bigint: true }));
   if (there) {
     // readme.md → README.md where case does not count (Windows): what is there is the file itself.

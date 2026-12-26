@@ -80,7 +80,7 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'onChanged'>]: (...args: unk
   writeBytes: async (rel, data) => projectFs.writeBytes(openRoot(), str(rel), bytes(data)),
   create: async (rel, dir) => projectFs.create(openRoot(), str(rel), bool(dir)),
   rename: async (from, to) => projectFs.rename(openRoot(), str(from), str(to)),
-  trash: async (rel) => shell.trashItem(await projectFs.entryPath(openRoot(), str(rel))),
+  trash: async (rel) => shell.trashItem(await projectFs.changeablePath(openRoot(), str(rel))),
   confirm: async (message, okLabel) => {
     const { response } = await showMessageBox({
       type: 'question',

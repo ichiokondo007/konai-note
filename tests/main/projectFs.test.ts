@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { MAX_TEXT_BYTES, create, entryPath, inside, list, read, rename, write, writeBytes } from '../../src/main/projectFs.ts';
+import { MAX_TEXT_BYTES, changeablePath, create, entryPath, inside, list, read, rename, write, writeBytes } from '../../src/main/projectFs.ts';
 
 const base = await fs.mkdtemp(path.join(os.tmpdir(), 'konai-note-test-'));
 let n = 0;
@@ -71,6 +71,39 @@ test('the project itself is not one of its files', async () => {
     await assert.rejects(entryPath(root, rel));
   }
   assert.deepEqual((await fs.readdir(path.dirname(root))).sort(), ['proj', 'proj-other']);
+});
+
+test('the project under another case is still the project itself', { skip: process.platform !== 'win32' }, async () => {
+  for (const rel of ['../PROJ', '../Proj/']) {
+    const refused = { message: 'the project itself is not an entry' };
+    await assert.rejects(entryPath(root, rel), refused);
+    await assert.rejects(changeablePath(root, rel), refused);
+    await assert.rejects(rename(root, rel, 'y'), refused);
+    await assert.rejects(write(root, rel, 'x'), refused);
+  }
+});
+
+test('nothing under .git is changed, and it can be read', async (t) => {
+  await fs.mkdir(path.join(root, '.git'));
+  await put('.git/config', 'c');
+  await put('a.md', 'a');
+  const refused = { message: '.git is not to be changed' };
+  const paths = ['.git', '.git/config', '.git/hooks/new', '.GIT/config', './x/../.git/config'];
+  if (await link(t, path.join(root, '.git'), 'alias', 'dir')) paths.push('alias/config', 'alias/hooks/new');
+  for (const rel of paths) {
+    await assert.rejects(write(root, rel, 'x'), refused, rel);
+    await assert.rejects(writeBytes(root, rel, new Uint8Array(1)), refused, rel);
+    await assert.rejects(create(root, rel, false), refused, rel);
+    await assert.rejects(create(root, rel, true), refused, rel);
+    await assert.rejects(rename(root, rel, 'y'), refused, rel);
+    await assert.rejects(rename(root, 'a.md', rel), refused, rel);
+    await assert.rejects(changeablePath(root, rel), refused, rel);
+  }
+  assert.deepEqual(await fs.readdir(path.join(root, '.git')), ['config']);
+  assert.deepEqual(await read(root, '.git/config'), { kind: 'text', text: 'c' });
+  // Only that name: these are ordinary files.
+  await write(root, '.gitignore', 'x');
+  await write(root, '.github', 'x');
 });
 
 test('a symlink that leads out is not followed', async (t) => {
@@ -169,6 +202,27 @@ test('write keeps the permissions', { skip: process.platform === 'win32' }, asyn
   await fs.chmod(path.join(root, 'run.sh'), 0o777);
   await write(root, 'run.sh', 'new');
   assert.equal((await fs.stat(path.join(root, 'run.sh'))).mode & 0o777, 0o777);
+});
+
+test('the temporary file is never more open than the file', { skip: process.platform === 'win32' }, async (t) => {
+  await put('private.md', 'old');
+  await fs.chmod(path.join(root, 'private.md'), 0o600);
+  const modes: number[] = [];
+  t.mock.method(fs, 'chmod', async (p: string) => { modes.push((await fs.stat(p)).mode & 0o777); });
+  await write(root, 'private.md', 'new');
+  assert.deepEqual(modes, [0o600]);
+});
+
+// root may write to any file.
+test('write refuses a read-only file', { skip: process.getuid?.() === 0 }, async () => {
+  await put('locked.md', 'old');
+  const file = path.join(root, 'locked.md');
+  await fs.chmod(file, 0o444);
+  await assert.rejects(write(root, 'locked.md', 'new'));
+  await assert.rejects(writeBytes(root, 'locked.md', new Uint8Array(1)));
+  assert.equal(await get('locked.md'), 'old');
+  assert.deepEqual(await fs.readdir(root), ['locked.md']);
+  await fs.chmod(file, 0o666);
 });
 
 test('create and rename refuse a name that is taken', async () => {
