@@ -56,7 +56,12 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
     },
   });
   crepe.editor.use(keepDefinitions);
-  await crepe.create();
+  try {
+    await crepe.create();
+  } catch (error) {
+    root.remove();
+    throw error;
+  }
   const view = crepe.editor.action((ctx) => ctx.get(editorViewCtx));
   const pane: EditorPane = {
     root,

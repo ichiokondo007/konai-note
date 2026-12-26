@@ -13,6 +13,11 @@ test('先頭でない --- は front matter ではない', () => assert.equal(unw
 test('閉じていない --- は front matter ではない', () => assert.equal(unwrap('---\ntitle: a\n').frontMatter, ''));
 test('最後に改行が無いファイルも、そのまま戻る', () => { const t = '# a\n\nb'; assert.equal(wrap(unwrap(t), unwrap(t).body), t); });
 test('body を差し替えると、改行は元の種類で書かれる', () => assert.equal(wrap(unwrap('a\r\n'), 'b\n\nc\n'), 'b\r\n\r\nc\r\n'));
+test('区切り線で始まる文書（--- の次が空行）は front matter ではない', () => {
+  const t = '---\n\ntext\n\n---\n\nmore\n';
+  assert.deepEqual(unwrap(t), { bom: false, eol: '\n', frontMatter: '', body: t });
+  assert.equal(unwrap('---\r\n  \r\na\r\n---\r\n').frontMatter, '');
+});
 test('空の front matter と、最後に改行の無い front matter も外す', () => {
   assert.deepEqual(unwrap('---\n---\na\n'), { bom: false, eol: '\n', frontMatter: '---\n---\n', body: 'a\n' });
   assert.deepEqual(unwrap('---\na: 1\n---'), { bom: false, eol: '\n', frontMatter: '---\na: 1\n---', body: '' });

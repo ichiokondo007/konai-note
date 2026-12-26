@@ -10,7 +10,8 @@ export interface Wrapped {
 }
 
 const BOM = '\uFEFF';
-const FRONT_MATTER = /^---[ \t]*\n(?:[^]*?\n)?---[ \t]*(?:\n|$)/;
+// A blank line after the opening `---` means it is a rule, not front matter.
+const FRONT_MATTER = /^---[ \t]*\n(?![ \t]*\n)(?:[^]*?\n)?---[ \t]*(?:\n|$)/;
 
 /** Takes the byte order mark and the front matter off, and makes every line ending LF. */
 export function unwrap(fileText: string): Wrapped {

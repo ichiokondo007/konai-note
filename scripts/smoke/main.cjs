@@ -60,24 +60,27 @@ function cut(body, { anchor, first, last }) {
     const start = placeOf(lines, `\n${first}\n`);
     const end = placeOf(lines, `\n${last}\n`) + last.length;
     if (at < start || at >= end) throw new Error(`${anchor} is not between its first and last line`);
-    return { before: body.slice(0, start), after: body.slice(end) };
+    return { before: body.slice(0, start), block: body.slice(start, end), after: body.slice(end) };
   }
   for (const run of body.matchAll(/[^\n]*\S[^\n]*(?:\n[^\n]*\S[^\n]*)*/g)) {
     const end = run.index + run[0].length;
-    if (at < end) return { before: body.slice(0, run.index), after: body.slice(end) };
+    if (at < end) return { before: body.slice(0, run.index), block: run[0], after: body.slice(end) };
   }
   throw new Error('unreachable');
 }
 
 /**
- * Whether only the block changed. The blank lines next to it may change in number; the rest of the file, its last
- * line ending included, may not.
+ * Whether r is body with `typed` (the anchor and what was typed after it) in its block, and nothing changed outside
+ * it. The blank lines next to the block may change in number; the rest of the file, its last line ending included,
+ * may not. The block may be written another way, but every word of it must still be there.
  */
-function onlyBlockChanged(body, { before, after }, r) {
+function onlyBlockChanged(body, { before, block, after }, anchor, typed, r) {
   const head = before.replace(/(?:\n[ \t]*)+$/, '');
   const tail = /[^ \t\n]/.test(after) ? after.replace(/^(?:[ \t]*\n)+/, '') : after;
   if (r === body || r.length < head.length + tail.length || !r.startsWith(head) || !r.endsWith(tail)) return false;
   const middle = r.slice(head.length, r.length - tail.length);
+  const words = block.replace(anchor, typed).match(/[\p{L}\p{N}]+/gu);
+  if (!middle.includes(typed) || !words.every((word) => middle.includes(word))) return false;
   return (head === '' || middle.startsWith('\n')) && (tail === '' || tail === after || middle.endsWith('\n'));
 }
 
@@ -104,7 +107,7 @@ async function roundtrip(debug) {
       const place = typeof entry === 'string' ? { anchor: entry } : entry;
       const { anchor } = place;
       const r = await debug('typeAfter', body, anchor, 'X');
-      if (onlyBlockChanged(body, cut(body, place), r)) continue;
+      if (onlyBlockChanged(body, cut(body, place), anchor, `${anchor}X`, r)) continue;
       reasons.push(`after ${anchor}: ${r === body ? 'nothing changed' : difference(body.replace(anchor, `${anchor}X`), r)}`);
     }
     check(`roundtrip:${name}:block`, reasons.length === 0, reasons.join(' / '));
