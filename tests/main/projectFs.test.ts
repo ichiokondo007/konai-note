@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { MAX_HELD_BYTES, MAX_TEXT_BYTES, changeablePath, create, entryPath, existingPath, inside, list, openablePath, read, rename, write, writeBytes } from '../../src/main/projectFs.ts';
+import { MAX_HELD_BYTES, MAX_TEXT_BYTES, changeablePath, create, entryPath, existingPath, inside, list, openablePath, pictureFile, read, relativePath, rename, write, writeBytes } from '../../src/main/projectFs.ts';
 
 const base = await fs.mkdtemp(path.join(os.tmpdir(), 'konai-note-test-'));
 let n = 0;
@@ -318,4 +318,43 @@ test('existingPath: what is there in the project, links as they are', async (t) 
   await assert.rejects(existingPath(root, ''));
   if (!await link(t, 'run.sh', 'safe.txt', 'file')) return;
   assert.equal(await existingPath(root, 'safe.txt'), path.join(root, 'safe.txt'));
+});
+
+test('pictureFile: a picture of the project, judged by the file itself and not by the name of a link to it', async (t) => {
+  await put('a.png', '');
+  await put('secret.txt', '');
+  await fs.writeFile(path.join(outside, 'o.png'), '');
+  const real = await fs.realpath(root);
+  assert.equal(await pictureFile(root, 'a.png'), path.join(real, 'a.png'));
+  assert.equal(await pictureFile(root, 'secret.txt'), 'notPicture');
+  assert.equal(await pictureFile(root, 'none.png'), 'missing');
+  await fs.mkdir(path.join(root, 'dir.png'));
+  assert.equal(await pictureFile(root, 'dir.png'), 'missing');
+  assert.equal(await pictureFile(root, '../proj-other/o.png'), 'missing');
+  if (!await link(t, 'secret.txt', 'x.png', 'file')) return;
+  assert.equal(await pictureFile(root, 'x.png'), 'notPicture');
+  await link(t, 'x.png', 'y.png', 'file');
+  assert.equal(await pictureFile(root, 'y.png'), 'notPicture');
+  await link(t, path.join(outside, 'o.png'), 'o.png', 'file');
+  assert.equal(await pictureFile(root, 'o.png'), 'missing');
+  await link(t, 'a.png', 'b.png', 'file');
+  assert.equal(await pictureFile(root, 'b.png'), path.join(real, 'a.png'));
+});
+
+test('relativePath: only for what is really in the project', async (t) => {
+  await fs.mkdir(path.join(root, 'asset'));
+  await put('asset/図 1.png', '');
+  await fs.writeFile(path.join(outside, 'o.png'), '');
+  assert.equal(await relativePath(root, path.join(root, 'asset', '図 1.png')), 'asset/図 1.png');
+  assert.equal(await relativePath(root, path.join(root, 'asset', '..', 'asset', '図 1.png')), 'asset/図 1.png');
+  for (const p of [path.join(outside, 'o.png'), path.join(root, 'none.png'), root, path.dirname(root), 'asset/図 1.png', '', 'a\0b']) {
+    assert.equal(await relativePath(root, p), null, JSON.stringify(p));
+  }
+  if (!await link(t, outside, 'away', 'dir')) return;
+  assert.equal(await relativePath(root, path.join(root, 'away', 'o.png')), null);
+  // The project opened through a link, or the file reached through one.
+  const other = path.join(path.dirname(root), 'link');
+  await fs.symlink(root, other, 'dir');
+  assert.equal(await relativePath(other, path.join(root, 'asset', '図 1.png')), 'asset/図 1.png');
+  assert.equal(await relativePath(root, path.join(other, 'asset', '図 1.png')), 'asset/図 1.png');
 });

@@ -76,6 +76,12 @@ html, body {
 .find-bar button { width: 26px; height: 26px; padding: 0; }
 ::highlight(find) { color: var(--ink); background-color: #fde68a; }
 ::highlight(find-current) { color: var(--ink); background-color: #fb923c; }
+/* An outside picture that is loaded when it is pressed (images.ts). */
+.note-views img[src^="data:image/svg+xml"][src*="#"] { cursor: pointer; }
+/* Crepe draws a small picture at least 100px high, cut to fit. */
+.milkdown .milkdown-image-block > .image-wrapper img { min-height: 0; }
+/* While an address is typed for a new picture, Crepe shows it by that address, which leads nowhere in this window. */
+.milkdown .image-edit .image-preview { display: none; }
 .note-scroll > .loading { position: absolute; inset: 0 0 auto; height: 0; overflow: hidden; visibility: hidden; }
 .bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 6px 14px; border-bottom: 1px solid #ecd9a0; background: #fdf6e0; user-select: none; }
 .bar span { flex: 1 1 auto; }

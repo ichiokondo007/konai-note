@@ -1,5 +1,5 @@
 // What the page may ask of the main process: window.konaiNote.
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { isMenuAction, type KonaiNoteApi } from '../core/api.ts';
 
 const api: KonaiNoteApi = {
@@ -16,6 +16,9 @@ const api: KonaiNoteApi = {
   confirm: (message, okLabel) => ipcRenderer.invoke('confirm', message, okLabel),
   openWithOs: (path) => ipcRenderer.invoke('openWithOs', path),
   revealInFolder: (path) => ipcRenderer.invoke('revealInFolder', path),
+  fetchImage: (url) => ipcRenderer.invoke('fetchImage', url),
+  relativePath: (absolute) => ipcRenderer.invoke('relativePath', absolute),
+  pathOf: (file) => webUtils.getPathForFile(file),
   onChanged: (cb) => {
     ipcRenderer.on('changed', (_e, paths: string[]) => cb(paths));
   },

@@ -4,14 +4,16 @@
 //   KONAI_NOTE_STEP=files      new note, new folder, rename and delete in the file list
 //   KONAI_NOTE_STEP=save       saving by itself and with Ctrl+S, and before the note or the window goes away
 //   KONAI_NOTE_STEP=outside    changes made outside the app: the note and the file list follow them
+//   KONAI_NOTE_STEP=images     pictures: shown, pasted, dropped, and from outside when pressed
 //   KONAI_NOTE_STEP=view       the three views of a note, and find in the note
 // KONAI_NOTE_SHOTS=<folder> also saves pictures of the window there, to look at.
 // KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
 // KONAI_NOTE_RUN is which start of the step this is (from 0); scripts/run-smoke.mjs has the files and arguments of each.
 const { spawnSync } = require('node:child_process');
-const { app, BrowserWindow, dialog, ipcMain, Menu, net, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, session, shell } = require('electron');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 
 const step = process.env.KONAI_NOTE_STEP;
@@ -39,6 +41,24 @@ shell.openPath = async (file) => { given.opened.push(file); return ''; };
 shell.showItemInFolder = (file) => { given.shown.push(file); };
 // Only the step about it hears of changed files: in the others a notice could come at any moment, or not at all.
 if (step !== 'outside') fs.watch = () => Object.assign(new EventEmitter(), { close: () => {} });
+// The internet is not there: no name is found but one, which is this computer. A server of the step images is behind
+// it, so that net.fetch and all of the app's own checks are the real ones.
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP pictures.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1');
+app.commandLine.appendSwitch('no-proxy-server');
+/** Every request for something that is not in the app: who asked, and what for. The app's own guard still decides. */
+const requests = [];
+const isOutside = (url) => /^(https?|wss?|ftp):/.test(url);
+app.whenReady().then(() => {
+  const { webRequest } = session.defaultSession;
+  const onBeforeRequest = webRequest.onBeforeRequest.bind(webRequest);
+  const watchWith = (guard) => onBeforeRequest(({ url, webContentsId, ...rest }, answer) => {
+    if (!isOutside(url)) return answer({});
+    requests.push({ url, page: webContentsId !== undefined });
+    guard({ url, webContentsId, ...rest }, answer);
+  });
+  watchWith((_details, answer) => answer({}));
+  webRequest.onBeforeRequest = (_filter, guard) => watchWith(guard);
+});
 require('../../out/main.cjs');
 
 const root = path.join(__dirname, '..', '..');
@@ -1287,6 +1307,22 @@ async function view(debug, js, wc, logged) {
   check('view:saved-before-the-preview', (await js(`atMaking.join()`)) === '保存済み' && disk('README.md').includes('先'), `${await js(`atMaking.join()`)}, ${JSON.stringify(disk('README.md').slice(-20))}`);
   answers.write = write;
   await js(`making.disconnect()`);
+
+  // --- A conversion begun while the note is saved for another view goes on in the source, which stays ---
+  await debug('setView', 'source');
+  await type('起');
+  answers.write = async (...args) => {
+    answers.write = write;
+    await composition('compositionstart');
+    return write(...args);
+  };
+  await debug('setView', 'split');
+  await type('換');
+  await sleep(1500);
+  check('view:composing:pane-kept', !disk('README.md').includes('換') && await status() === '未保存', JSON.stringify([disk('README.md').slice(-20), await status()]));
+  await composition('compositionend');
+  await expectSoon('view:composing:pane-kept:after', async () => [disk('README.md').includes('起換'), await dirty()], [true, false]);
+  await debug('setView', 'preview');
   // But not over what others have written: the question is still there after the switch.
   await debug('setView', 'source');
   await type('問');
@@ -1553,6 +1589,241 @@ async function view(debug, js, wc, logged) {
   await expectSoon('view:grown-outside', async () => [await viewNow(), await text() === disk('huge.md'), await pressed(), await notice()], ['source', true, buttons(S, P, B), '大きいノートなので、ソース表示で開きました']);
 }
 
+/** Drops files of the disk on the note, where the cursor is. Real ones, with their paths: the page cannot make them. */
+async function dropFiles(wc, paths) {
+  if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+  await wc.executeJavaScript(`(() => { document.querySelector('#dropped')?.remove(); const input = document.createElement('input'); Object.assign(input, { type: 'file', multiple: true, id: 'dropped', hidden: true }); document.body.append(input); })()`);
+  const { root: page } = await wc.debugger.sendCommand('DOM.getDocument');
+  const { nodeId } = await wc.debugger.sendCommand('DOM.querySelector', { nodeId: page.nodeId, selector: '#dropped' });
+  await wc.debugger.sendCommand('DOM.setFileInputFiles', { nodeId, files: paths });
+  await wc.executeJavaScript(`__konaiNoteDebug.drop(document.querySelector('#dropped').files)`);
+}
+
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const pastePicture = (js, name) => js(`__konaiNoteDebug.paste(Uint8Array.from(${JSON.stringify([...PIXEL])}), ${JSON.stringify(name)})`);
+
+async function images(debug, js, wc, logged) {
+  const { dir, disk, put, type, text, dirty, status, message } = noteTools('images', debug, js);
+  const elsewhere = (name) => path.join(process.env.KONAI_NOTE_TEMP, 'elsewhere', name);
+  const inAsset = () => fs.readdirSync(path.join(dir, 'asset')).sort();
+  const START = inAsset();
+  const added = () => inAsset().filter((name) => !START.includes(name));
+  /** For each picture on the page: its width, and what it is. */
+  const IMG = '.content .ProseMirror img:not(.ProseMirror-separator)';
+  const shown = () => js(`[...document.querySelectorAll('${IMG}')].map((img) => [img.complete && img.naturalWidth, img.getAttribute('src').startsWith('data:') ? [...new DOMParser().parseFromString(decodeURIComponent(img.src.replace(/^[^,]*,|#.*$/g, '')), 'image/svg+xml').querySelectorAll('text')].map((e) => e.textContent).join('|') : img.src.split(':')[0]])`);
+  const PICTURE = [1, 'konai-asset'];
+  const outside = (host = 'example.com') => [360, `外部の画像（押すと読み込む）|${host}`];
+  const LOST = [360, '画像が見つかりません|'];
+  const TIME = /image-\d{8}-\d{6}(-\d+)?\.png/;
+
+  // --- Shown ---
+  await debug('open', 'docs/api.md');
+  await expectSoon('images:block', shown, [PICTURE]);
+  await debug('open', 'docs/inline.md');
+  await expectSoon('images:inline', shown, [PICTURE, outside()]);
+  const before = disk('docs/inline.md');
+  await debug('setView', 'split');
+  await expectSoon('images:split', shown, [PICTURE, outside()]);
+  await debug('setView', 'preview');
+  await expectSoon('images:not-changed', async () => [await text() === before, await dirty(), disk('docs/inline.md') === before], [true, false, true]);
+  await debug('open', 'lost.md');
+  await expectSoon('images:lost', shown, [LOST, LOST, LOST, LOST, LOST]);
+  await expectSoon('images:lost:not-changed', dirty, false);
+  // By the real file, not by the name of the link to it.
+  const asset = async (file) => (await net.fetch(`konai-asset://p/asset/${file}`)).status;
+  if (START.includes('linked.png')) await expectSoon('images:asset:link', async () => [await asset('linked.png'), await asset('a.png')], [403, 200]);
+
+  // --- Pasted ---
+  await debug('open', 'docs/api.md');
+  await until(shown, (all) => all.length === 1);
+  await pastePicture(js, null);
+  await expectSoon('images:paste', async () => [added().length, TIME.test(added()[0]), disk('docs/api.md').includes(`![${added()[0]}](../asset/${added()[0]})`), await dirty(), await shown()], [1, true, true, false, [PICTURE, PICTURE]]);
+  check('images:paste:bytes', fs.readFileSync(path.join(dir, 'asset', added()[0])).equals(PIXEL), 'not what was pasted');
+  check('images:paste:rest', disk('docs/api.md').includes('# API\n') && disk('docs/api.md').includes('![a](../asset/a.png)\n'), disk('docs/api.md'));
+  await debug('open', 'README.md');
+  await pastePicture(js, null);
+  await expectSoon('images:paste:top', () => disk('README.md').replaceAll(new RegExp(TIME, 'g'), 'T'), '![T](asset/T)\n\n# README\n');
+  await type('下');
+  await pastePicture(js, 'a:b(1).png');
+  await expectSoon('images:paste:name', () => [disk('README.md').includes('![a-b(1).png](asset/a-b%281%29.png)'), added().includes('a-b(1).png')], [true, true]);
+  menuItem(wc, '編集', '元に戻す');
+  await expectSoon('images:paste:undo', () => [disk('README.md').includes('a-b'), disk('README.md').includes('下')], [false, true]);
+  // A real one, by way of the clipboard. Elsewhere it would be the person's own.
+  if (process.platform === 'linux') {
+    const { clipboard, ClipboardItem } = require('electron');
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([PIXEL], { type: 'image/png' }) })]);
+    const count = added().length;
+    await js(`document.querySelector('.content .ProseMirror').focus()`);
+    wc.paste();
+    await expectSoon('images:paste:clipboard', () => [added().length - count, added().filter((name) => !/^image-\d|^a-b/.test(name))], [1, []]);
+  }
+  // With the text of a table comes a picture of it, too: the text is meant. A picture of a web page has no text.
+  const pasteWith = (texts) => js(`(() => { const data = new DataTransfer(); data.items.add(new File([Uint8Array.from(${JSON.stringify([...PIXEL])})], 'copied.png', { type: 'image/png' })); for (const [type, text] of Object.entries(${JSON.stringify(texts)})) data.setData(type, text); document.querySelector('.content .ProseMirror').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`);
+  await pasteWith({ 'text/html': '<p>表の文字</p>', 'text/plain': '表の文字' });
+  await expectSoon('images:paste:text-meant', () => [disk('README.md').includes('表の文字'), added().includes('copied.png')], [true, false]);
+  await pasteWith({ 'text/html': '<img src="https://example.com/copied.png">' });
+  await expectSoon('images:paste:from-a-page', () => [disk('README.md').includes('](asset/copied.png)'), disk('README.md').includes('https:'), added().includes('copied.png')], [true, false, true]);
+
+  // --- Dropped ---
+  let names = inAsset();
+  await debug('open', 'docs/api.md');
+  await dropFiles(wc, [path.join(dir, 'asset', 'plan.svg')]);
+  await expectSoon('images:drop:in-project', () => [disk('docs/api.md').includes('![plan.svg](../asset/plan.svg)'), inAsset().join() === names.join()], [true, true]);
+  await debug('open', 'README.md');
+  for (const name of ['x.png', 'x-2.png']) {
+    await dropFiles(wc, [elsewhere('x.png')]);
+    await expectSoon(`images:drop:${name}`, () => [disk('README.md').includes(`![${name}](asset/${name})`), inAsset().includes(name)], [true, true]);
+  }
+  await dropFiles(wc, [elsewhere('y.png'), elsewhere('notes.txt'), elsewhere('x.png')]);
+  await expectSoon('images:drop:several', async () => [/!\[y\.png\]\(asset\/y\.png\)\s+!\[x-3\.png\]\(asset\/x-3\.png\)/.test(disk('README.md')), await message(), inAsset().includes('notes.txt')], [true, '画像ではないファイルは、ノートに入れられません', false]);
+  names = inAsset();
+  const readme = disk('README.md');
+  await dropFiles(wc, [elsewhere('big.png')]);
+  await expectSoon('images:drop:too-large', message, '20 MB を超える画像は、ノートに入れられません');
+  await expectSoon('images:drop:refused', async () => [inAsset().join() === names.join(), await text() === readme, await dirty()], [true, true, false]);
+  const { writeBytes } = answers;
+  answers.writeBytes = async () => { throw new Error('picture on purpose'); };
+  await dropFiles(wc, [elsewhere('y.png')]);
+  await expectSoon('images:drop:failed', async () => [await message(), await text() === readme], ['画像を入れられませんでした', true]);
+  await logged('images:drop:failed:logged', /picture on purpose/);
+  // The note is left before the picture is on the disk: the link is not lost.
+  answers.writeBytes = async (...args) => { await sleep(500); return writeBytes(...args); };
+  await debug('open', 'late.md');
+  await dropFiles(wc, [elsewhere('y.png')]);
+  await debug('open', 'README.md');
+  await expectSoon('images:drop:left-at-once', () => [disk('late.md').includes('](asset/y-2.png)'), inAsset().includes('y-2.png')], [true, true]);
+  answers.writeBytes = writeBytes;
+  // A table and a list stay what they are.
+  await debug('open', 'table.md');
+  await js(`(() => { const cell = document.querySelector('.content td'); getSelection().collapse(cell.querySelector('p') ?? cell, 0); document.querySelector('.content .ProseMirror').focus(); })()`);
+  await sleep(200);
+  await dropFiles(wc, [elsewhere('y.png')]);
+  await expectSoon('images:drop:table', () => /^\| a +\| b +\|\n\|[ -]+\|[ -]+\|\n\| !\[y-3\.png\]\(asset\/y-3\.png\)x \| y +\|\n$/.test(disk('table.md')) || disk('table.md'), true);
+  await debug('open', 'list.md');
+  await type('三');
+  await pastePicture(js, 'l.png');
+  await expectSoon('images:paste:list', () => [disk('list.md').includes('- 一\n- 二\n'), disk('list.md').includes('三'), disk('list.md').includes('![l.png](asset/l.png)')], [true, true, true]);
+
+  // --- In the source, and side by side ---
+  await debug('open', 'source.md');
+  await debug('setView', 'split');
+  await js(`document.querySelector('.source .cm-content').focus()`);
+  press(wc, 'End', ['control']);
+  press(wc, 'Up');
+  press(wc, 'Right');
+  await sleep(200);
+  await pastePicture(js, 's[1].png');
+  await expectSoon('images:source:paste', () => disk('source.md'), '# S\n\n前![s\\[1\\].png](asset/s[1].png)後\n');
+  await expectSoon('images:source:right', shown, [PICTURE]);
+  await dropFiles(wc, [elsewhere('x.png'), path.join(dir, 'asset', 'a.png')]);
+  await expectSoon('images:source:drop', () => disk('source.md'), '# S\n\n前![s\\[1\\].png](asset/s[1].png)![x-4.png](asset/x-4.png)\n\n![a.png](asset/a.png)後\n');
+  // A picture dragged from the preview beside it.
+  await js(`(() => { const data = new DataTransfer(); data.items.add(new File(['x'], 'a.png', { type: 'image/png' })); data.setData('text/html', '<img data-pm-slice="0 0 []">'); data.setData('text/plain', '![m](asset/a.png)\\n'); const e = document.querySelector('.source .cm-content'); const { left, top } = e.querySelector('.cm-line').getBoundingClientRect(); e.dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: left, clientY: top + 8, bubbles: true, cancelable: true })); })()`);
+  await expectSoon('images:source:drop:from-the-preview', () => disk('source.md').startsWith('![m](asset/a.png)# S\n'), true);
+  await dropFiles(wc, [elsewhere('notes.txt')]);
+  await expectSoon('images:source:drop:refused', async () => [await message(), disk('source.md').endsWith('後\n'), await dirty()], ['画像ではないファイルは、ノートに入れられません', true, false]);
+
+  // --- HTML and links in a note do nothing ---
+  for (const next of ['split', 'preview']) {
+    await debug('setView', next);
+    await debug('open', 'bad.md');
+    await expectSoon(`images:html:${next}:shown`, () => js(`document.querySelector('.content .note-scroll .ProseMirror')?.textContent.includes('押す') ?? false`), true);
+    await js(`(() => { for (const a of document.querySelectorAll('.content .ProseMirror a')) a.click(); })()`);
+    await sleep(500);
+    await expectSoon(`images:html:${next}`, () => js(`[String(window.__pwned), document.querySelectorAll('.content :is(script, iframe, [onerror], [onload], a[href^="javascript"], img[src^="javascript"])').length, location.protocol]`), ['undefined', 0, 'file:']);
+  }
+  check('images:html:one-window', BrowserWindow.getAllWindows().length === 1, 'another window was opened');
+  await expectSoon('images:html:not-changed', dirty, false);
+  check('images:no-request', requests.length === 0, JSON.stringify(requests));
+
+  // --- From outside, when pressed ---
+  const served = [];
+  const PICTURES = { '/e.png': ['image/png', PIXEL], '/s.svg': ['image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg"/>'], '/html.png': ['image/png', '<!doctype html>'], '/plan.png': ['image/png', PIXEL] };
+  const server = http.createServer((request, response) => {
+    served.push([request.url, request.headers.cookie ?? null, request.headers.referer ?? null]);
+    if (request.url === '/moved.png') return response.writeHead(302, { location: '/e.png', 'set-cookie': 'a=1' }).end();
+    if (request.url === '/inward.png') return response.writeHead(302, { location: `http://127.0.0.1:${port}/e.png` }).end();
+    const [kind, body] = PICTURES[request.url] ?? [];
+    response.writeHead(body ? 200 : 404, { 'content-type': kind ?? 'text/plain', 'set-cookie': 'a=1' }).end(body);
+  });
+  await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  const { port } = server.address();
+  const host = `pictures.test:${port}`;
+  const names2 = ['e.png', 'moved.png', 'inward.png', 's.svg', 'html.png', 'none.png'];
+  put('outside.md', `${names2.map((name) => `![${name}](http://${host}/${name})`).join('\n\n')}\n\n![local](http://127.0.0.1:${port}/e.png)\n\n文の中 ![e](http://${host}/e.png)\n`);
+  const outsideText = disk('outside.md');
+  await debug('open', 'outside.md');
+  await expectSoon('images:outside', shown, [...names2.map(() => outside(host)), outside(`127.0.0.1:${port}`), outside(host)]);
+  check('images:outside:nothing-asked', served.length === 0 && requests.length === 0, JSON.stringify([served, requests]));
+  const FAILED = (h = host) => [360, `読み込めませんでした（押すともう一度）|${h}`];
+  const pressAt = async (i) => {
+    await js(`(() => { document.querySelector('#pressed')?.removeAttribute('id'); const img = document.querySelectorAll('${IMG}')[${i}]; img.id = 'pressed'; img.scrollIntoView({ block: 'center' }); })()`);
+    await sleep(100);
+    await click(wc, '#pressed');
+  };
+  const LOADED = [1, 'blob'];
+  await pressAt(0);
+  // Both places of the same picture, and no other.
+  await expectSoon('images:outside:pressed', shown, [LOADED, ...names2.slice(1).map(() => outside(host)), outside(`127.0.0.1:${port}`), LOADED]);
+  for (let i = 1; i < 7; i++) {
+    await pressAt(i);
+    await expectSoon(`images:outside:pressed:${names2[i] ?? 'local'}`, async () => (await shown())[i], i === 1 ? LOADED : FAILED(i === 6 ? `127.0.0.1:${port}` : host));
+  }
+  // The server in the person's own network was not asked, neither at first nor by a redirect; and no cookies went.
+  await expectSoon('images:outside:served', () => served, ['/e.png', '/moved.png', '/e.png', '/inward.png', '/s.svg', '/html.png', '/none.png'].map((url) => [url, null, null]));
+  // Pressed again when it had failed.
+  PICTURES['/none.png'] = ['image/png', PIXEL];
+  await pressAt(5);
+  await expectSoon('images:outside:again', async () => (await shown())[5], LOADED);
+  const count = served.length;
+  await debug('setView', 'split');
+  await expectSoon('images:outside:remembered', async () => [(await shown()).map(([, kind]) => kind === 'blob'), served.length === count], [[true, true, false, false, false, true, false, true], true]);
+  // In the right side, too.
+  await pressAt(4);
+  await expectSoon('images:outside:split:pressed', async () => [(await shown())[4], served.length === count + 1], [FAILED(), true]);
+  await expectSoon('images:outside:not-changed', async () => [await text() === outsideText, await dirty(), await status(), disk('outside.md') === outsideText], [true, false, '保存済み', true]);
+  await debug('setView', 'preview');
+  const blob = await js(`document.querySelector('${IMG}').src`);
+  await debug('open', 'README.md');
+  await expectSoon('images:outside:forgotten:blob', () => js(`new Promise((resolve) => { const img = new Image(); img.onload = () => resolve(true); img.onerror = () => resolve(false); img.src = ${JSON.stringify(blob)}; })`), false);
+  await debug('open', 'outside.md');
+  await expectSoon('images:outside:forgotten', async () => (await shown())[0], outside(host));
+  check('images:page-asks-nothing', requests.length > 0 && requests.every(({ page }) => !page), JSON.stringify(requests));
+  const cookies = await session.defaultSession.cookies.get({});
+  check('images:outside:no-cookies', cookies.length === 0, JSON.stringify(cookies));
+  // Whatever the page asks for by itself.
+  const asked = await js(`Promise.all(['http://localhost/a.png', 'file:///etc/hostname', 1].map((url) => window.konaiNote.fetchImage(url).catch((e) => /string is expected/.test(e.message))))`);
+  check('images:outside:refused', JSON.stringify(asked) === '[null,null,true]', JSON.stringify(asked));
+
+  // --- To look at ---
+  if (process.env.KONAI_NOTE_SHOTS) {
+    PICTURES['/plan.png'][1] = await wc.capturePage({ x: 0, y: 0, width: 500, height: 200 }).then((image) => image.toPNG());
+    put('shots.md', disk('shots.md').replace('https://example.com/e.png', `http://${host}/plan.png`));
+    await debug('open', 'shots.md');
+    await sleep(500);
+    await shot(wc, 'images');
+    await pressAt(1);
+    await until(shown, (all) => all[1][1] === 'blob');
+    await shot(wc, 'images-loaded');
+    await js(`document.querySelectorAll('${IMG}')[2].scrollIntoView()`);
+    await shot(wc, 'images-lost');
+    await debug('open', 'docs/inline.md');
+    await shot(wc, 'images-inline');
+    await debug('open', 'README.md');
+    await shot(wc, 'images-pasted');
+  }
+  server.closeAllConnections();
+  server.close();
+}
+
+/** Where asset/ cannot be made. */
+async function imagesBlocked(debug, js) {
+  const { disk, dirty, message } = noteTools('blocked', debug, js);
+  await debug('open', 'note.md');
+  await pastePicture(js, null);
+  await expectSoon('images:asset-is-a-file', async () => [await message(), disk('note.md'), disk('asset'), await dirty()], ['「asset」という名前のファイルがあるので、画像を置くフォルダを作れません', '# N\n', 'a file', false]);
+}
+
 /** What each start of a step checks. */
 const steps = {
   roundtrip: [roundtrip],
@@ -1568,6 +1839,7 @@ const steps = {
     leavingFrozen,
   ],
   outside: [outside],
+  images: [images, imagesBlocked],
   view: [view],
 };
 

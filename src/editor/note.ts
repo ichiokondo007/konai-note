@@ -5,6 +5,7 @@ import type { Key } from '../core/i18n.ts';
 import { outsideChange, saveStep, saveWait, writeStep, type Bar, type Question, type SaveState } from '../core/saving.ts';
 import { rewrap, unwrap } from '../core/text.ts';
 import { canShow, viewFor } from '../core/view.ts';
+import { createImages, type ImagesHost } from './images.ts';
 import type { EditorPane } from './preview.ts';
 import type { SourcePane } from './source.ts';
 import { createViews } from './views.ts';
@@ -63,8 +64,8 @@ export interface ViewState {
 /** seen: the bar on the screen when it was asked for. */
 interface SaveRequest { cause: 'pause' | 'key'; seen: Question | null }
 
-export interface NoteHost {
-  say(key: Key): string;
+/** onRefused of ImagesHost: a file that was to be a picture of the note. */
+export interface NoteHost extends ImagesHost {
   /** Called at every change of it, and once at the start. */
   onState(state: SaveState): void;
   /** The same, for the view. */
@@ -120,7 +121,9 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   const firstView = viewFor(bytes, wanted);
   let forced = firstView !== wanted;
   let making = false;
-  const views = await createViews(host, { view: firstView, content }, {
+  const root = document.createElement('div');
+  const images = createImages(root, path, on);
+  const views = await createViews(host, root, { view: firstView, content }, images, {
     say: on.say,
     onChange: changed,
     composing: () => composing,
@@ -241,6 +244,8 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   }
 
   async function follow(): Promise<void> {
+    // Nor before a picture that is being saved is in it.
+    await images.settled();
     // The editor must not be replaced under a conversion.
     if (composing) {
       afterComposition.follow = true;
@@ -281,8 +286,9 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     // It may have become too large for the view it is in.
     const view = canShow(byteLength(now.text), views.view) ? views.view : 'source';
     const moved = view !== views.view;
-    if (!await views.show(view, next.content, () => discarding || !(composing || isDirty()))) return follow();
-    if (composing) compositionOver();
+    const typedIn = views.pane;
+    if (!await views.show(view, next.content, () => discarding || !(composing || images.busy || isDirty()))) return follow();
+    if (views.pane !== typedIn) conversionGone();
     forced ||= moved;
     wrapped = next.wrapped;
     clearTimeout(timer);
@@ -307,6 +313,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   async function setView(next: View): Promise<boolean> {
     while (!closed && next !== views.view) {
       await endComposition();
+      await images.settled();
       // Making a preview may stop the page for seconds, and the window may be closed meanwhile. What cannot be saved
       // stays in the note, and that has been said.
       await saveAll().catch((cause: unknown) => console.error(cause));
@@ -314,10 +321,10 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
       // By what is typed by now, which may not be in the file.
       if (!canShow(byteLength(textOf(content)), next)) return false;
       // Again when something was typed while the preview was being made.
-      if (await views.show(next, content, () => !closed && views.content() === content)) {
+      const typedIn = views.pane;
+      if (await views.show(next, content, () => !closed && !images.busy && views.content() === content)) {
         forced = false;
-        // The conversion went with the old pane, which may not have told its end.
-        if (composing) compositionOver();
+        if (views.pane !== typedIn) conversionGone();
         showView();
       }
     }
@@ -338,6 +345,10 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     if (toFollow) void followInTurn();
     if (save) void inTurn(() => saveFor(save));
   }
+  /** The pane that was typed in is gone, and a conversion in it as well; it may not have told its end. */
+  function conversionGone(): void {
+    if (composing) compositionOver();
+  }
   function compositionEnds(): void {
     clearTimeout(settling);
     settling = window.setTimeout(compositionOver, SETTLE_MS);
@@ -357,6 +368,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     closed = true;
     clearTimeout(timer);
     await views.destroy();
+    images.destroy();
   }
 
   const note: Note = {
@@ -379,6 +391,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     pause: () => inTurn(() => saveFor({ cause: 'pause', seen: null })),
     flush: async () => {
       await endComposition();
+      await images.settled();
       await enqueue(async () => {
         if (!await saveAll()) throw new Error('the note was changed outside, and the person has not answered yet');
       });

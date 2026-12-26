@@ -6,7 +6,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Entry, FileContent } from '../core/api.ts';
 import { openKind } from '../core/openKind.ts';
-import { compareEntries, join } from '../core/paths.ts';
+import { compareEntries, fileKind, join } from '../core/paths.ts';
 
 export const MAX_TEXT_BYTES = 5 * 1024 * 1024;
 /** The most that heldBytes can ask for. */
@@ -104,6 +104,31 @@ export async function openablePath(root: string, rel: string): Promise<string> {
   if (!stat) throw new Error('nothing is there');
   if (!stat.isFile()) throw new Error('not a file');
   return file;
+}
+
+/**
+ * The file itself (symlinks followed) of a picture, to be shown. Whether it is one is said by its own name, not by
+ * that of a link to it.
+ */
+export async function pictureFile(root: string, rel: string): Promise<string | 'missing' | 'notPicture'> {
+  const place = await locate(root, rel);
+  if (!place) return 'missing';
+  const file = path.join(await fs.realpath(root), place.real);
+  if (fileKind(path.basename(file)) !== 'image') return 'notPicture';
+  return (await orNull(fs.stat(file)))?.isFile() ? file : 'missing';
+}
+
+/** Where a file of the OS (an absolute path) is in the project, symlinks followed; null when it is not in it. */
+export async function relativePath(root: string, absolute: string): Promise<string | null> {
+  if (!path.isAbsolute(absolute)) return null;
+  try {
+    const [realRoot, real] = await Promise.all([fs.realpath(root), fs.realpath(absolute)]);
+    if (!contains(realRoot, real)) return null;
+    return path.relative(realRoot, real).split(path.sep).join('/') || null;
+  } catch {
+    // Nothing is there, or it cannot be told where it leads.
+    return null;
+  }
 }
 
 /** entryPath for what will be changed, moved or deleted: fails for the project's `.git` and all in it as well. */

@@ -1,0 +1,202 @@
+// The pictures of a note: what is shown for each, and how a pasted or dropped file becomes one. What is shown never
+// gets into the Markdown.
+import type { Key } from '../core/i18n.ts';
+import { imageName, type NoteImage } from '../core/imageName.ts';
+import { basename, fileKind, isExternal, relativeLink, resolveLink, uniqueName } from '../core/paths.ts';
+import { assetUrl } from './viewers.ts';
+
+const ASSET = 'asset';
+const MAX_BYTES = 20 * 1024 * 1024;
+
+/** Why a file was not put into the note: key is what the person is told. Nothing went wrong in the app. */
+class Refused extends Error {
+  readonly key: Key;
+  constructor(key: Key) {
+    super(key);
+    this.key = key;
+  }
+}
+
+/** The names in asset/; none when it is not there yet. */
+async function assetNames(): Promise<Set<string>> {
+  const api = window.konaiNote;
+  // A folder cannot be read: that rejects.
+  const kind = await api.read(ASSET).then((file) => file.kind, () => 'folder');
+  if (kind === 'missing') return new Set();
+  if (kind !== 'folder') throw new Refused('assetIsFile');
+  return new Set((await api.list(ASSET)).map((entry) => entry.name));
+}
+
+let saving: Promise<unknown> = Promise.resolve();
+
+/** Puts a picture into asset/, under a name that is free there, and gives the link to it as seen from the note. */
+export function saveToAsset(noteFile: string, name: string, bytes: Uint8Array): Promise<string> {
+  // One at a time: two of the same name must not both find it free.
+  const saved = saving.then(async () => {
+    const path = `${ASSET}/${uniqueName(name, await assetNames())}`;
+    await window.konaiNote.writeBytes(path, bytes);
+    return relativeLink(noteFile, path);
+  });
+  saving = saved.catch(() => undefined);
+  return saved;
+}
+
+/** The link to write for a pasted or dropped file. A picture that is in the project already is not copied. */
+export async function linkFor(noteFile: string, file: File): Promise<string> {
+  const api = window.konaiNote;
+  const from = api.pathOf(file);
+  // A picture in the clipboard has no name of its own; the browser calls it this.
+  const nameless = from === '' && file.name === 'image.png';
+  const name = imageName({ name: nameless ? '' : file.name, type: file.type }, new Date());
+  if (name === null) throw new Refused('notPicture');
+  const here = from === '' ? null : await api.relativePath(from);
+  if (here !== null && fileKind(here) === 'image') {
+    const link = relativeLink(noteFile, here);
+    // A name that cannot be linked (one with `:`) is copied under another.
+    if (resolveLink(noteFile, link) === here) return link;
+  }
+  if (file.size > MAX_BYTES) throw new Refused('pictureTooLarge');
+  return saveToAsset(noteFile, name, new Uint8Array(await file.arrayBuffer()));
+}
+
+/** A picture with a text in it, to stand in the place of one. */
+function placeholder(text: string, detail = ''): string {
+  const escape = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const line = (y: number, size: number, color: string, s: string): string =>
+    `<text x="180" y="${y}" font-size="${size}" fill="${color}" text-anchor="middle" font-family="system-ui, sans-serif">${escape(s)}</text>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="100">
+<rect x="0.5" y="0.5" width="359" height="99" rx="8" fill="#f7f8f9" stroke="#c9ced3" stroke-dasharray="5 4"/>
+${line(detail ? 47 : 55, 14, '#4b5563', text)}${line(70, 12, '#6b7280', detail)}</svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+export interface Images {
+  /** The URL that shows the picture a note has written as src. */
+  domUrl(src: string): string;
+  /**
+   * Makes the pasted or dropped files pictures of the note, in their order, and gives what to write for them. Those
+   * that cannot be are left out, and the person is told why. Never rejects.
+   */
+  take(files: Iterable<File>): Promise<NoteImage[]>;
+  /** Resolves when nothing is on its way into the note any more. */
+  settled(): Promise<void>;
+  readonly busy: boolean;
+  destroy(): void;
+}
+
+export interface ImagesHost {
+  say(key: Key): string;
+  /** Tells the person why a file was not put in; cause is given when something failed. null: takes that away. */
+  onRefused(why: Key | null, cause?: unknown): void;
+}
+
+let opened = 0;
+
+/** The pictures under root, for as long as the note is open. */
+export function createImages(root: HTMLElement, noteFile: string, on: ImagesHost): Images {
+  // The page keeps a picture by its address, also when the file has changed: another address for each opened note.
+  const version = ++opened;
+  /** What is shown now for each outside picture, by what is written in the note. */
+  const outside = new Map<string, string>();
+  let closed = false;
+  const notFound = placeholder(on.say('imageNotFound'));
+
+  let places = 0;
+  /** An outside picture that is not there. No two have the same URL: a press on one is known by it. */
+  function waiting(src: string, key: Key): string {
+    let host = '';
+    try {
+      ({ host } = new URL(src, 'https://-/'));
+    } catch {
+      // It is refused when it is pressed.
+    }
+    return `${placeholder(on.say(key), host.length > 45 ? `…${host.slice(-44)}` : host)}#${++places}`;
+  }
+
+  /** Shows another picture for an outside one, wherever it is in the note. */
+  function show(src: string, url: string): void {
+    const old = outside.get(src);
+    outside.set(src, url);
+    for (const img of root.querySelectorAll('img')) if (img.getAttribute('src') === old) img.src = url;
+    if (old?.startsWith('blob:')) URL.revokeObjectURL(old);
+  }
+
+  /** The outside picture that an <img> stands for, as it is written in the note. */
+  function outsideOf(target: EventTarget | null): string | null {
+    if (!(target instanceof HTMLImageElement)) return null;
+    const shown = target.getAttribute('src');
+    for (const [src, url] of outside) if (url === shown) return src;
+    return null;
+  }
+
+  const loading = new Set<string>();
+  async function load(src: string): Promise<void> {
+    loading.add(src);
+    show(src, waiting(src, 'imageLoading'));
+    const address = src.startsWith('//') ? `https:${src}` : src;
+    const image = await window.konaiNote.fetchImage(address).catch((cause: unknown) => {
+      console.error(cause);
+      return null;
+    });
+    loading.delete(src);
+    if (closed) return;
+    show(src, image ? URL.createObjectURL(new Blob([new Uint8Array(image.bytes)], { type: image.type })) : waiting(src, 'imageFailed'));
+  }
+
+  root.addEventListener('click', (e) => {
+    const src = outsideOf(e.target);
+    if (src !== null && !loading.has(src) && !outside.get(src)!.startsWith('blob:')) void load(src);
+  });
+  // An error of a picture does not bubble.
+  root.addEventListener('error', ({ target }) => {
+    if (!(target instanceof HTMLImageElement)) return;
+    const src = outsideOf(target);
+    if (src !== null) show(src, waiting(src, 'imageFailed'));
+    else if (target.src.startsWith('konai-asset:')) target.src = notFound;
+  }, { capture: true });
+
+  const taking = new Set<Promise<unknown>>();
+
+  async function takeAll(files: File[]): Promise<NoteImage[]> {
+    on.onRefused(null);
+    const images: NoteImage[] = [];
+    for (const file of files) {
+      try {
+        const link = await linkFor(noteFile, file);
+        images.push({ name: basename(resolveLink(noteFile, link)!), link });
+      } catch (cause) {
+        if (cause instanceof Refused) on.onRefused(cause.key);
+        else on.onRefused('pictureFailed', cause);
+      }
+    }
+    return images;
+  }
+
+  return {
+    domUrl: (src) => {
+      if (isExternal(src)) {
+        if (!outside.has(src)) outside.set(src, waiting(src, 'imageOutside'));
+        return outside.get(src)!;
+      }
+      // The whole picture is in the note.
+      if (/^data:image\//i.test(src)) return src;
+      const path = resolveLink(noteFile, src);
+      return path === null ? notFound : `${assetUrl(path)}?${version}`;
+    },
+    take: (files) => {
+      const taken = takeAll([...files]);
+      // Until the one who asked has written them into the note, too.
+      const written = taken.then(() => new Promise((resolve) => { setTimeout(resolve); }));
+      taking.add(written);
+      void written.then(() => taking.delete(written));
+      return taken;
+    },
+    settled: async () => { while (taking.size > 0) await Promise.all(taking); },
+    get busy() { return taking.size > 0; },
+    destroy: () => {
+      closed = true;
+      for (const url of outside.values()) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+      outside.clear();
+    },
+  };
+}

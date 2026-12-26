@@ -1,7 +1,7 @@
 // Runs the smoke steps against one throwaway profile. KONAI_NOTE_STEPS picks some of them (all by default);
 // KONAI_NOTE_SHOTS=<folder> saves pictures of the window there. KONAI_NOTE_TIMEOUT_MS is how long one start may take.
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -25,6 +25,33 @@ function project(name, files) {
     writeFileSync(join(dir, path), content);
   }
   return dir;
+}
+
+/** Files for the step images; those of `elsewhere` are not in the project. */
+function imageFiles() {
+  project('elsewhere', { 'x.png': PIXEL, 'y.png': PIXEL, 'notes.txt': 'x', 'big.png': Buffer.alloc(20 * 1024 * 1024 + 1) });
+  const dir = project('images', {
+    'docs/api.md': '# API\n\n![a](../asset/a.png)\n',
+    'docs/inline.md': 'ここに ![a](../asset/a.png) と ![e](https://example.com/e.png) がある。\n',
+    'README.md': '# README\n',
+    'asset/a.png': PIXEL,
+    'asset/secret.txt': 'secret',
+    'asset/plan.svg': DRAWING,
+    'source.md': '# S\n\n前後\n',
+    'table.md': '| a | b |\n| --- | --- |\n| x | y |\n',
+    'list.md': '- 一\n- 二\n',
+    'late.md': '# L\n',
+    'bad.md': '<img src=x onerror="window.__pwned=1">\n\n<script>window.__pwned=1</script>\n\n<iframe src="javascript:parent.__pwned=1" srcdoc="<script>parent.__pwned=1</script>"></iframe>\n\n'
+      + '文の中 <img src=x onerror="window.__pwned=1"> と [押す](javascript:window.__pwned=1) と [外](https://example.com/) と ![j](javascript:window.__pwned=1)。\n\n<svg onload="window.__pwned=1"></svg>\n',
+    'lost.md': '![1](none.png)\n\n![2](../elsewhere/x.png)\n\n![3](asset/secret.txt)\n\n![4](file:///etc/hostname)\n\n![5](asset/linked.png)\n',
+    'shots.md': '# 画像のあるノート\n\n![画面の構成](asset/plan.svg)\n\n下は外の画像。\n\n![外の画像](https://example.com/e.png)\n\n下は無い画像。\n\n![無い](asset/none.png)\n',
+  });
+  try {
+    symlinkSync('secret.txt', join(dir, 'asset', 'linked.png'));
+  } catch {
+    // Windows without the right: the picture is missing, and is shown as that all the same.
+  }
+  return { dir, blocked: project('blocked', { 'asset': 'a file', 'note.md': '# N\n' }) };
 }
 
 /** A note with a bit of everything, to look at in the pictures. */
@@ -92,6 +119,10 @@ const STEPS = {
     const lines = Array.from({ length: 80 }, (_, i) => `${i + 1} 行目`).join('\n\n');
     return [[project('outside', { 'docs/api.md': '# API\n', 'README.md': NOTE, 'long.md': `${lines}\n`, 'gone/a.md': '# G\n' })]];
   },
+  images: () => {
+    const { dir, blocked } = imageFiles();
+    return [[dir], [blocked]];
+  },
   view: () => {
     const fixtures = 'tests/fixtures/roundtrip';
     const lines = (n, line) => Array.from({ length: n }, (_, i) => line(i + 1));
@@ -112,6 +143,11 @@ const STEPS = {
     })]];
   },
 };
+
+/** A drawing, to look at in the pictures. */
+const DRAWING = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="160" font-family="sans-serif" font-size="16" text-anchor="middle">
+<rect width="420" height="160" fill="#eef6f5"/><rect x="30" y="50" width="130" height="60" rx="8" fill="#fff" stroke="#0f766e"/><rect x="260" y="50" width="130" height="60" rx="8" fill="#fff" stroke="#0f766e"/>
+<path d="M160 80h92m-8-6 8 6-8 6" fill="none" stroke="#0f766e" stroke-width="2"/><text x="95" y="86">画面</text><text x="325" y="86">main</text></svg>`;
 
 /** The steps that lean on the OS's notices of changed files: not on CI's Windows, where a person checks them. */
 const BY_HAND = process.platform === 'win32' && process.env.CI ? ['outside'] : [];

@@ -5,7 +5,7 @@ import { langOf, t, type Key } from '../core/i18n.ts';
 import { basename, fileKind, isWithin } from '../core/paths.ts';
 import type { SaveState } from '../core/saving.ts';
 import { canShow, nextView } from '../core/view.ts';
-import { findIn, installDebug, typeAtEnd } from './debug.ts';
+import { dropFiles, findIn, installDebug, pasteFile, typeAtEnd } from './debug.ts';
 import { openNote, type Note, type ViewState } from './note.ts';
 import { osActions } from './osActions.ts';
 import { createTree, type Tree } from './tree.ts';
@@ -21,6 +21,8 @@ const STATE_TEXTS: Record<SaveState, Key> = { saved: 'saved', saving: 'saving', 
 const VIEWS: [View, Key][] = [['preview', 'viewPreview'], ['source', 'viewSource'], ['split', 'viewSplit']];
 /** What it says when something about the note did not work. */
 const VIEW_MESSAGES: Key[] = ['viewFailed', 'sourceOnly', 'noSplit'];
+/** And about a file that was to be a picture in it. */
+const PICTURE_MESSAGES: Key[] = ['notPicture', 'pictureTooLarge', 'assetIsFile', 'pictureFailed'];
 const NOTE_MESSAGES: Key[] = ['noteNotClosed', 'answerFirst', 'outsideFailed', ...VIEW_MESSAGES];
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: Node[]): HTMLElementTagNameMap[K] {
@@ -272,6 +274,11 @@ export async function startShell(app: HTMLElement): Promise<void> {
         if (state === 'saved') clearMessage(NOTE_MESSAGES);
       },
       onView: showViews,
+      onRefused: (why, cause) => {
+        if (why === null) clearMessage(PICTURE_MESSAGES);
+        else if (cause !== undefined) tell(why, cause);
+        else message.textContent = say(why);
+      },
       onOutsideFailed: (cause) => tell('outsideFailed', cause),
       onUnreadable: () => void inTurn('failed', async () => {
         if (shown.note !== note) return;
@@ -463,6 +470,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
       return tree.act(action, path, name);
     },
     type: async (text) => typeAtEnd(openedNote().pane, text),
+    paste: async (bytes, name) => pasteFile(openedNote().pane, bytes, name),
+    drop: async (files) => dropFiles(openedNote().pane, files),
     setView: chooseView,
     find: async (query) => {
       openedNote().find();

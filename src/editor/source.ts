@@ -6,6 +6,8 @@ import { Annotation, EditorState, Transaction } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { minimalSetup } from 'codemirror';
 import type { Key } from '../core/i18n.ts';
+import { imageMarkdown, type NoteImage } from '../core/imageName.ts';
+import { filesOf } from './files.ts';
 
 export interface SourcePane {
   getText(): string;
@@ -49,12 +51,31 @@ const PHRASES: Record<string, Key> = {
 /** Marks a change that nobody typed. */
 const loaded = Annotation.define<true>();
 
+export interface SourceOptions {
+  say(key: Key): string;
+  /** Files were pasted or dropped: gives the pictures to write for them. */
+  takeFiles(files: Iterable<File>): Promise<NoteImage[]>;
+}
+
 /** text is the file's without its byte order mark, and with LF; the front matter is in it, to be edited as well. */
-export function createSource(host: HTMLElement, text: string, say: (key: Key) => string): SourcePane {
+export function createSource(host: HTMLElement, text: string, { say, takeFiles }: SourceOptions): SourcePane {
   const root = document.createElement('div');
   root.className = 'source';
   host.append(root);
   const changes: (() => void)[] = [];
+  /** Where the files that are being saved will go. */
+  const places = new Set<{ at: number }>();
+  let gone = false;
+
+  async function putFiles(files: File[], at: number): Promise<void> {
+    const place = { at };
+    places.add(place);
+    const images = await takeFiles(files);
+    places.delete(place);
+    if (gone || images.length === 0) return;
+    const insert = images.map(imageMarkdown).join('\n\n');
+    view.dispatch({ changes: { from: place.at, insert }, selection: { anchor: place.at + insert.length }, scrollIntoView: true, userEvent: 'input.paste' });
+  }
   const view = new EditorView({
     parent: root,
     state: EditorState.create({
@@ -66,11 +87,31 @@ export function createSource(host: HTMLElement, text: string, say: (key: Key) =>
         // A return that stands alone in the file is a letter like any other: it must not become a line ending.
         EditorState.lineSeparator.of('\n'),
         EditorView.clipboardInputFilter.of((pasted) => pasted.replace(/\r\n?/g, '\n')),
+        EditorView.domEventHandlers({
+          paste: (event, { state }) => {
+            const files = filesOf(event.clipboardData);
+            if (files.length === 0) return false;
+            event.preventDefault();
+            void putFiles(files, state.selection.main.head);
+            return true;
+          },
+          drop: (event, view) => {
+            const data = event.dataTransfer;
+            if (!data?.files.length) return false;
+            event.preventDefault();
+            const at = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+            // A picture of the preview beside this comes with a file of it, too: its Markdown is meant.
+            if (data.getData('text/html').includes('data-pm-slice')) view.dispatch({ changes: { from: at, insert: data.getData('text/plain').trim() }, userEvent: 'input.drop' });
+            else void putFiles([...data.files], at);
+            return true;
+          },
+        }),
         EditorView.lineWrapping,
         markdown({ base: markdownLanguage }),
         search({ top: true }),
         EditorState.phrases.of(Object.fromEntries(Object.entries(PHRASES).map(([theirs, key]) => [theirs, say(key)]))),
-        EditorView.updateListener.of(({ docChanged, transactions }) => {
+        EditorView.updateListener.of(({ docChanged, changes: changed, transactions }) => {
+          if (docChanged) for (const place of places) place.at = changed.mapPos(place.at, 1);
           if (docChanged && !transactions.some((tr) => tr.annotation(loaded))) for (const cb of changes) cb();
         }),
       ],
@@ -113,6 +154,7 @@ export function createSource(host: HTMLElement, text: string, say: (key: Key) =>
       view.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: 'start' }) });
     },
     destroy: () => {
+      gone = true;
       view.destroy();
       root.remove();
     },

@@ -24,6 +24,10 @@ export interface ShellDebug {
    * last block is something else.
    */
   type(text: string): Promise<void>;
+  /** Pastes a picture where the cursor is; without a name, as a screenshot in the clipboard comes. */
+  paste(bytes: Uint8Array, name: string | null): Promise<void>;
+  /** Drops files where the cursor is. The page cannot make files that are on the disk: the smoke test gives them. */
+  drop(files: Iterable<File>): Promise<void>;
   /** What the buttons for the views do. */
   setView(view: View): Promise<void>;
   /** Types query in the find bar of the preview, and gives the number of matches it says. */
@@ -93,6 +97,33 @@ export function typeAtEnd(pane: EditorPane | SourcePane, text: string): void {
   if (doc.lastChild?.type.name !== 'paragraph') view.dispatch(view.state.tr.insert(doc.content.size, schema.nodes.paragraph.create()));
   view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
   type(view, text);
+}
+
+/** What is typed in, and where its cursor is on the screen. */
+function placeIn(pane: EditorPane | SourcePane): { dom: HTMLElement; x: number; y: number } {
+  const at = ({ left, top, bottom }: { left: number; top: number; bottom: number }) => ({ x: left, y: (top + bottom) / 2 });
+  if ('getText' in pane) {
+    const view = SourceView.findFromDOM(pane.root)!;
+    return { dom: view.contentDOM, ...at(view.coordsAtPos(view.state.selection.main.head)!) };
+  }
+  const view = viewOf(pane);
+  return { dom: view.dom, ...at(view.coordsAtPos(view.state.selection.head)) };
+}
+
+function transferOf(files: Iterable<File>): DataTransfer {
+  const data = new DataTransfer();
+  for (const file of files) data.items.add(file);
+  return data;
+}
+
+export function pasteFile(pane: EditorPane | SourcePane, bytes: Uint8Array, name: string | null): void {
+  const file = new File([new Uint8Array(bytes)], name ?? 'image.png', { type: name === null ? 'image/png' : '' });
+  placeIn(pane).dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transferOf([file]), bubbles: true, cancelable: true }));
+}
+
+export function dropFiles(pane: EditorPane | SourcePane, files: Iterable<File>): void {
+  const { dom, x, y } = placeIn(pane);
+  dom.dispatchEvent(new DragEvent('drop', { dataTransfer: transferOf(files), clientX: x, clientY: y, bubbles: true, cancelable: true }));
 }
 
 export function findIn(app: HTMLElement, query: string): number {

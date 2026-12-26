@@ -6,6 +6,7 @@ import type { Key } from '../core/i18n.ts';
 import { crepeLabelsJa } from '../core/labels.ts';
 import { splitFrontMatter } from '../core/text.ts';
 import { followWait, slowPreview } from '../core/view.ts';
+import type { Images } from './images.ts';
 import { createFindBar } from './findBar.ts';
 import { createPane, type EditorPane } from './preview.ts';
 import { createSource, scrollRatio, scrollTo, type SourcePane } from './source.ts';
@@ -60,8 +61,10 @@ interface Preview {
   takeDown(): Promise<void>;
 }
 
-export async function createViews(host: HTMLElement, first: { view: View; content: string }, on: ViewsHost): Promise<Views> {
-  const root = document.createElement('div');
+/** root is an empty element for the panes; the pictures shown there are those of images. */
+export async function createViews(
+  host: HTMLElement, root: HTMLElement, first: { view: View; content: string }, images: Images, on: ViewsHost,
+): Promise<Views> {
   root.className = 'note-views';
   const scroller = document.createElement('div');
   scroller.className = 'note-scroll';
@@ -91,7 +94,7 @@ export async function createViews(host: HTMLElement, first: { view: View; conten
     loading.className = 'loading';
     scroller.append(loading);
     try {
-      const pane = await createPane(loading, body, { labels: crepeLabelsJa });
+      const pane = await createPane(loading, body, { labels: crepeLabelsJa, domUrl: images.domUrl, takeFiles: images.take });
       return {
         pane, content, frontMatter, first: '',
         uncover: () => { loading.className = ''; },
@@ -214,7 +217,7 @@ export async function createViews(host: HTMLElement, first: { view: View; conten
 
   // --- Going to a view ---
   function makeSource(text: string): SourcePane {
-    const pane = createSource(root, text, on.say);
+    const pane = createSource(root, text, { say: on.say, takeFiles: images.take });
     // The left one.
     root.prepend(pane.root);
     pane.onChange(() => {

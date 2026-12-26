@@ -6,6 +6,7 @@ import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import type { CrepeLabels } from '../core/labels.ts';
 import { keepDefinitions } from './keepDefinitions.ts';
+import { takeFilesWith, type TakeFiles } from './previewFiles.ts';
 
 export interface EditorPane {
   getMarkdown(): string;
@@ -27,8 +28,10 @@ export interface EditorPane {
 
 export interface PaneOptions {
   labels: CrepeLabels;
+  /** The URL that shows a picture, for what the Markdown has. */
   domUrl?: (src: string) => string;
-  onUpload?: (file: File) => Promise<string>;
+  /** Files were pasted, dropped or chosen: gives the pictures to put in for them. */
+  takeFiles?: TakeFiles;
 }
 
 const views = new WeakMap<EditorPane, EditorView>();
@@ -62,9 +65,14 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
       [Crepe.Feature.Frontmatter]: false,
     },
     featureConfigs: {
-      [Crepe.Feature.ImageBlock]: { proxyDomURL: options.domUrl, onUpload: options.onUpload },
+      [Crepe.Feature.ImageBlock]: {
+        proxyDomURL: options.domUrl,
+        // The button of an empty picture. '' leaves it empty.
+        onUpload: options.takeFiles && (async (file) => (await options.takeFiles!([file]))[0]?.link ?? ''),
+      },
     },
   });
+  if (options.takeFiles) takeFilesWith(crepe, options.takeFiles);
   crepe.editor.use(keepDefinitions);
   try {
     await crepe.create();

@@ -1,5 +1,5 @@
 // The main process: the window, and what the page may ask for (window.konaiNote, see core/api.ts).
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell } from 'electron';
 import type { IpcMainEvent, MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
 import { statSync } from 'node:fs';
 import path from 'node:path';
@@ -7,9 +7,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import type { KonaiNoteApi, MenuAction, Opened } from '../core/api.ts';
 import { langOf, t, type Key, type Lang } from '../core/i18n.ts';
-import { fileKind } from '../core/paths.ts';
+import { mayFetch } from '../core/outsideImage.ts';
 import { target } from './args.ts';
 import type { Target } from './args.ts';
+import { fetchImage } from './fetchImage.ts';
 import * as projectFs from './projectFs.ts';
 import { watch } from './watch.ts';
 
@@ -113,7 +114,7 @@ async function showAbout(lang: Lang): Promise<void> {
 }
 
 /** The handlers of window.konaiNote, one for each method that asks something of this process. */
-const handlers: { [K in Exclude<keyof KonaiNoteApi, 'onChanged' | 'onMenu' | 'onFlush'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi[K]> } = {
+const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'onMenu' | 'onFlush'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi[K]> } = {
   opened: async () => openedNow(),
   pickFolder: async () => {
     const { canceled, filePaths } = await showOpenDialog({ properties: ['openDirectory'] });
@@ -142,6 +143,8 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'onChanged' | 'onMenu' | 'on
     if (reason) throw new Error(reason);
   },
   revealInFolder: async (rel) => shell.showItemInFolder(await projectFs.existingPath(openRoot(), str(rel))),
+  fetchImage: async (url) => fetchImage(str(url), (address, init) => net.fetch(address, init)),
+  relativePath: async (absolute) => projectFs.relativePath(openRoot(), str(absolute)),
 };
 for (const [name, handler] of Object.entries(handlers)) {
   ipcMain.handle(name, (_e, ...args: unknown[]) => handler(...args));
@@ -154,14 +157,24 @@ async function asset(request: Request): Promise<Response> {
   const notFound = () => new Response(null, { status: 404 });
   try {
     const url = new URL(request.url);
-    const abs = url.host === 'p' ? await projectFs.inside(openRoot(), decodeURIComponent(url.pathname.slice(1))) : null;
-    if (abs === null) return notFound();
-    if (fileKind(abs) !== 'image') return new Response(null, { status: 403 });
-    return statKind(abs) === 'file' ? await net.fetch(pathToFileURL(abs).href) : notFound();
+    const file = url.host === 'p' ? await projectFs.pictureFile(openRoot(), decodeURIComponent(url.pathname.slice(1))) : 'missing';
+    if (file === 'missing') return notFound();
+    if (file === 'notPicture') return new Response(null, { status: 403 });
+    return await net.fetch(pathToFileURL(file).href);
   } catch {
     // No folder is open, a broken %xx, or a file that cannot be read.
     return notFound();
   }
+}
+
+/**
+ * What goes to the network: only the main process asks (fetchImage), never the page, and never an address in the
+ * person's own network. A redirect comes through here as well, before it is followed.
+ */
+function guardNetwork(): void {
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, ({ url, webContentsId }, answer) => {
+    answer({ cancel: webContentsId !== undefined || !mayFetch(url) });
+  });
 }
 
 function buildMenu(lang: Lang): Menu {
@@ -311,6 +324,7 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   protocol.handle('konai-asset', asset);
+  guardNetwork();
   // TODO(Task 9): from the settings.
   Menu.setApplicationMenu(buildMenu(langOf(app.getLocale())));
   // Before the page reads any file: a change after that must not go unheard.

@@ -20,6 +20,9 @@ export function isMenuAction(v: unknown): v is MenuAction {
   return (MENU_ACTIONS as readonly unknown[]).includes(v);
 }
 
+/** A picture from outside. type is by its content, not only by what the server says. */
+export interface FetchedImage { bytes: Uint8Array; type: string }
+
 /** root is the folder's absolute path in the OS's form, only to be shown; null when no folder is open. */
 export interface Opened { root: string | null; rootName: string; file: string | null }
 
@@ -53,6 +56,15 @@ export interface KonaiNoteApi {
   openWithOs(path: string): Promise<void>;
   /** Shows it, selected, in the OS's file manager; nothing is started. */
   revealInFolder(path: string): Promise<void>;
+  /**
+   * Gets a picture from the internet: only to be called when the person has asked for it. null when it is not to be
+   * had, or is not a picture, or over 10 MB.
+   */
+  fetchImage(url: string): Promise<FetchedImage | null>;
+  /** Where a file of the OS is in the opened folder; null when it is not in it. */
+  relativePath(absolute: string): Promise<string | null>;
+  /** The absolute path of a file that was dropped or pasted; '' when it is not on the disk (a screenshot). */
+  pathOf(file: File): string;
   /** The paths that were changed, by this app or anything else. */
   onChanged(cb: (paths: string[]) => void): void;
   onMenu(cb: (action: MenuAction) => void): void;
