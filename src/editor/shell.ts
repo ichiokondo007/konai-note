@@ -96,6 +96,12 @@ export async function startShell(app: HTMLElement): Promise<void> {
     return inTurn('failed', async () => { if (wanted === path) await show(path); });
   }
 
+  async function openNew(path: string): Promise<void> {
+    await open(path);
+    // Not when the person has gone on to something else.
+    if (shown.file === path && document.activeElement === list) shown.note?.focus();
+  }
+
   /** Empties the right side. false when the note there could not be saved: it stays, with what was typed. */
   async function close(): Promise<boolean> {
     try {
@@ -110,11 +116,11 @@ export async function startShell(app: HTMLElement): Promise<void> {
     return true;
   }
 
-  async function show(path: string): Promise<void> {
+  async function show(path: string, keyboard: 'follows' | 'stays' = 'follows'): Promise<void> {
     message.textContent = '';
     // The note that is open stays as it is, with its undo history.
     if (shown.note?.path !== path && !await close()) return;
-    tree?.select(path);
+    tree?.select(path, keyboard);
     if (shown.note) return;
     fileName.textContent = basename(path);
     const host = element('div', 'host');
@@ -190,7 +196,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     try {
       await work();
     } catch (cause) {
-      if (file !== null) await show(file);
+      if (file !== null) await show(file, 'stays');
       throw cause;
     }
     if (file !== null && movedTo !== null) await show(movedTo + file.slice(path.length));
@@ -246,7 +252,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     const old = list;
     list = element('div', 'tree');
     old.replaceWith(list);
-    tree = createTree(list, lang, { open, create, rename, trash, openWithOs });
+    tree = createTree(list, lang, { open, openNew, create, rename, trash, openWithOs });
     frame.replaceChildren(panes, status);
     await tree.refresh();
     if (opened.file !== null) await show(opened.file);

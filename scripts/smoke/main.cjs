@@ -2,8 +2,10 @@
 //   KONAI_NOTE_STEP=roundtrip  the Markdown of tests/fixtures/roundtrip/, opened and written back
 //   KONAI_NOTE_STEP=open       the window: the file list, and what is shown for each kind of file
 //   KONAI_NOTE_STEP=files      new note, new folder, rename and delete in the file list
+// KONAI_NOTE_SHOTS=<folder> also saves pictures of the window there, to look at.
+// KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
 // KONAI_NOTE_RUN is which start of the step this is (from 0); scripts/run-smoke.mjs has the files and arguments of each.
-const { app, BrowserWindow, dialog, ipcMain, Menu, net } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -20,6 +22,12 @@ ipcMain.handle = (name, answer) => {
   answers[name] = answer;
   handle(name, (...args) => answers[name](...args));
 };
+if (process.env.KONAI_NOTE_TRASH) {
+  shell.trashItem = async (file) => {
+    fs.mkdirSync(process.env.KONAI_NOTE_TRASH, { recursive: true });
+    fs.renameSync(file, path.join(fs.mkdtempSync(path.join(process.env.KONAI_NOTE_TRASH, 'item-')), path.basename(file)));
+  };
+}
 require('../../out/main.cjs');
 
 const root = path.join(__dirname, '..', '..');
@@ -148,10 +156,21 @@ function press(wc, keyCode, modifiers = []) {
   wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
 }
 
-/** Presses the middle of an element with the mouse. */
-async function click(wc, selector, button = 'left') {
+/** Saves a picture of the window, when pictures are asked for. */
+async function shot(wc, name) {
+  const dir = process.env.KONAI_NOTE_SHOTS;
+  if (!dir) return;
+  await sleep(300);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${name}.png`), (await wc.capturePage()).toPNG());
+}
+
+/** Presses the middle of an element with the mouse, and holds the button for a while. */
+async function click(wc, selector, button = 'left', hold = 0) {
   const { x, y } = await wc.executeJavaScript(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
-  for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x, y, button, clickCount: 1 });
+  wc.sendInputEvent({ type: 'mouseDown', x, y, button, clickCount: 1 });
+  await sleep(hold);
+  wc.sendInputEvent({ type: 'mouseUp', x, y, button, clickCount: 1 });
 }
 
 /** Presses an item of the menu bar. */
@@ -336,6 +355,7 @@ async function openFile(debug) {
 
 async function openNothing(debug, js, wc, logged) {
   await expectSoon('open:no-folder', () => js(`document.querySelector('.notice button')?.textContent`), 'フォルダを開く');
+  await shot(wc, 'welcome');
   const dir = path.join(process.env.KONAI_NOTE_TEMP, 'open');
   // No one can answer a real dialog here.
   let answer = { canceled: true, filePaths: [] };
@@ -387,6 +407,11 @@ async function files(debug, js, wc, logged) {
   const row = (p) => `.tree [data-path="${p}"]`;
   const BAD = 'ファイルの名前にできません（空の名前、/ \\ : * ? " < > | の入った名前、最後が . の名前など）';
   const TAKEN = '同じ名前のファイルかフォルダがあります';
+
+  if (process.env.KONAI_NOTE_SHOTS) {
+    await debug('open', 'top.md');
+    await shot(wc, 'window');
+  }
 
   // --- What the brief asks, through the input ---
   check('files:new-note:no-reason', await act('newNote', 'docs', 'メモ') === null, 'a reason was given');
@@ -480,6 +505,7 @@ async function files(debug, js, wc, logged) {
   await expectSoon('files:menu:row', menu, ROW_MENU);
   await sleep(200);
   await expectSoon('files:menu:stays', menu, ROW_MENU);
+  await shot(wc, 'menu');
   await keys('Escape');
   await expectSoon('files:menu:escape', async () => [await menu(), await inList()], [[], true]);
   await click(wc, row('top.md'), 'right');
@@ -512,6 +538,7 @@ async function files(debug, js, wc, logged) {
   await expectSoon('files:input:reason-while-typing', () => js(`document.querySelector('.tree .edit .reason')?.textContent`), TAKEN);
   await keys('Enter');
   await expectSoon('files:input:not-taken', editing, ['api.md', '']);
+  await shot(wc, 'new-note-reason');
   await js(`document.querySelector('.tree .edit input').select()`);
   await wc.insertText('手で');
   await expectSoon('files:input:reason-goes', () => js(`document.querySelector('.tree .edit .reason')?.textContent`), '');
@@ -520,7 +547,60 @@ async function files(debug, js, wc, logged) {
   await sleep(200);
   await expectSoon('files:input:composing', async () => [(await editing())?.[0], disk('docs')], ['手で', ['api.md']]);
   await keys('Enter');
-  await expectSoon('files:input:enter', async () => [disk('docs'), await file(), await inList()], [['api.md', '手で.md'], 'docs/手で.md', true]);
+  await expectSoon('files:input:enter', async () => [disk('docs'), await file()], [['api.md', '手で.md'], 'docs/手で.md']);
+  await expectSoon('files:new-note:in-the-editor', () => js(`document.activeElement === document.querySelector('.content .ProseMirror')`), true);
+  await wc.insertText('すぐに打つ');
+  await expectSoon('files:new-note:typed-at-once', async () => (await debug('state')).text?.trim(), 'すぐに打つ');
+  await js(`document.querySelector('.tree').focus()`);
+
+  // Two requests at once: the later one gets the input, and the list goes on.
+  const edits = () => js(`document.querySelectorAll('.tree .edit').length`);
+  const cursor = () => js(`document.querySelector('.tree .cursor')?.dataset.path`);
+  for (const [delay, wait] of [[150, 100], [30, 20]]) {
+    answers.list = async (...args) => { await sleep(delay); return list(...args); };
+    await click(wc, row('docs'), 'right');
+    await choose('新規ノート');
+    await sleep(wait);
+    press(wc, 'F2');
+    await sleep(delay * 6);
+    await expectSoon(`files:overlap:${delay}`, async () => [await edits(), await editing()], [1, ['docs', 'docs']]);
+    answers.list = list;
+    await keys('Escape');
+    const shows = (await tree()).includes('docs/api.md');
+    await click(wc, row('docs'));
+    await expectSoon(`files:overlap:${delay}:goes-on`, async () => (await tree()).includes('docs/api.md'), !shows);
+    await click(wc, row('docs'));
+    await expectSoon(`files:overlap:${delay}:goes-on:again`, async () => (await tree()).includes('docs/api.md'), shows);
+  }
+
+  // A press under the input of something new: its row goes only when the press is over.
+  const LOWER = 'moved/later/X.md';
+  for (const button of ['right', 'left']) {
+    await click(wc, row('docs'), 'right');
+    await choose('新規ノート');
+    await expectSoon(`files:press-under-new:${button}:input`, editing, ['', '']);
+    await wc.insertText('api');
+    await expectSoon(`files:press-under-new:${button}:reason`, () => js(`document.querySelector('.tree .edit .reason')?.textContent`), TAKEN);
+    await click(wc, row(LOWER), button, 100);
+    if (button === 'right') await expectSoon('files:press-under-new:right', async () => [await cursor(), await menu(), await edits()], [LOWER, ROW_MENU, 0]);
+    else await expectSoon('files:press-under-new:left', async () => [await cursor(), await file(), await edits()], [LOWER, LOWER, 0]);
+    await keys('Escape');
+  }
+
+  // Esc does not take the input away while the change is on its way: a failure is said under it.
+  const create = answers.create;
+  answers.create = async () => { await sleep(400); throw new Error('create on purpose'); };
+  await click(wc, row('docs'), 'right');
+  await choose('新規ノート');
+  await expectSoon('files:busy:input', editing, ['', '']);
+  await wc.insertText('late');
+  await keys('Enter', 'Escape');
+  await expectSoon('files:busy:escape', async () => [(await editing())?.[0], await js(`document.querySelector('.tree .edit .reason')?.textContent`)], ['late', '作れませんでした']);
+  await logged('files:busy:escape:logged', /create on purpose/);
+  answers.create = create;
+  await keys('Escape');
+  await expectSoon('files:busy:escape-after', async () => [await edits(), await inList()], [0, true]);
+  await click(wc, row('docs/手で.md'));
 
   // F2 and Delete on the row the keyboard is on.
   await keys('F2');
@@ -555,8 +635,9 @@ async function files(debug, js, wc, logged) {
   // --- Deleting ---
   const trash = answers.trash;
   answers.trash = async () => { throw new Error('trash on purpose'); };
-  await act('delete', 'docs');
-  await expectSoon('files:delete-failed', async () => [await js(`document.querySelector('.message').textContent`), disk('docs'), (await debug('state')).text], ['ごみ箱に移せませんでした', ['api.md'], '# API\n']);
+  await click(wc, row('docs'), 'right');
+  await choose('削除');
+  await expectSoon('files:delete-failed', async () => [await cursor(), await js(`document.querySelector('.message').textContent`), disk('docs'), (await debug('state')).text], ['docs', 'ごみ箱に移せませんでした', ['api.md'], '# API\n']);
   await logged('files:delete-failed:logged', /trash on purpose/);
   answers.trash = trash;
   await act('delete', 'docs');
@@ -579,6 +660,8 @@ app.whenReady().then(async () => {
     check(name, there, `not in the console: ${pattern}`);
     for (let i = problems.length - 1; i >= 0; i--) if (pattern.test(problems[i])) problems.splice(i, 1);
   };
+  // Nearer to the size a person has; the headless window is small.
+  if (process.env.KONAI_NOTE_SHOTS) BrowserWindow.fromWebContents(wc).setContentSize(1100, 700);
   // The page puts it there when it has shown what it was started with.
   const up = await until(() => js('!!window.__konaiNoteDebug').catch(() => false), Boolean, 300);
   check('the page starts', up, problems.join(' | '));

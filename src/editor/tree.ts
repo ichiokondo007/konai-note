@@ -3,14 +3,15 @@ import type { Entry } from '../core/api.ts';
 import { basename, dirname, isWithin, join, noteName, validName } from '../core/paths.ts';
 import { t, type Key, type Lang } from '../core/i18n.ts';
 import { showContextMenu, type MenuItem } from './contextMenu.ts';
+import { openNameInput, type NameInput } from './nameInput.ts';
 
 export type TreeAction = 'newNote' | 'newFolder' | 'rename' | 'delete';
 
 export interface Tree {
   /** Reads dir and the open folders under it again (the whole list without dir). */
   refresh(dir?: string): Promise<void>;
-  /** Marks the row of the opened file, opening the folders it is in. */
-  select(path: string): void;
+  /** Marks the row of the opened file, opening the folders it is in. The keyboard goes there too, or stays. */
+  select(path: string, keyboard: 'follows' | 'stays'): void;
   /** For the smoke test: see treeAction in debug.ts. */
   act(action: TreeAction, path: string, name?: string): Promise<string | null>;
 }
@@ -18,19 +19,13 @@ export interface Tree {
 /** What the list asks for. A change gives why it was not done, or null; it does not reject. */
 export interface TreeRequests {
   open(path: string): Promise<void>;
+  /** Opens a note that was just made, ready to type in. */
+  openNew(path: string): Promise<void>;
   create(path: string, dir: boolean): Promise<Key | null>;
   rename(from: string, to: string): Promise<Key | null>;
   /** Asks the person first, and tells them a failure. */
   trash(path: string): Promise<Key | null>;
   openWithOs(path: string): void;
-}
-
-/** The input that stands in the list, for a new name. */
-interface NameInput {
-  element: HTMLInputElement;
-  /** What Enter does. Gives the reason shown under the input when the name was not taken, or null. */
-  enter(): Promise<string | null>;
-  close(): void;
 }
 
 interface Row { entry: Entry; element: HTMLElement }
@@ -49,6 +44,8 @@ export function createTree(host: HTMLElement, lang: Lang, on: TreeRequests): Tre
   /** The row the keyboard is on. */
   let cursor: string | null = null;
   let input: NameInput | null = null;
+  /** The last request for the input: one that was overtaken while it read the list is dropped. */
+  let lastAsked: symbol | null = null;
   /** The list was to be shown anew while the input stood in it. */
   let stale = false;
 
@@ -167,134 +164,80 @@ export function createTree(host: HTMLElement, lang: Lang, on: TreeRequests): Tre
   }
 
   // --- New, rename, delete ---
-  /**
-   * Puts an input in place, for a name in dir. own is what has the name now, when there is something. submit makes it
-   * so, and gives why that failed. When it is done the input is gone and what has the name now is on the cursor.
-   */
-  function askName(place: HTMLElement, dir: string, action: Exclude<TreeAction, 'delete'>, own: Entry | null, submit: (path: string) => Promise<Key | null>): NameInput {
-    const before = [...place.childNodes];
-    const box = document.createElement('span');
-    box.className = 'edit-box';
-    const element = document.createElement('input');
-    element.value = own?.name ?? '';
-    element.spellcheck = false;
-    element.setAttribute('aria-label', t(lang, action));
-    const reason = document.createElement('div');
-    reason.className = 'reason';
-    reason.setAttribute('role', 'alert');
-    box.append(element, reason);
-    place.classList.add('edit');
-    place.replaceChildren(box);
-
-    let busy = false;
-    const typed = (): string => (element.value === own?.name ? own.name : element.value.trim());
-    const wanted = (): string => (action === 'newNote' ? noteName(typed()) : typed());
-
-    function problem(): Key | null {
-      if (!validName(typed())) return 'badName';
-      const name = wanted().toLowerCase();
-      const taken = read.get(dir)?.some((e) => e.path !== own?.path && e.name.toLowerCase() === name);
-      return taken ? 'nameTaken' : null;
-    }
-
-    function say(key: Key | null): string | null {
-      const text = key && t(lang, key);
-      reason.textContent = text;
-      element.setAttribute('aria-invalid', String(key !== null));
-      if (key) reason.scrollIntoView({ block: 'nearest' });
-      return text;
-    }
-
-    function close(): void {
-      if (input !== self) return;
-      input = null;
-      const focused = document.activeElement === element;
-      if (own) {
-        place.classList.remove('edit');
-        place.replaceChildren(...before);
-      } else place.remove();
-      if (focused) host.focus({ preventScroll: true });
-      if (stale) render();
-    }
-
-    async function enter(): Promise<string | null> {
-      if (busy) return null;
-      if (own && typed() === own.name) {
-        close();
-        return null;
-      }
-      const wrong = problem();
-      if (wrong) return say(wrong);
-      const path = join(dir, wanted());
-      busy = true;
-      element.readOnly = true;
-      const failure = await submit(path);
-      busy = false;
-      element.readOnly = false;
-      if (failure) {
-        element.focus();
-        return say(failure);
-      }
-      close();
-      await refresh(dir);
-      moveTo(path);
-      return null;
-    }
-
-    element.addEventListener('input', () => say(element.value === '' ? null : problem()));
-    element.addEventListener('keydown', (e) => {
-      // These keys are the conversion's while Japanese is typed.
-      if (e.isComposing) return;
-      if (e.key === 'Enter') void enter();
-      else if (e.key === 'Escape') close();
-      else return;
-      e.preventDefault();
-    });
-    element.addEventListener('blur', () => {
-      // When the window loses the focus the input keeps its own, and stays.
-      if (!busy && document.activeElement !== element) close();
-    });
-
-    const self: NameInput = { element, enter, close };
-    input = self;
-    element.focus();
-    const dot = element.value.lastIndexOf('.');
-    element.setSelectionRange(0, own && !own.dir && dot > 0 ? dot : element.value.length);
-    return self;
+  /** Says that a request for the input starts. Gives whether it is still the last one; null when none can start now. */
+  function startAsking(): (() => boolean) | null {
+    // What was entered is on its way: its failure would have nowhere to be said.
+    if (input?.busy) return null;
+    // Before any row is looked up: the list is shown anew when the input goes.
+    input?.close();
+    const request = Symbol();
+    lastAsked = request;
+    return () => lastAsked === request;
   }
 
-  /** The input for something new, first in dir; null when dir is gone. */
+  /** The input in place, for a name in dir. own is what has the name now, when there is something. */
+  function ask(place: HTMLElement, dir: string, action: Exclude<TreeAction, 'delete'>, own: Entry | null, submit: (path: string) => Promise<Key | null>): NameInput {
+    const nameOf = (typed: string): string => (action === 'newNote' ? noteName(typed) : typed);
+    const value = own?.name ?? '';
+    const dot = value.lastIndexOf('.');
+    input = openNameInput(place, {
+      label: t(lang, action),
+      value,
+      selected: own && !own.dir && dot > 0 ? dot : value.length,
+      problem: (typed) => {
+        if (!validName(typed)) return t(lang, 'badName');
+        const name = nameOf(typed).toLowerCase();
+        const taken = read.get(dir)?.some((e) => e.path !== own?.path && e.name.toLowerCase() === name);
+        return taken ? t(lang, 'nameTaken') : null;
+      },
+      submit: async (typed) => {
+        const failure = await submit(join(dir, nameOf(typed)));
+        return failure && t(lang, failure);
+      },
+      closed: (focused) => {
+        input = null;
+        if (!own) place.remove();
+        if (focused) host.focus({ preventScroll: true });
+        if (stale) render();
+      },
+      done: async (typed) => {
+        const path = join(dir, nameOf(typed));
+        await refresh(dir);
+        moveTo(path);
+        if (action === 'newNote') await on.openNew(path);
+      },
+    });
+    return input;
+  }
+
+  /** The input for something new, first in dir; null when dir is gone, or something else was asked for meanwhile. */
   async function askNew(action: 'newNote' | 'newFolder', dir: string): Promise<NameInput | null> {
-    input?.close();
+    const isLast = startAsking();
+    if (!isLast) return null;
     if (dir !== '') {
       await reveal(dir);
       open.add(dir);
     }
     await refresh(dir);
     const parent = rows.find((row) => row.entry.path === dir);
-    if (dir !== '' && !parent) return null;
-    input?.close();
+    if (!isLast() || (dir !== '' && !parent)) return null;
     const place = document.createElement('div');
     place.className = 'row';
     place.style.setProperty('--depth', parent ? parent.element.getAttribute('aria-level') : '0');
     if (parent) parent.element.after(place);
     else host.prepend(place);
-    return askName(place, dir, action, null, async (path) => {
-      const failure = await on.create(path, action === 'newFolder');
-      if (failure === null && action === 'newNote') await on.open(path);
-      return failure;
-    });
+    return ask(place, dir, action, null, (path) => on.create(path, action === 'newFolder'));
   }
 
-  /** The input in the place of path's name; null when path is gone. */
+  /** The input in the place of path's name; null when path is gone, or something else was asked for meanwhile. */
   async function askRename(path: string): Promise<NameInput | null> {
-    input?.close();
+    const isLast = startAsking();
+    if (!isLast) return null;
     await reveal(path);
     await refresh(dirname(path));
     const row = rows.find((r) => r.entry.path === path);
-    if (!row) return null;
-    input?.close();
-    return askName(row.element, dirname(path), 'rename', row.entry, async (to) => {
+    if (!isLast() || !row) return null;
+    return ask(row.element, dirname(path), 'rename', row.entry, async (to) => {
       const failure = await on.rename(path, to);
       if (failure === null) {
         const wasOpen = forget(path);
@@ -433,18 +376,17 @@ export function createTree(host: HTMLElement, lang: Lang, on: TreeRequests): Tre
 
   return {
     refresh,
-    select: (path) => {
+    select: (path, keyboard) => {
       selected = path;
-      cursor = path;
+      if (keyboard === 'follows') cursor = path;
       mark();
       void reveal(path);
     },
     act: async (action, path, name = '') => {
       if (action === 'delete') return remove(path);
       const asked = await (action === 'rename' ? askRename(path) : askNew(action, path));
-      if (!asked) throw new Error(`not in the list: ${path}`);
-      asked.element.value = name;
-      return asked.enter();
+      if (!asked) throw new Error(`no input for ${path}`);
+      return asked.enter(name);
     },
   };
 }

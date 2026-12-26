@@ -13,6 +13,7 @@ export interface Note {
   flush(): Promise<void>;
   undo(): void;
   redo(): void;
+  focus(): void;
   /** Flushes, then takes the note off the screen. Rejects only when flush does; the note then stays as it is. */
   close(): Promise<void>;
 }
@@ -31,6 +32,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     },
     undo: () => pane.undo(),
     redo: () => pane.redo(),
+    focus: () => pane.focus(),
     flush: async () => {},
     close: async () => {
       await note.flush();
