@@ -5,9 +5,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Entry, FileContent } from '../core/api.ts';
+import { openKind } from '../core/openKind.ts';
 import { compareEntries, join } from '../core/paths.ts';
 
 export const MAX_TEXT_BYTES = 5 * 1024 * 1024;
+/** The most that heldBytes can ask for. */
+export const MAX_HELD_BYTES = 64 * 1024 * 1024;
 /** A NUL in this many first bytes makes a file binary. */
 const BINARY_PROBE_BYTES = 8000;
 
@@ -82,6 +85,25 @@ export async function entryPath(root: string, rel: string): Promise<string> {
   return (await locateEntry(root, rel)).abs;
 }
 
+/** entryPath for what will be shown in its folder: fails when nothing is there. A link is not followed. */
+export async function existingPath(root: string, rel: string): Promise<string> {
+  const abs = await entryPath(root, rel);
+  if (!await orNull(fs.lstat(abs))) throw new Error('nothing is there');
+  return abs;
+}
+
+/**
+ * The file itself (symlinks followed) for the OS's default app; fails when it is not of a kind to open (openKind),
+ * whatever the name of the link says.
+ */
+export async function openablePath(root: string, rel: string): Promise<string> {
+  const { real } = await locateEntry(root, rel);
+  const file = path.join(await fs.realpath(root), real);
+  if (openKind(path.basename(file)) !== 'open') throw new Error('not a kind to open');
+  if (!await orNull(fs.lstat(file))) throw new Error('nothing is there');
+  return file;
+}
+
 /** entryPath for what will be changed, moved or deleted: fails for the project's `.git` and all in it as well. */
 export async function changeablePath(root: string, rel: string): Promise<string> {
   const { abs, real } = await locateEntry(root, rel);
@@ -111,14 +133,16 @@ async function isDir(root: string, rel: string): Promise<boolean> {
 
 /** The text comes as it is on the disk, with its BOM and line endings. heldBytes: see KonaiNoteApi. */
 export async function read(root: string, rel: string, heldBytes?: number): Promise<FileContent> {
+  // NaN or Infinity would lift the limit: what is no size counts as not given.
+  const held = Number.isSafeInteger(heldBytes) && heldBytes! >= 0 ? Math.min(heldBytes!, MAX_HELD_BYTES) : null;
   const { abs } = await locateOrThrow(root, rel);
   const stat = await orNull(fs.stat(abs));
   if (!stat) return { kind: 'missing' };
   if (!stat.isFile()) throw new Error('not a file');
-  if (stat.size > Math.max(MAX_TEXT_BYTES, heldBytes ?? 0)) return { kind: 'tooLarge', bytes: stat.size };
+  if (stat.size > Math.max(MAX_TEXT_BYTES, held ?? 0)) return { kind: 'tooLarge', bytes: stat.size };
   const bytes = await orNull(fs.readFile(abs));
   if (!bytes) return { kind: 'missing' };
-  if (heldBytes === undefined && bytes.subarray(0, BINARY_PROBE_BYTES).includes(0)) return { kind: 'binary' };
+  if (held === null && bytes.subarray(0, BINARY_PROBE_BYTES).includes(0)) return { kind: 'binary' };
   try {
     // ignoreBOM: true is what keeps the BOM in the text.
     return { kind: 'text', text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };

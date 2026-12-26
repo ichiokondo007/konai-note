@@ -37,7 +37,7 @@ export interface KonaiNoteApi {
   list(dir: string): Promise<Entry[]>;
   /**
    * Files that are too large to open or binary are not read. A note that is open may have grown to that by its own
-   * text: heldBytes, the most its text can take, lets a file of that size through, whatever is in it.
+   * text: heldBytes, the most its text can take, lets a file of that size through (64 MB at most), whatever is in it.
    */
   read(path: string, heldBytes?: number): Promise<FileContent>;
   write(path: string, text: string): Promise<void>;
@@ -49,7 +49,10 @@ export interface KonaiNoteApi {
   rename(from: string, to: string): Promise<void>;
   trash(path: string): Promise<void>;
   confirm(message: string, okLabel: string): Promise<boolean>;
+  /** Rejects unless the file itself (a symlink followed) is of a kind to open: see openKind.ts. */
   openWithOs(path: string): Promise<void>;
+  /** Shows it, selected, in the OS's file manager; nothing is started. */
+  revealInFolder(path: string): Promise<void>;
   /** The paths that were changed, by this app or anything else. */
   onChanged(cb: (paths: string[]) => void): void;
   onMenu(cb: (action: MenuAction) => void): void;

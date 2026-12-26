@@ -9,6 +9,8 @@ const ja = {
   folderUnreadable: '読めませんでした',
   openWithOs: '既定のアプリで開く',
   openWithOsFailed: '既定のアプリで開けませんでした',
+  revealInFolder: 'フォルダで表示',
+  revealFailed: 'フォルダで表示できませんでした',
   newNote: '新規ノート',
   newFolder: '新規フォルダ',
   rename: '名前の変更',
@@ -52,6 +54,9 @@ const ja = {
   menuPaste: '貼り付け',
   menuSelectAll: 'すべて選択',
   menuView: '表示',
+  menuHelp: 'ヘルプ',
+  about: 'konai-note について',
+  aboutDetail: 'バージョン {version}（{commit}）',
 } as const;
 
 export type Key = keyof typeof ja;
@@ -66,6 +71,8 @@ const en: Record<Key, string> = {
   folderUnreadable: 'Could not be read',
   openWithOs: 'Open with the default app',
   openWithOsFailed: 'The default app could not open it',
+  revealInFolder: 'Show in folder',
+  revealFailed: 'It could not be shown in its folder',
   newNote: 'New note',
   newFolder: 'New folder',
   rename: 'Rename',
@@ -109,6 +116,9 @@ const en: Record<Key, string> = {
   menuPaste: 'Paste',
   menuSelectAll: 'Select All',
   menuView: 'View',
+  menuHelp: 'Help',
+  about: 'About konai-note',
+  aboutDetail: 'Version {version} ({commit})',
 };
 
 const tables: Record<Lang, Record<Key, string>> = { ja, en };

@@ -31,6 +31,10 @@ if (process.env.KONAI_NOTE_TRASH) {
     fs.renameSync(file, path.join(fs.mkdtempSync(path.join(process.env.KONAI_NOTE_TRASH, 'item-')), path.basename(file)));
   };
 }
+// Nothing is started or shown on the desktop: what the OS would be given is kept here.
+const given = { opened: [], shown: [] };
+shell.openPath = async (file) => { given.opened.push(file); return ''; };
+shell.showItemInFolder = (file) => { given.shown.push(file); };
 // Only the step about it hears of changed files: in the others a notice could come at any moment, or not at all.
 if (step !== 'outside') fs.watch = () => Object.assign(new EventEmitter(), { close: () => {} });
 require('../../out/main.cjs');
@@ -184,7 +188,7 @@ function menuItem(wc, menu, label) {
   submenu.items.find((item) => item.label === label).click(undefined, BrowserWindow.fromWebContents(wc), wc);
 }
 
-const TOP = ['asset', 'docs', 'node_modules', 'src', '.env', 'big.md', 'bin.dat', 'mixed.md', 'plan.konai', 'sjis.md'];
+const TOP = ['asset', 'docs', 'node_modules', 'src', '.env', 'big.md', 'bin.dat', 'mixed.md', 'paper.pdf', 'plan.konai', 'run.sh', 'sjis.md', 'tool'];
 /** What the right side says (a message), or null. */
 const NOTICE = `document.querySelector('.content .notice p')?.textContent ?? null`;
 
@@ -224,23 +228,89 @@ async function openFolder(debug, js, wc, logged) {
   await debug('open', 'mixed.md');
   await expectSoon('open:mixed-line-endings', shown, { file: 'mixed.md', kind: 'markdown', dirty: false, view: 'preview', text: 'one\r\n\r\ntwo\n\nthree\r\n' });
 
-  const buttons = () => js(`document.querySelectorAll('.content .notice button').length`);
-  for (const [file, kind, message, count] of [
-    ['bin.dat', 'binary', '表示できません', 1],
-    ['sjis.md', 'notUtf8', 'UTF-8 ではないので開けません', 1],
-    ['big.md', 'tooLarge', '大きすぎるので開けません（5.0 MB）', 1],
-    ['gone.md', 'missing', 'ファイルが見つかりません', 0],
-    ['asset/gone.png', 'missing', 'ファイルが見つかりません', 0],
-    ['asset/broken.png', 'binary', '表示できません', 1],
-    ['plan.konai', 'konai', 'konai-draw の図です（フェーズ 2 で開けるようになります）', 0],
-    ['docs', 'failed', '開けませんでした', 0],
+  const buttons = () => js(`[...document.querySelectorAll('.content .notice button')].map((b) => b.textContent)`);
+  const [OPEN, REVEAL] = ['既定のアプリで開く', 'フォルダで表示'];
+  for (const [file, kind, message, ...labels] of [
+    ['bin.dat', 'binary', '表示できません', REVEAL],
+    ['run.sh', 'binary', '表示できません', REVEAL],
+    ['tool', 'binary', '表示できません', REVEAL],
+    ['paper.pdf', 'binary', '表示できません', OPEN],
+    ['sjis.md', 'notUtf8', 'UTF-8 ではないので開けません', OPEN],
+    ['big.md', 'tooLarge', '大きすぎるので開けません（5.0 MB）', OPEN],
+    ['gone.md', 'missing', 'ファイルが見つかりません'],
+    ['asset/gone.png', 'missing', 'ファイルが見つかりません'],
+    ['asset/broken.png', 'binary', '表示できません', OPEN],
+    ['plan.konai', 'konai', 'konai-draw の図です（フェーズ 2 で開けるようになります）'],
+    ['docs', 'failed', '開けませんでした'],
   ]) {
     await debug('open', file);
-    await expectSoon(`open:${file}`, async () => [await js(NOTICE), await buttons()], [message, count]);
+    await expectSoon(`open:${file}`, async () => [await js(NOTICE), await buttons()], [message, labels]);
     await expectSoon(`open:${file}:state`, shown, { file, kind, ...nothing });
   }
   // The list never opens a folder this way: it is a failure no one expects, and only those are logged.
   await logged('open:docs:logged', /not a file/);
+
+  // What the OS is given. Whatever the page asks for, a program is not opened.
+  const inProject = (...parts) => path.join(process.env.KONAI_NOTE_TEMP, 'open', ...parts);
+  const pressed = async (file) => {
+    await debug('open', file);
+    await js(`document.querySelector('.content .notice button').click()`);
+  };
+  await pressed('paper.pdf');
+  // The file itself is opened: the folder of the project may be reached through a symlink.
+  await expectSoon('open:os:pdf', () => given, { opened: [fs.realpathSync(inProject('paper.pdf'))], shown: [] });
+  given.opened.length = 0;
+  await pressed('run.sh');
+  await expectSoon('open:os:sh', () => given, { opened: [], shown: [inProject('run.sh')] });
+  await shot(wc, 'reveal');
+  await pressed('tool');
+  await expectSoon('open:os:no-extension', () => given, { opened: [], shown: [inProject('run.sh'), inProject('tool')] });
+  given.shown.length = 0;
+  const ask = (name, file) => js(`window.konaiNote.${name}(${JSON.stringify(file)}).then(() => 'done', (e) => e.message.replace(/.*Error: /, ''))`);
+  for (const [name, file, answer] of [
+    ['openWithOs', 'run.sh', 'not a kind to open'],
+    ['openWithOs', 'tool', 'not a kind to open'],
+    ['openWithOs', 'asset/a.svg', 'not a kind to open'],
+    ['openWithOs', '../outside.png', 'outside the project'],
+    ['revealInFolder', '../outside.png', 'outside the project'],
+    ['revealInFolder', 'gone.sh', 'nothing is there'],
+  ]) {
+    const got = await ask(name, file);
+    check(`open:os:refused:${name}:${file}`, got === answer, `got ${got}`);
+  }
+  await expectSoon('open:os:refused', () => given, { opened: [], shown: [] });
+  const footer = () => js(`document.querySelector('.message').textContent`);
+  fs.rmSync(inProject('tool'));
+  await js(`document.querySelector('.content .notice button').click()`);
+  await expectSoon('open:os:reveal-failed', footer, 'フォルダで表示できませんでした');
+  await logged('open:os:reveal-failed:logged', /nothing is there/);
+  fs.writeFileSync(inProject('tool'), Buffer.from([1, 0, 2]));
+
+  // The menu of the list says the same. A folder has no kind: it is shown where it is.
+  const last = () => js(`[...document.querySelectorAll('.context-menu .label')].at(-1)?.textContent`);
+  for (const [file, label] of [['paper.pdf', OPEN], ['tool', REVEAL], ['docs', REVEAL]]) {
+    await click(wc, `.tree [data-path="${file}"]`, 'right');
+    await expectSoon(`open:menu-of:${file}`, last, label);
+    press(wc, 'Escape');
+    await sleep(100);
+  }
+  await debug('open', 'run.sh');
+  await click(wc, '.tree [data-path="run.sh"]', 'right');
+  await expectSoon('open:menu-of:run.sh', last, REVEAL);
+  await shot(wc, 'reveal-menu');
+  await js(`[...document.querySelectorAll('.context-menu button')].at(-1).click()`);
+  await expectSoon('open:menu-of:reveals', () => given, { opened: [], shown: [inProject('run.sh')] });
+
+  // Which build this is.
+  const about = [];
+  const showMessageBox = dialog.showMessageBox;
+  dialog.showMessageBox = async (...args) => { about.push(args.at(-1)); return { response: 0 }; };
+  menuItem(wc, 'ヘルプ', 'konai-note について');
+  await expectSoon('open:about', () => about.map(({ message }) => message), ['konai-note']);
+  const { version } = require('../../package.json');
+  const detail = about[0]?.detail ?? '';
+  check('open:about:build', detail.startsWith(`バージョン ${version}（`) && /（([0-9a-f]{7,}|dev)）$/.test(detail), detail);
+  dialog.showMessageBox = showMessageBox;
 
   // Of two asked for at once, the last one stays.
   await Promise.all([debug('open', 'docs/api.md'), debug('open', 'src/x.ts')]);

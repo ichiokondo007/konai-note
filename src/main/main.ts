@@ -13,6 +13,9 @@ import * as projectFs from './projectFs.ts';
 import { watch } from './watch.ts';
 
 const APP_NAME = 'konai-note';
+// Put in by scripts/build.mjs: the version of package.json, and the commit it was built from (`dev` when unknown).
+declare const KONAI_NOTE_VERSION: string;
+declare const KONAI_NOTE_COMMIT: string;
 /** How long the page may take to save before the window closes; the person is asked then. */
 const FLUSH_TIMEOUT_MS = 3000;
 
@@ -100,6 +103,12 @@ async function confirm(message: string, okLabel: string): Promise<boolean> {
   return response === 0;
 }
 
+/** Which build this is, to say when something is wrong with it. */
+async function showAbout(lang: Lang): Promise<void> {
+  const detail = t(lang, 'aboutDetail', { version: KONAI_NOTE_VERSION, commit: KONAI_NOTE_COMMIT });
+  await showMessageBox({ type: 'info', title: t(lang, 'about'), message: APP_NAME, detail, buttons: ['OK'], noLink: true });
+}
+
 /** The handlers of window.konaiNote, one for each method that asks something of this process. */
 const handlers: { [K in Exclude<keyof KonaiNoteApi, 'onChanged' | 'onMenu' | 'onFlush'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi[K]> } = {
   opened: async () => openedNow(),
@@ -126,9 +135,10 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'onChanged' | 'onMenu' | 'on
   confirm: async (message, okLabel) => confirm(str(message), str(okLabel)),
   openWithOs: async (rel) => {
     // openPath does not reject: it gives the reason, or '' when it worked.
-    const reason = await shell.openPath(await projectFs.entryPath(openRoot(), str(rel)));
+    const reason = await shell.openPath(await projectFs.openablePath(openRoot(), str(rel)));
     if (reason) throw new Error(reason);
   },
+  revealInFolder: async (rel) => shell.showItemInFolder(await projectFs.existingPath(openRoot(), str(rel))),
 };
 for (const [name, handler] of Object.entries(handlers)) {
   ipcMain.handle(name, (_e, ...args: unknown[]) => handler(...args));
@@ -182,6 +192,10 @@ function buildMenu(lang: Lang): Menu {
     {
       label: t(lang, 'menuView'),
       submenu: [{ label: t(lang, 'toggleSide'), ...shown('CmdOrCtrl+Shift+L'), click: ask('toggleSide') }],
+    },
+    {
+      label: t(lang, 'menuHelp'),
+      submenu: [{ label: t(lang, 'about'), click: () => void showAbout(lang) }],
     },
   ]);
 }

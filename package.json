@@ -15,7 +15,8 @@
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.renderer.json && tsc --noEmit -p tsconfig.main.json",
     "start": "npm run build && electron .",
     "test": "npm run typecheck && node --test \"tests/**/*.test.ts\"",
-    "smoke": "node scripts/run-smoke.mjs"
+    "smoke": "node scripts/run-smoke.mjs",
+    "measure": "node scripts/measure-large.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "7.27.0",
@@ -24,7 +25,36 @@
   "devDependencies": {
     "@types/node": "^22.20.8",
     "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2"
+  },
+  "build": {
+    "appId": "dev.konai.note",
+    "productName": "konai-note",
+    "executableName": "konai-note",
+    "files": [
+      "out/**/*",
+      "src/index.html",
+      "LICENSE",
+      "THIRD_PARTY_LICENSES.md",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Office"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   }
 }

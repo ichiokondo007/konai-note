@@ -15,6 +15,7 @@ const api: KonaiNoteApi = {
   trash: (path) => ipcRenderer.invoke('trash', path),
   confirm: (message, okLabel) => ipcRenderer.invoke('confirm', message, okLabel),
   openWithOs: (path) => ipcRenderer.invoke('openWithOs', path),
+  revealInFolder: (path) => ipcRenderer.invoke('revealInFolder', path),
   onChanged: (cb) => {
     ipcRenderer.on('changed', (_e, paths: string[]) => cb(paths));
   },

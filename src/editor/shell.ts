@@ -2,6 +2,7 @@
 // shown on the right at a time.
 import type { Opened } from '../core/api.ts';
 import { langOf, t, type Key } from '../core/i18n.ts';
+import { openKind } from '../core/openKind.ts';
 import { basename, fileKind, isWithin } from '../core/paths.ts';
 import type { SaveState } from '../core/saving.ts';
 import { installDebug, typeAtEnd } from './debug.ts';
@@ -202,12 +203,11 @@ export async function startShell(app: HTMLElement): Promise<void> {
     return note;
   }
 
-  /** A message with the button that opens the file in the OS's app. */
+  /** A message with the button that opens the file in the OS's app, or shows it in its folder. */
   function withOs(text: string, path: string): HTMLElement {
-    return noticeView(text, {
-      label: say('openWithOs'),
-      run: () => openWithOs(path),
-    });
+    return noticeView(text, openKind(basename(path)) === 'open'
+      ? { label: say('openWithOs'), run: () => openWithOs(path) }
+      : { label: say('revealInFolder'), run: () => revealInFolder(path) });
   }
 
   // --- Changes from the list ---
@@ -268,6 +268,10 @@ export async function startShell(app: HTMLElement): Promise<void> {
     api.openWithOs(path).catch((cause: unknown) => tell('openWithOsFailed', cause));
   }
 
+  function revealInFolder(path: string): void {
+    api.revealInFolder(path).catch((cause: unknown) => tell('revealFailed', cause));
+  }
+
   // --- The folder ---
   function pickFolder(): Promise<void> {
     return inTurn('folderFailed', async () => {
@@ -292,7 +296,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     const old = list;
     list = element('div', 'tree');
     old.replaceWith(list);
-    tree = createTree(list, lang, { open, openNew, create, rename, trash, openWithOs });
+    tree = createTree(list, lang, { open, openNew, create, rename, trash, openWithOs, revealInFolder });
     frame.replaceChildren(panes, status);
     await tree.refresh();
     if (opened.file !== null) await show(opened.file);

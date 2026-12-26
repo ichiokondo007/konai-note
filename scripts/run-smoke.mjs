@@ -12,8 +12,9 @@ if (built.status !== 0) process.exit(1);
 
 const electron = createRequire(import.meta.url)('electron');
 const profile = mkdtempSync(join(tmpdir(), 'konai-note-smoke-'));
-// Not in the OS's temporary folder: Linux has no trash for what is there.
-const temp = mkdtempSync(resolve('out', 'smoke-project-'));
+// Not in the OS's temporary folder: Linux has no trash for what is there. Not in out/ either: that is packed into the app.
+mkdirSync('.smoke', { recursive: true });
+const temp = mkdtempSync(resolve('.smoke', 'project-'));
 let failed = false;
 
 /** Writes files (path → content) under a new folder in temp, and gives the folder. */
@@ -62,6 +63,9 @@ const STEPS = {
       'sjis.md': Buffer.from([0x93, 0xfa, 0x96, 0x7b]),
       'big.md': 'x'.repeat(5 * 1024 * 1024 + 1),
       'plan.konai': '{}',
+      'run.sh': Buffer.from('#!/bin/sh\n\0'),
+      'tool': Buffer.from([1, 0, 2]),
+      'paper.pdf': Buffer.from('%PDF-1.7\n\0'),
       'node_modules/m/index.js': '',
       '.env': 'A=1\n',
       'mixed.md': 'one\r\n\r\ntwo\n\nthree\r\n',

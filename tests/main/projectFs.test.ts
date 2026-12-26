@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { MAX_TEXT_BYTES, changeablePath, create, entryPath, inside, list, read, rename, write, writeBytes } from '../../src/main/projectFs.ts';
+import { MAX_HELD_BYTES, MAX_TEXT_BYTES, changeablePath, create, entryPath, existingPath, inside, list, openablePath, read, rename, write, writeBytes } from '../../src/main/projectFs.ts';
 
 const base = await fs.mkdtemp(path.join(os.tmpdir(), 'konai-note-test-'));
 let n = 0;
@@ -270,4 +270,50 @@ test('read: for a note that is open, what it holds itself is never too large or 
   assert.deepEqual(await read(root, 'nul.md', 3), { kind: 'text', text: 'a\0b' });
   // The usual limit holds for what is small.
   assert.deepEqual(await read(root, 'nul.md', 1), { kind: 'text', text: 'a\0b' });
+});
+
+test('read: heldBytes that is no size does not lift the limit, and a size lifts it to 64 MB at most', async () => {
+  await put('big.md', 'x'.repeat(MAX_TEXT_BYTES + 1));
+  const tooLarge = { kind: 'tooLarge', bytes: MAX_TEXT_BYTES + 1 };
+  for (const held of [NaN, Infinity, -Infinity, -1, MAX_TEXT_BYTES + 1.5, 2 ** 53]) {
+    assert.deepEqual(await read(root, 'big.md', held), tooLarge, String(held));
+  }
+  // It is as if none was given, for what is small too.
+  await put('nul.md', 'a\0b');
+  assert.deepEqual(await read(root, 'nul.md', NaN), { kind: 'binary' });
+  // Sparse: nothing is written, and nothing read.
+  await put('huge.md', '');
+  await fs.truncate(path.join(root, 'huge.md'), MAX_HELD_BYTES + 1);
+  assert.equal(MAX_HELD_BYTES, 64 * 1024 * 1024);
+  assert.deepEqual(await read(root, 'huge.md', Number.MAX_SAFE_INTEGER), { kind: 'tooLarge', bytes: MAX_HELD_BYTES + 1 });
+});
+
+test('openablePath: only a known kind, judged by the file itself and not by the name of a link to it', async (t) => {
+  const refused = { message: 'not a kind to open' };
+  await put('a.txt', '');
+  await put('run.sh', '');
+  await put('README', '');
+  assert.equal(await openablePath(root, 'a.txt'), path.join(await fs.realpath(root), 'a.txt'));
+  await assert.rejects(openablePath(root, 'run.sh'), refused);
+  await assert.rejects(openablePath(root, 'README'), refused);
+  await assert.rejects(openablePath(root, 'none.txt'), { message: 'nothing is there' });
+  await assert.rejects(openablePath(root, '../proj-other/a.txt'), { message: 'outside the project' });
+  await assert.rejects(openablePath(root, ''));
+  if (!await link(t, 'run.sh', 'safe.txt', 'file')) return;
+  await assert.rejects(openablePath(root, 'safe.txt'), refused);
+  await link(t, 'safe.txt', 'safer.pdf', 'file');
+  await assert.rejects(openablePath(root, 'safer.pdf'), refused);
+  // What is opened is the file that was judged, not the link: it could lead elsewhere by then.
+  await link(t, 'a.txt', 'link', 'file');
+  assert.equal(await openablePath(root, 'link'), path.join(await fs.realpath(root), 'a.txt'));
+});
+
+test('existingPath: what is there in the project, links as they are', async (t) => {
+  await put('run.sh', '');
+  assert.equal(await existingPath(root, 'run.sh'), path.join(root, 'run.sh'));
+  await assert.rejects(existingPath(root, 'none.sh'), { message: 'nothing is there' });
+  await assert.rejects(existingPath(root, '../proj-other'), { message: 'outside the project' });
+  await assert.rejects(existingPath(root, ''));
+  if (!await link(t, 'run.sh', 'safe.txt', 'file')) return;
+  assert.equal(await existingPath(root, 'safe.txt'), path.join(root, 'safe.txt'));
 });

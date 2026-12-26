@@ -2,6 +2,7 @@
 import type { Entry } from '../core/api.ts';
 import { basename, dirname, isWithin, join, noteName, validName } from '../core/paths.ts';
 import { t, type Key, type Lang } from '../core/i18n.ts';
+import { openKind } from '../core/openKind.ts';
 import { showContextMenu, type MenuItem } from './contextMenu.ts';
 import { openNameInput, type NameInput } from './nameInput.ts';
 
@@ -28,6 +29,7 @@ export interface TreeRequests {
   /** Asks the person first, and tells them a failure. */
   trash(path: string): Promise<Key | null>;
   openWithOs(path: string): void;
+  revealInFolder(path: string): void;
 }
 
 interface Row { entry: Entry; element: HTMLElement }
@@ -294,7 +296,9 @@ export function createTree(host: HTMLElement, lang: Lang, on: TreeRequests): Tre
       items.push(
         { label: t(lang, 'rename'), key: 'F2', run: () => void askRename(entry.path) },
         { label: t(lang, 'delete'), key: 'Delete', run: () => void remove(entry.path) },
-        { label: t(lang, 'openWithOs'), run: () => on.openWithOs(entry.path) },
+        openKind(entry.name) === 'open'
+          ? { label: t(lang, 'openWithOs'), run: () => on.openWithOs(entry.path) }
+          : { label: t(lang, 'revealInFolder'), run: () => on.revealInFolder(entry.path) },
       );
       moveTo(entry.path);
       host.classList.add('menu-open');
