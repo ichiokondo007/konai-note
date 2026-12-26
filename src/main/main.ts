@@ -1,9 +1,12 @@
 // The main process: the window, and what the page may ask for (window.konaiNote, see core/api.ts).
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
-import type { MessageBoxOptions, OpenDialogOptions } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from 'electron';
+import type { MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions } from 'electron';
 import { statSync } from 'node:fs';
 import path from 'node:path';
-import type { KonaiNoteApi, Opened } from '../core/api.ts';
+import { pathToFileURL } from 'node:url';
+import type { KonaiNoteApi, MenuAction, Opened } from '../core/api.ts';
+import { langOf, t, type Key, type Lang } from '../core/i18n.ts';
+import { fileKind } from '../core/paths.ts';
 import { target } from './args.ts';
 import type { Target } from './args.ts';
 import * as projectFs from './projectFs.ts';
@@ -66,7 +69,7 @@ function showMessageBox(options: MessageBoxOptions) {
 }
 
 /** The handlers of window.konaiNote, one for each method that asks something of this process. */
-const handlers: { [K in Exclude<keyof KonaiNoteApi, 'onChanged'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi[K]> } = {
+const handlers: { [K in Exclude<keyof KonaiNoteApi, 'onChanged' | 'onMenu'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi[K]> } = {
   opened: async () => openedNow(),
   pickFolder: async () => {
     const { canceled, filePaths } = await showOpenDialog({ properties: ['openDirectory'] });
@@ -102,6 +105,55 @@ for (const [name, handler] of Object.entries(handlers)) {
   ipcMain.handle(name, (_e, ...args: unknown[]) => handler(...args));
 }
 
+// The pictures of the opened folder, for <img>: konai-asset://p/<path>, each part of the path percent-encoded.
+protocol.registerSchemesAsPrivileged([{ scheme: 'konai-asset', privileges: { standard: true, secure: true } }]);
+
+async function asset(request: Request): Promise<Response> {
+  const notFound = () => new Response(null, { status: 404 });
+  try {
+    const url = new URL(request.url);
+    const abs = url.host === 'p' ? await projectFs.inside(openRoot(), decodeURIComponent(url.pathname.slice(1))) : null;
+    if (abs === null) return notFound();
+    if (fileKind(abs) !== 'image') return new Response(null, { status: 403 });
+    return statKind(abs) === 'file' ? await net.fetch(pathToFileURL(abs).href) : notFound();
+  } catch {
+    // No folder is open, a broken %xx, or a file that cannot be read.
+    return notFound();
+  }
+}
+
+function buildMenu(lang: Lang): Menu {
+  const ask = (action: MenuAction) => () => BrowserWindow.getAllWindows()[0]?.webContents.send('menu', action);
+  const role = (key: Key, name: MenuItemConstructorOptions['role']): MenuItemConstructorOptions => ({ label: t(lang, key), role: name });
+  return Menu.buildFromTemplate([
+    {
+      label: t(lang, 'menuFile'),
+      submenu: [
+        { label: t(lang, 'openFolderMenu'), accelerator: 'CmdOrCtrl+O', click: ask('openFolder') },
+        { type: 'separator' },
+        role('menuQuit', 'quit'),
+      ],
+    },
+    {
+      label: t(lang, 'menuEdit'),
+      submenu: [
+        role('menuUndo', 'undo'),
+        role('menuRedo', 'redo'),
+        { type: 'separator' },
+        role('menuCut', 'cut'),
+        role('menuCopy', 'copy'),
+        role('menuPaste', 'paste'),
+        role('menuSelectAll', 'selectAll'),
+      ],
+    },
+    {
+      label: t(lang, 'menuView'),
+      // The page takes the key itself: here it is only shown.
+      submenu: [{ label: t(lang, 'toggleSide'), accelerator: 'CmdOrCtrl+B', registerAccelerator: false, click: ask('toggleSide') }],
+    },
+  ]);
+}
+
 function createWindow(): void {
   const win = new BrowserWindow({
     width: 1280,
@@ -125,6 +177,9 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  protocol.handle('konai-asset', asset);
+  // TODO(Task 9): from the settings.
+  Menu.setApplicationMenu(buildMenu(langOf(app.getLocale())));
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

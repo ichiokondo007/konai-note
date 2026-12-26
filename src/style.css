@@ -1,2 +1,74 @@
-html, body { height: 100%; margin: 0; }
-#app { height: 100%; overflow: auto; }
+:root {
+  --accent: #0f766e;
+  --accent-soft: #d5f0ec;
+  --ink: #23272b;
+  --muted: #6b7280;
+  --panel: #ffffff;
+  --side: #f7f8f9;
+  --hover: #eef1f3;
+  --line: #e2e5e8;
+  --shadow: 0 0 1px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.08), 0 8px 18px rgba(0, 0, 0, 0.06);
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font: 13px/1.4 system-ui, "Noto Sans CJK JP", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  color: var(--ink);
+  user-select: none;
+}
+#app { height: 100%; }
+
+/* The frame: the list and the file side by side, the bar under them */
+.frame { height: 100%; display: flex; flex-direction: column; }
+.panes { flex: 1; min-height: 0; display: flex; }
+.status { box-sizing: border-box; flex: none; height: 26px; border-top: 1px solid var(--line); background: var(--side); }
+
+.side { flex: none; width: 250px; display: flex; flex-direction: column; overflow: hidden; background: var(--side); }
+/* Hidden, not only narrow, so that Tab does not go into it. */
+.side.closed { width: 0; visibility: hidden; }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; box-shadow: -1px 0 var(--line); background: var(--panel); }
+.side-top, .main-top { box-sizing: border-box; flex: none; height: 34px; display: flex; align-items: center; gap: 4px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+.content { flex: 1; min-height: 0; overflow: auto; user-select: text; }
+.host { height: 100%; }
+
+.project, .toggle-side, .menu button, .notice button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+:is(.project, .toggle-side, .menu button, .notice button):hover { background: var(--hover); }
+:is(.project, .toggle-side, .menu button, .notice button, .tree):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.project { max-width: 100%; height: 26px; padding: 0 8px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project::after { content: ' ▾'; color: var(--muted); }
+.menu { inset: 32px auto auto 6px; min-width: 200px; margin: 0; padding: 5px; border: 0; border-radius: 10px; color: inherit; background: var(--panel); box-shadow: var(--shadow); }
+.menu button { width: 100%; height: 30px; padding: 0 10px; text-align: left; }
+
+.file-name { flex: 1; min-width: 0; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toggle-side { flex: none; width: 28px; height: 26px; display: grid; place-items: center; }
+.toggle-side::before { content: ''; box-sizing: border-box; width: 16px; height: 13px; border: 1.5px solid; border-left-width: 5px; border-radius: 3px; }
+
+/* The file list */
+.tree { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; }
+.row { box-sizing: border-box; height: 24px; line-height: 24px; padding: 0 8px 0 calc(22px + var(--depth) * 14px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.row[aria-expanded]::before { content: '▸'; display: inline-block; width: 14px; margin-left: -14px; color: var(--muted); }
+.row[aria-expanded="true"]::before { content: '▾'; }
+.row:hover { background: var(--hover); }
+.row[aria-selected="true"] { background: var(--accent-soft); }
+.tree:focus-visible .cursor { box-shadow: inset 0 0 0 1px var(--accent); }
+.row.faint { opacity: 0.5; }
+.row.unreadable { color: var(--muted); font-style: italic; cursor: default; }
+
+/* What is shown for a file that is not a note */
+.picture { box-sizing: border-box; min-height: 100%; display: grid; place-items: center; padding: 24px; }
+.picture img { max-width: 100%; }
+.text { box-sizing: border-box; min-height: 100%; margin: 0; padding: 16px 20px; font: 13px/1.6 ui-monospace, Consolas, "Noto Sans Mono CJK JP", monospace; tab-size: 4; outline: none; }
+.notice { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--muted); }
+.notice p { margin: 0; }
+.notice button { height: 32px; padding: 0 16px; color: #ffffff; background: var(--accent); }
+.notice button:hover { background: #115e59; }

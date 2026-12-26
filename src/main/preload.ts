@@ -1,6 +1,6 @@
 // What the page may ask of the main process: window.konaiNote.
 import { contextBridge, ipcRenderer } from 'electron';
-import type { KonaiNoteApi } from '../core/api.ts';
+import type { KonaiNoteApi, MenuAction } from '../core/api.ts';
 
 const api: KonaiNoteApi = {
   opened: () => ipcRenderer.invoke('opened'),
@@ -16,6 +16,9 @@ const api: KonaiNoteApi = {
   openWithOs: (path) => ipcRenderer.invoke('openWithOs', path),
   onChanged: (cb) => {
     ipcRenderer.on('changed', (_e, paths: string[]) => cb(paths));
+  },
+  onMenu: (cb) => {
+    ipcRenderer.on('menu', (_e, action: MenuAction) => cb(action));
   },
 };
 

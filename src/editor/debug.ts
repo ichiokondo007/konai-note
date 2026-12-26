@@ -1,10 +1,19 @@
 // window.__konaiNoteDebug: what the smoke test drives. It is in the product too, and does nothing until it is called.
 import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
+import type { View } from '../core/api.ts';
 import { crepeLabelsJa } from '../core/labels.ts';
 import { createPane, viewOf, type EditorPane } from './preview.ts';
 
-export interface KonaiNoteDebug {
+/** What the shell gives: it knows what is open. */
+export interface ShellDebug {
+  /** Opens a file as a press in the list does. */
+  open(path: string): Promise<void>;
+  /** What is shown; tree is the paths of the visible rows of the list. */
+  state(): { file: string | null; kind: string; dirty: boolean; view: View; text: string | null; tree: string[] };
+}
+
+export interface KonaiNoteDebug extends ShellDebug {
   /** Makes a new pane off the screen and gives its Markdown back without a change. */
   roundTrip(body: string): Promise<string>;
   /** The same, with insert typed right after anchor, in the first text node that has it. */
@@ -49,8 +58,9 @@ function type(view: EditorView, text: string): void {
   if (!view.someProp('handleTextInput', (handle) => handle(view, from, to, text, insert))) view.dispatch(insert());
 }
 
-export function installDebug(): void {
+export function installDebug(shell: ShellDebug): void {
   window.__konaiNoteDebug = {
+    ...shell,
     roundTrip: (body) => withPane(body, (pane) => pane.getMarkdown()),
     typeAfter: (body, anchor, insert) => withPane(body, (pane) => {
       const view = viewOf(pane);

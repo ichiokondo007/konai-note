@@ -12,6 +12,9 @@ export type FileContent =
 
 export type View = 'preview' | 'source' | 'split';
 
+/** What the menu bar asks of the page. */
+export type MenuAction = 'openFolder' | 'toggleSide';
+
 /** root is the folder's absolute path in the OS's form, only to be shown; null when no folder is open. */
 export interface Opened { root: string | null; rootName: string; file: string | null }
 
@@ -38,4 +41,5 @@ export interface KonaiNoteApi {
   openWithOs(path: string): Promise<void>;
   /** The paths changed by something other than this app. */
   onChanged(cb: (paths: string[]) => void): void;
+  onMenu(cb: (action: MenuAction) => void): void;
 }
