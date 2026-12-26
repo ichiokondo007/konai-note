@@ -94,6 +94,8 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'onChanged' | 'onMenu'>]: (.
   rename: async (from, to) => projectFs.rename(openRoot(), str(from), str(to)),
   trash: async (rel) => shell.trashItem(await projectFs.changeablePath(openRoot(), str(rel))),
   confirm: async (message, okLabel) => {
+    // The smoke test: no one is there to answer.
+    if (process.env.KONAI_NOTE_CONFIRM === 'yes') return true;
     const { response } = await showMessageBox({
       type: 'question',
       message: str(message),

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 // The page loads out/app.js, so build it first: a stale bundle must not pass the smoke test.
 const built = spawnSync(process.execPath, ['scripts/build.mjs'], { stdio: 'inherit' });
@@ -11,7 +11,8 @@ if (built.status !== 0) process.exit(1);
 
 const electron = createRequire(import.meta.url)('electron');
 const profile = mkdtempSync(join(tmpdir(), 'konai-note-smoke-'));
-const temp = mkdtempSync(join(tmpdir(), 'konai-note-project-'));
+// Not in the OS's temporary folder: Linux has no trash for what is there.
+const temp = mkdtempSync(resolve('out', 'smoke-project-'));
 let failed = false;
 
 /** Writes files (path → content) under a new folder in temp, and gives the folder. */
@@ -51,12 +52,18 @@ const STEPS = {
     project('.', { 'outside.png': PIXEL });
     return [[dir], [join(dir, 'docs', 'api.md')], []];
   },
+  files: () => [[project('files', { 'docs/api.md': '# API\n', 'deep/inner/old.md': '', 'slow/a.md': '', 'top.md': '' })]],
 };
 
 function run(step, index, args) {
   // Headless: no window appears on the desktop, and the real mouse and keyboard cannot disturb the test.
   const res = spawnSync(electron, ['--ozone-platform=headless', 'scripts/smoke/main.cjs', ...args], {
-    env: { ...process.env, KONAI_NOTE_STEP: step, KONAI_NOTE_RUN: String(index), KONAI_NOTE_PROFILE: profile, KONAI_NOTE_TEMP: temp },
+    env: {
+      ...process.env,
+      KONAI_NOTE_STEP: step, KONAI_NOTE_RUN: String(index), KONAI_NOTE_PROFILE: profile, KONAI_NOTE_TEMP: temp,
+      // A delete is not asked about; and on Linux the trash is a throwaway one, so that the person's own stays clean.
+      KONAI_NOTE_CONFIRM: 'yes', XDG_DATA_HOME: join(temp, 'data'),
+    },
     encoding: 'utf8',
     timeout: 300000,
   });

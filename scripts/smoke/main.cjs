@@ -1,6 +1,7 @@
 // Smoke test: starts the real app with a throwaway profile, drives its page and checks the result. `npm run smoke` runs it.
 //   KONAI_NOTE_STEP=roundtrip  the Markdown of tests/fixtures/roundtrip/, opened and written back
 //   KONAI_NOTE_STEP=open       the window: the file list, and what is shown for each kind of file
+//   KONAI_NOTE_STEP=files      new note, new folder, rename and delete in the file list
 // KONAI_NOTE_RUN is which start of the step this is (from 0); scripts/run-smoke.mjs has the files and arguments of each.
 const { app, BrowserWindow, dialog, ipcMain, Menu, net } = require('electron');
 const fs = require('node:fs');
@@ -148,9 +149,9 @@ function press(wc, keyCode, modifiers = []) {
 }
 
 /** Presses the middle of an element with the mouse. */
-async function click(wc, selector) {
+async function click(wc, selector, button = 'left') {
   const { x, y } = await wc.executeJavaScript(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
-  for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 });
+  for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x, y, button, clickCount: 1 });
 }
 
 /** Presses an item of the menu bar. */
@@ -322,6 +323,7 @@ async function openFolder(debug, js, wc, logged) {
   // An editor that cannot be taken down does not keep the next file from being opened.
   await js(`document.querySelector('.content .ProseMirror').pmViewDesc.destroy = () => { throw new Error('destroy on purpose'); }; 0`);
   await debug('open', 'src/x.ts').catch(() => undefined);
+  await expectSoon('open:after-failed-destroy:next', async () => (await shown()).file, 'src/x.ts');
   await debug('open', 'docs/api.md').catch(() => undefined);
   await expectSoon('open:after-failed-destroy', async () => [(await shown()).file, await js(`document.querySelectorAll('.content .milkdown').length`)], ['docs/api.md', 1]);
   await logged('open:after-failed-destroy:logged', /destroy on purpose/);
@@ -375,8 +377,194 @@ async function openNothing(debug, js, wc, logged) {
   await expectSoon('open:pick:another', async () => { const { tree, file } = await debug('state'); return { tree, file }; }, { tree: ['api.md'], file: null });
 }
 
+async function files(debug, js, wc, logged) {
+  const dir = path.join(process.env.KONAI_NOTE_TEMP, 'files');
+  /** Every file and folder on the disk under the project's folder `at`, folders with a `/`. */
+  const disk = (at) => fs.readdirSync(path.join(dir, at), { withFileTypes: true }).map((d) => d.name + (d.isDirectory() ? '/' : '')).sort();
+  const act = (...args) => debug('treeAction', ...args);
+  const tree = async () => (await debug('state')).tree;
+  const file = async () => (await debug('state')).file;
+  const row = (p) => `.tree [data-path="${p}"]`;
+  const BAD = 'ファイルの名前にできません（空の名前、/ \\ : * ? " < > | の入った名前、最後が . の名前など）';
+  const TAKEN = '同じ名前のファイルかフォルダがあります';
+
+  // --- What the brief asks, through the input ---
+  check('files:new-note:no-reason', await act('newNote', 'docs', 'メモ') === null, 'a reason was given');
+  await expectSoon('files:new-note', async () => [disk('docs'), fs.readFileSync(path.join(dir, 'docs', 'メモ.md'), 'utf8'), await file()], [['api.md', 'メモ.md'], '', 'docs/メモ.md']);
+  await expectSoon('files:new-note:in-list', () => js(`document.querySelector('.tree [aria-selected="true"]')?.dataset.path`), 'docs/メモ.md');
+  for (const [name, reason] of [['メモ', TAKEN], ['API.md', TAKEN], ['a/b', BAD], ['', BAD], ['con', BAD]]) {
+    const got = await act('newNote', 'docs', name);
+    check(`files:new-note:refused:${name}`, got === reason, `got ${got}`);
+    await expectSoon(`files:new-note:refused:${name}:shown`, () => js(`document.querySelector('.tree .edit .reason')?.textContent`), reason);
+  }
+  await expectSoon('files:new-note:refused:disk', () => disk('docs'), ['api.md', 'メモ.md']);
+  await act('rename', 'docs/メモ.md', 'memo.md');
+  await expectSoon('files:rename', async () => [disk('docs'), await file()], [['api.md', 'memo.md'], 'docs/memo.md']);
+  await act('newFolder', '', 'notes');
+  await expectSoon('files:new-folder', async () => [disk('.').includes('notes/'), (await tree()).includes('notes')], [true, true]);
+  // The real question, answered no and then (KONAI_NOTE_CONFIRM) yes.
+  const confirm = answers.confirm;
+  const asked = [];
+  answers.confirm = async (_e, ...question) => { asked.push(question); return false; };
+  await act('delete', 'docs/memo.md');
+  await expectSoon('files:delete:cancelled', async () => [disk('docs').includes('memo.md'), await file(), asked], [true, 'docs/memo.md', [['memo.mdをごみ箱に移しますか？', 'ごみ箱に移す']]]);
+  answers.confirm = confirm;
+  await act('delete', 'docs/memo.md');
+  await expectSoon('files:delete', async () => [disk('docs'), await file(), await js(`document.querySelector('.content').children.length`), (await tree()).includes('docs/memo.md')], [['api.md'], null, 0, false]);
+  if (process.platform === 'linux') {
+    const trashed = path.join(process.env.XDG_DATA_HOME, 'Trash', 'files');
+    await expectSoon('files:delete:in-the-trash', () => (fs.existsSync(trashed) ? fs.readdirSync(trashed) : null), ['memo.md']);
+  }
+  await expectSoon('files:delete:not-failed', () => js(`document.querySelector('.message').textContent`), '');
+
+  // --- The list shows what was made, in folders it has not read yet ---
+  await act('newNote', 'deep/inner', 'v1.2');
+  await expectSoon('files:never-opened-folder', async () => [disk('deep/inner'), (await tree()).filter((p) => p.startsWith('deep'))], [['old.md', 'v1.2.md'], ['deep', 'deep/inner', 'deep/inner/old.md', 'deep/inner/v1.2.md']]);
+  await act('newFolder', 'notes', 'box');
+  await act('newNote', 'notes/box', 'in.txt');
+  await expectSoon('files:folder-then-note', async () => [disk('notes/box'), await file(), (await tree()).filter((p) => p.startsWith('notes'))], [['in.txt'], 'notes/box/in.txt', ['notes', 'notes/box', 'notes/box/in.txt']]);
+  // Made by something else, after the list has read the project's folder.
+  fs.mkdirSync(path.join(dir, 'made', 'later'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'made', 'later', 'x.md'), '# X\n');
+  await debug('open', 'made/later/x.md');
+  await expectSoon('files:made-by-others', async () => (await tree()).filter((p) => p.startsWith('made')), ['made', 'made/later', 'made/later/x.md']);
+  // A folder being read is read again for a file that is not there: what was pressed is still shown.
+  const list = answers.list;
+  const waits = [200, 600];
+  answers.list = async (e, at) => {
+    if (at === 'slow') await sleep(waits.shift() ?? 0);
+    return list(e, at);
+  };
+  await js(`document.querySelector('${row('slow')}').click()`);
+  await debug('open', 'slow/none/y.md');
+  await sleep(800);
+  await expectSoon('files:two-readings', async () => [waits.length, (await tree()).filter((p) => p.startsWith('slow'))], [0, ['slow', 'slow/a.md']]);
+  answers.list = list;
+
+  // --- Renaming ---
+  await debug('open', 'made/later/x.md');
+  await act('rename', 'made', 'moved');
+  await expectSoon('files:rename-folder', async () => { const s = await debug('state'); return [s.file, s.text, s.tree.filter((p) => /^m/.test(p))]; }, ['moved/later/x.md', '# X\n', ['moved', 'moved/later', 'moved/later/x.md']]);
+  await act('rename', 'moved/later/x.md', 'X.md');
+  await expectSoon('files:rename-case', async () => [disk('moved/later'), await file()], [['X.md'], 'moved/later/X.md']);
+  const rename = answers.rename;
+  let renames = 0;
+  answers.rename = async (...args) => { renames++; return rename(...args); };
+  const same = await act('rename', 'moved/later/X.md', 'X.md');
+  check('files:rename-same', same === null && renames === 0 && await js(`!document.querySelector('.tree .edit')`), `${same}, ${renames} renames`);
+  answers.rename = async () => { throw new Error('rename on purpose'); };
+  const notRenamed = await act('rename', 'moved', 'other');
+  check('files:rename-failed', notRenamed === '名前を変えられませんでした', `got ${notRenamed}`);
+  await expectSoon('files:rename-failed:note-stays', async () => (await debug('state')).text, '# X\n');
+  await logged('files:rename-failed:logged', /rename on purpose/);
+  answers.rename = rename;
+  const refused = await act('newFolder', '', '.git');
+  check('files:create-failed', refused === '作れませんでした', `got ${refused}`);
+  await logged('files:create-failed:logged', /\.git is not to be changed/);
+
+  // --- By hand: the menu of the right button, the input, the keys ---
+  const keys = async (...names) => { for (const name of names) { press(wc, name); await sleep(150); } };
+  const menu = () => js(`[...document.querySelectorAll('.context-menu .label')].map((e) => e.textContent)`);
+  const editing = () => js(`(() => { const input = document.querySelector('.tree .edit input'); return input && document.activeElement === input ? [input.value, input.value.slice(input.selectionStart, input.selectionEnd)] : null; })()`);
+  const inList = () => js(`document.activeElement === document.querySelector('.tree')`);
+  const choose = async (label) => {
+    await expectSoon(`files:menu:${label}`, async () => (await menu()).includes(label), true);
+    await js(`[...document.querySelectorAll('.context-menu button')].findIndex((b, i, all) => { all.forEach((o) => o.removeAttribute('id')); if (b.querySelector('.label').textContent !== ${JSON.stringify(label)}) return false; b.id = 'chosen'; return true; })`);
+    await click(wc, '#chosen');
+  };
+  await keys('Escape');
+  await expectSoon('files:input:escape', async () => [await editing(), await js(`document.querySelectorAll('.tree .edit').length`), await inList()], [null, 0, true]);
+
+  const ROW_MENU = ['新規ノート', '新規フォルダ', '名前の変更', '削除', '既定のアプリで開く'];
+  await click(wc, row('top.md'), 'right');
+  await expectSoon('files:menu:row', menu, ROW_MENU);
+  await sleep(200);
+  await expectSoon('files:menu:stays', menu, ROW_MENU);
+  await keys('Escape');
+  await expectSoon('files:menu:escape', async () => [await menu(), await inList()], [[], true]);
+  await click(wc, row('top.md'), 'right');
+  await expectSoon('files:menu:again', menu, ROW_MENU);
+  await click(wc, '.file-name');
+  await expectSoon('files:menu:press-elsewhere', menu, []);
+  await click(wc, row('top.md'), 'right');
+  await expectSoon('files:menu:once-more', menu, ROW_MENU);
+  await js(`document.querySelector('.toggle-side').focus()`);
+  await expectSoon('files:menu:blur', async () => [await menu(), await js(`document.activeElement.className`)], [[], 'toggle-side']);
+  await js(`document.querySelector('.tree').focus()`);
+  press(wc, 'F10', ['shift']);
+  await expectSoon('files:menu:by-key', menu, ROW_MENU);
+  await keys('Down', 'Down', 'Up', 'Up');
+  await expectSoon('files:menu:arrows', () => js(`document.activeElement.querySelector('.label')?.textContent`), '既定のアプリで開く');
+  await keys('Escape');
+  const openWithOs = answers.openWithOs;
+  const given = [];
+  answers.openWithOs = async (_e, p) => { given.push(p); };
+  await click(wc, row('top.md'), 'right');
+  await choose('既定のアプリで開く');
+  await expectSoon('files:menu:open-with-os', () => given, ['top.md']);
+  answers.openWithOs = openWithOs;
+
+  // Beside a file.
+  await click(wc, row('docs/api.md'), 'right');
+  await choose('新規ノート');
+  await expectSoon('files:input:focus', editing, ['', '']);
+  await wc.insertText('api.md');
+  await expectSoon('files:input:reason-while-typing', () => js(`document.querySelector('.tree .edit .reason')?.textContent`), TAKEN);
+  await keys('Enter');
+  await expectSoon('files:input:not-taken', editing, ['api.md', '']);
+  await js(`document.querySelector('.tree .edit input').select()`);
+  await wc.insertText('手で');
+  await expectSoon('files:input:reason-goes', () => js(`document.querySelector('.tree .edit .reason')?.textContent`), '');
+  // The Enter that ends the conversion of Japanese input is not a decision.
+  await js(`document.querySelector('.tree .edit input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }))`);
+  await sleep(200);
+  await expectSoon('files:input:composing', async () => [(await editing())?.[0], disk('docs')], ['手で', ['api.md']]);
+  await keys('Enter');
+  await expectSoon('files:input:enter', async () => [disk('docs'), await file(), await inList()], [['api.md', '手で.md'], 'docs/手で.md', true]);
+
+  // F2 and Delete on the row the keyboard is on.
+  await keys('F2');
+  await expectSoon('files:keys:f2', editing, ['手で.md', '手で']);
+  await keys('Delete');
+  await expectSoon('files:keys:delete-in-input', async () => [(await editing())?.[0], disk('docs')], ['.md', ['api.md', '手で.md']]);
+  await wc.insertText('by-hand');
+  await keys('Enter');
+  await expectSoon('files:keys:renamed', async () => [disk('docs'), await file(), await inList()], [['api.md', 'by-hand.md'], 'docs/by-hand.md', true]);
+  await js(`document.querySelector('.content .ProseMirror').focus()`);
+  await wc.insertText('ab');
+  await keys('Home', 'Delete');
+  await expectSoon('files:keys:delete-in-note', async () => [(await debug('state')).text.trim(), disk('docs')], ['b', ['api.md', 'by-hand.md']]);
+  await js(`document.querySelector('.tree').focus()`);
+  await keys('F2');
+  await expectSoon('files:input:open-again', async () => (await editing())?.[0], 'by-hand.md');
+  await click(wc, row('docs/api.md'));
+  await expectSoon('files:input:press-elsewhere', async () => [await js(`document.querySelectorAll('.tree .edit').length`), await file(), disk('docs')], [0, 'docs/api.md', ['api.md', 'by-hand.md']]);
+  await keys('Down', 'Delete');
+  await expectSoon('files:keys:delete', async () => [disk('docs'), await file(), await inList()], [['api.md'], 'docs/api.md', true]);
+
+  // On nothing: at the project's top.
+  const at = await js(`(() => { const tree = document.querySelector('.tree'); tree.scrollTop = tree.scrollHeight; const r = tree.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.bottom - 6) }; })()`);
+  for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, ...at, button: 'right', clickCount: 1 });
+  await expectSoon('files:menu:nothing', menu, ['新規ノート', '新規フォルダ']);
+  await choose('新規フォルダ');
+  await expectSoon('files:menu:nothing:input', editing, ['', '']);
+  await wc.insertText('空');
+  await keys('Enter');
+  await expectSoon('files:menu:nothing:made', async () => [disk('.').includes('空/'), (await tree()).includes('空')], [true, true]);
+
+  // --- Deleting ---
+  const trash = answers.trash;
+  answers.trash = async () => { throw new Error('trash on purpose'); };
+  await act('delete', 'docs');
+  await expectSoon('files:delete-failed', async () => [await js(`document.querySelector('.message').textContent`), disk('docs'), (await debug('state')).text], ['ごみ箱に移せませんでした', ['api.md'], '# API\n']);
+  await logged('files:delete-failed:logged', /trash on purpose/);
+  answers.trash = trash;
+  await act('delete', 'docs');
+  await expectSoon('files:delete-folder', async () => [disk('.').includes('docs/'), await file(), (await tree()).filter((p) => p.startsWith('docs'))], [false, null, []]);
+}
+
 /** What each start of a step checks. */
-const steps = { roundtrip: [roundtrip], open: [openFolder, openFile, openNothing] };
+const steps = { roundtrip: [roundtrip], open: [openFolder, openFile, openNothing], files: [files] };
 
 app.whenReady().then(async () => {
   const run = steps[step]?.[Number(process.env.KONAI_NOTE_RUN)];

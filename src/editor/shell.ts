@@ -2,7 +2,7 @@
 // shown on the right at a time.
 import type { Opened } from '../core/api.ts';
 import { langOf, t, type Key } from '../core/i18n.ts';
-import { basename, fileKind } from '../core/paths.ts';
+import { basename, fileKind, isWithin } from '../core/paths.ts';
 import { installDebug } from './debug.ts';
 import { openNote, type Note } from './note.ts';
 import { createTree, type Tree } from './tree.ts';
@@ -71,10 +71,16 @@ export async function startShell(app: HTMLElement): Promise<void> {
   // --- What is on the right ---
   // One change at a time: what was there is closed (and saved) before the next one is made.
   let queue: Promise<void> = Promise.resolve();
+  /** Rejects when work does; what comes after it goes on. */
+  function enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const done = queue.then(work);
+    queue = done.then(() => undefined, () => undefined);
+    return done;
+  }
+
   /** Never rejects: when work does, the person is told `failure`. */
   function inTurn(failure: Key, work: () => Promise<void>): Promise<void> {
-    queue = queue.then(work).catch((cause: unknown) => tell(failure, cause));
-    return queue;
+    return enqueue(work).catch((cause: unknown) => tell(failure, cause));
   }
 
   /** Says in the bottom bar what failed, until the next thing is opened. */
@@ -155,10 +161,65 @@ export async function startShell(app: HTMLElement): Promise<void> {
   function withOs(text: string, path: string): HTMLElement {
     return noticeView(text, {
       label: say('openWithOs'),
-      run: () => {
-        api.openWithOs(path).catch((cause: unknown) => tell('openWithOsFailed', cause));
-      },
+      run: () => openWithOs(path),
     });
+  }
+
+  // --- Changes from the list ---
+  /** Does work in its turn. Gives why it was not done (`failure` when it rejects), or null. */
+  function change(failure: Key, work: () => Promise<Key | null>): Promise<Key | null> {
+    const from = tree;
+    return enqueue(async () => {
+      // The paths are of the folder that was open when it was asked for.
+      if (tree !== from) throw new Error('another folder was opened meanwhile');
+      message.textContent = '';
+      return work();
+    }).catch((cause: unknown) => {
+      console.error(cause);
+      return failure;
+    });
+  }
+
+  /**
+   * Moves or deletes path. What is open there is saved and closed before, so that nothing is written to the old
+   * place later, and opened again: where it is after the change (null: nowhere), or as it was when that failed.
+   */
+  async function changeEntry(path: string, work: () => Promise<void>, movedTo: string | null): Promise<Key | null> {
+    const file = shown.file !== null && isWithin(shown.file, path) ? shown.file : null;
+    if (file !== null && !await close()) return 'noteNotClosed';
+    try {
+      await work();
+    } catch (cause) {
+      if (file !== null) await show(file);
+      throw cause;
+    }
+    if (file !== null && movedTo !== null) await show(movedTo + file.slice(path.length));
+    return null;
+  }
+
+  function create(path: string, dir: boolean): Promise<Key | null> {
+    return change('createFailed', async () => {
+      await api.create(path, dir);
+      return null;
+    });
+  }
+
+  function rename(from: string, to: string): Promise<Key | null> {
+    return change('renameFailed', () => changeEntry(from, () => api.rename(from, to), to));
+  }
+
+  /** After asking. There is no input to say a failure under, so the bar says it. */
+  async function trash(path: string): Promise<Key | null> {
+    const failure = await change('trashFailed', async () => {
+      if (!await api.confirm(say('trashQuestion', { name: basename(path) }), say('trashOk'))) return null;
+      return changeEntry(path, () => api.trash(path), null);
+    });
+    if (failure) message.textContent = say(failure);
+    return failure;
+  }
+
+  function openWithOs(path: string): void {
+    api.openWithOs(path).catch((cause: unknown) => tell('openWithOsFailed', cause));
   }
 
   // --- The folder ---
@@ -185,7 +246,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     const old = list;
     list = element('div', 'tree');
     old.replaceWith(list);
-    tree = createTree(list, lang, { open: (path) => { void open(path); } });
+    tree = createTree(list, lang, { open, create, rename, trash, openWithOs });
     frame.replaceChildren(panes, status);
     await tree.refresh();
     if (opened.file !== null) await show(opened.file);
@@ -222,6 +283,10 @@ export async function startShell(app: HTMLElement): Promise<void> {
 
   installDebug({
     open,
+    treeAction: async (action, path, name) => {
+      if (!tree) throw new Error('no folder is open');
+      return tree.act(action, path, name);
+    },
     state: () => ({
       file: shown.file,
       kind: shown.kind,

@@ -4,11 +4,17 @@ import type { EditorView } from '@milkdown/kit/prose/view';
 import type { View } from '../core/api.ts';
 import { crepeLabelsJa } from '../core/labels.ts';
 import { createPane, viewOf, type EditorPane } from './preview.ts';
+import type { TreeAction } from './tree.ts';
 
 /** What the shell gives: it knows what is open. */
 export interface ShellDebug {
   /** Opens a file as a press in the list does. */
   open(path: string): Promise<void>;
+  /**
+   * What the list's menu does. path is the folder to make something in, or what to rename or delete; name is typed
+   * in the input and entered. Gives the reason shown when it was not done, or null.
+   */
+  treeAction(action: TreeAction, path: string, name?: string): Promise<string | null>;
   /** What is shown; tree is the paths of the visible rows of the list. */
   state(): { file: string | null; kind: string; dirty: boolean; view: View; text: string | null; tree: string[] };
 }
