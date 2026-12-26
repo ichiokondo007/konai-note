@@ -1,0 +1,88 @@
+// Paths and names. Every path here is relative to the project and separated by `/`, with no leading `/`;
+// the project itself is ''.
+
+export type FileKind = 'markdown' | 'image' | 'konai' | 'other';
+
+export function fileKind(name: string): FileKind {
+  if (/\.(md|markdown)$/i.test(name)) return 'markdown';
+  if (/\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(name)) return 'image';
+  return /\.konai$/i.test(name) ? 'konai' : 'other';
+}
+
+export function dirname(path: string): string {
+  return path.slice(0, Math.max(path.lastIndexOf('/'), 0));
+}
+
+export function basename(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1);
+}
+
+export function join(dir: string, name: string): string {
+  return dir === '' ? name : `${dir}/${name}`;
+}
+
+/** The link to toFile as seen from fromFile's folder. A space is written %20, everything else as it is. */
+export function relativeLink(fromFile: string, toFile: string): string {
+  const from = dirname(fromFile).split('/').filter(Boolean);
+  const to = toFile.split('/');
+  let same = 0;
+  while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
+  return [...from.slice(same).map(() => '..'), ...to.slice(same)].join('/').replaceAll(' ', '%20');
+}
+
+/** %xx back to characters; a run that is not valid UTF-8 (or a lone `%`) stays as it is. */
+function decode(text: string): string {
+  return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+
+/**
+ * The path in the project that a link written in fromFile points to. null for an external link (`scheme:` or `//`),
+ * a `#…` alone, and anything outside the project. `#…` and `?…` are dropped.
+ */
+export function resolveLink(fromFile: string, link: string): string | null {
+  if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(link)) return null;
+  const target = decode(link.replace(/[?#].*/s, ''));
+  // Windows takes `\` as a separator too, so `..\` would get out of the project there.
+  if (target === '' || target.includes('\\')) return null;
+  const parts = target.startsWith('/') ? [] : dirname(fromFile).split('/').filter(Boolean);
+  for (const part of target.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part !== '..') parts.push(part);
+    else if (parts.pop() === undefined) return null;
+  }
+  return parts.join('/');
+}
+
+export function isExternal(link: string): boolean {
+  return /^(https?:|\/\/)/i.test(link);
+}
+
+/** A name that is not in taken: `a.png`, then `a-2.png`, `a-3.png`… Case is ignored. */
+export function uniqueName(name: string, taken: ReadonlySet<string>): string {
+  const used = new Set([...taken].map((n) => n.toLowerCase()));
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = name.slice(stem.length);
+  let candidate = name;
+  for (let n = 2; used.has(candidate.toLowerCase()); n++) candidate = `${stem}-${n}${ext}`;
+  return candidate;
+}
+
+const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
+
+/** Folders first, then by name. */
+export function compareEntries(a: { name: string; dir: boolean }, b: { name: string; dir: boolean }): number {
+  return Number(b.dir) - Number(a.dir) || collator.compare(a.name, b.name);
+}
+
+/** Whether it can be a file's name, on Windows as well. */
+export function validName(name: string): boolean {
+  // A trailing `.` also rules out `.` and `..`.
+  return name !== '' && !/[/\\<>:"|?*\x00-\x1f]|[. ]$/.test(name);
+}
