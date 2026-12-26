@@ -84,9 +84,9 @@ const STEPS = {
       'windows.md': '\uFEFF---\r\ntitle: a\r\n---\r\n# 見出し\r\n\r\n本文\r\n',
       'mixed.md': 'one\r\n\r\ntwo\n\nthree\r\n',
     });
-    const leave = project('leave', { 'close.md': '# C\n', 'quit.md': '# Q\n', 'fail.md': '# F\n', 'hang.md': '# H\n' });
+    const leave = project('leave', { 'close.md': '# C\n', 'quit.md': '# Q\n', 'fail.md': '# F\n', 'hang.md': '# H\n', 'frozen.md': '# Z\n' });
     project('other', { 'other.md': '' });
-    return [[first], ...['close', 'quit', 'fail', 'hang'].map((name) => [join(leave, `${name}.md`)])];
+    return [[first], ...['close', 'quit', 'fail', 'hang', 'frozen'].map((name) => [join(leave, `${name}.md`)])];
   },
   outside: () => {
     const lines = Array.from({ length: 80 }, (_, i) => `${i + 1} 行目`).join('\n\n');

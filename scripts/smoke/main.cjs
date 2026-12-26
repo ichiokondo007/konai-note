@@ -988,45 +988,95 @@ const leaving = (name, leave) => async (debug, js, wc) => {
   check(`save:${name}`, disk(`${name}.md`).endsWith('\n\n最後\n'), JSON.stringify(disk(`${name}.md`)));
 };
 
-/** Closing the window when the text cannot be saved, or the save does not end: asks first. */
-const leavingUnsaved = (name, write) => async (debug, js, wc, logged) => {
+const UNSAVED = ['保存できていない内容があります。このまま閉じると、その内容は失われます。', ['保存せずに閉じる', 'キャンセル']];
+const NO_ANSWER = ['ノートがまだ応答していません（大きなノートの表示を作っている途中かもしれません）。', ['待つ', '保存せずに閉じる']];
+
+/** Closing the window when the text cannot be saved: asks first. */
+async function leavingFailed(debug, js, wc, logged) {
   const { disk, type, text } = noteTools('leave', debug, js);
   const win = BrowserWindow.fromWebContents(wc);
-  let old = disk(`${name}.md`);
+  delete process.env.KONAI_NOTE_CONFIRM;
+  // A question that cannot be asked must not leave a window that never closes.
+  let broken = 0;
+  dialog.showMessageBox = async () => { broken++; throw new Error('dialog on purpose'); };
+  const save = answers.write;
+  const fail = async () => { throw new Error('write on purpose'); };
+  answers.write = fail;
+  await type('最');
+  win.close();
+  await expectSoon('save:fail:no-dialog', () => [broken, win.isDestroyed()], [1, false]);
+  answers.write = save;
+  await type('後');
+  await expectSoon('save:fail:no-dialog:goes-on', () => disk('fail.md'), '# F\n\n最後\n');
   const asked = [];
   let answer = 1;
-  delete process.env.KONAI_NOTE_CONFIRM;
-  let broken = 0;
-  if (name === 'fail') {
-    // A question that cannot be asked must not leave a window that never closes.
-    dialog.showMessageBox = async () => { broken++; throw new Error('dialog on purpose'); };
-    const save = answers.write;
-    answers.write = write;
-    await type('最');
-    win.close();
-    await expectSoon('save:fail:no-dialog', () => [broken, win.isDestroyed()], [1, false]);
-    answers.write = save;
-    await type('後');
-    await expectSoon('save:fail:no-dialog:goes-on', () => disk('fail.md'), '# F\n\n最後\n');
-    old = disk('fail.md');
-  }
   dialog.showMessageBox = async (_win, { message, buttons }) => { asked.push([message, buttons]); return { response: answer }; };
-  const question = ['保存できていない内容があります。このまま閉じると、その内容は失われます。', ['保存せずに閉じる', 'キャンセル']];
-  const save = answers.write;
-  answers.write = write;
+  answers.write = fail;
   await type('終');
   win.close();
   // A second press while it is being saved changes nothing.
   win.close();
-  await expectSoon(`save:${name}:asks`, () => asked, [question]);
-  await expectSoon(`save:${name}:stays`, async () => [win.isDestroyed(), await text()], [false, name === 'fail' ? '# F\n\n最後終\n' : '# H\n\n終\n']);
+  await expectSoon('save:fail:asks', () => asked, [UNSAVED]);
+  await expectSoon('save:fail:stays', async () => [win.isDestroyed(), await text()], [false, '# F\n\n最後終\n']);
   answer = 0;
   win.close();
-  await windowGone(`save:${name}:gone`);
-  check(`save:${name}:asked-again`, asked.length === 2 && disk(`${name}.md`) === old, `${asked.length}, ${JSON.stringify(disk(`${name}.md`))}`);
+  await windowGone('save:fail:gone');
+  check('save:fail:asked-again', asked.length === 2 && disk('fail.md') === '# F\n\n最後\n', `${asked.length}, ${JSON.stringify(disk('fail.md'))}`);
   answers.write = save;
-  if (name === 'fail') await logged('save:fail:logged', /write on purpose/);
-};
+  await logged('save:fail:logged', /write on purpose/);
+}
+
+/** Closing the window when the save does not end: waits as long as the person wants. */
+async function leavingHung(debug, js, wc) {
+  const { disk, type, text } = noteTools('leave', debug, js);
+  const win = BrowserWindow.fromWebContents(wc);
+  delete process.env.KONAI_NOTE_CONFIRM;
+  const asked = [];
+  let answer = 0;
+  dialog.showMessageBox = async (_win, { message, buttons, defaultId, cancelId }) => { asked.push([message, buttons, defaultId, cancelId]); return { response: answer }; };
+  const question = [...NO_ANSWER, 0, 0];
+  const save = answers.write;
+  answers.write = () => new Promise(() => {});
+  await type('終');
+  win.close();
+  win.close();
+  await expectSoon('save:hang:asks', () => asked, [question]);
+  await expectSoon('save:hang:stays', async () => [win.isDestroyed(), await text()], [false, '# H\n\n終\n']);
+  answer = 1;
+  await expectSoon('save:hang:asks-again', () => asked, [question, question], 100);
+  await windowGone('save:hang:gone');
+  check('save:hang', disk('hang.md') === '# H\n', JSON.stringify(disk('hang.md')));
+  answers.write = save;
+}
+
+/** Closing the window when the page stands still for a while: it closes when the page answers, and nothing is lost. */
+async function leavingFrozen(debug, js, wc) {
+  const { disk, type } = noteTools('leave', debug, js);
+  const win = BrowserWindow.fromWebContents(wc);
+  delete process.env.KONAI_NOTE_CONFIRM;
+  const asked = [];
+  let taken = 0;
+  dialog.showMessageBox = async (_win, { message, buttons, signal }) => {
+    asked.push([message, buttons]);
+    if (asked.length === 1) return { response: 0 };
+    // The second one is still on the screen when the page answers.
+    await new Promise((resolve) => { signal.addEventListener('abort', resolve); });
+    taken++;
+    return { response: 0 };
+  };
+  await js(`document.querySelector('.content .ProseMirror').focus()`);
+  await type('最後');
+  await js(`(() => { setTimeout(() => { const end = performance.now() + 11000; while (performance.now() < end); }); })()`);
+  await sleep(200);
+  // Pressed while the page does not hear it.
+  wc.sendInputEvent({ type: 'keyDown', keyCode: 'a' });
+  wc.sendInputEvent({ type: 'char', keyCode: 'a' });
+  wc.sendInputEvent({ type: 'keyUp', keyCode: 'a' });
+  win.close();
+  await expectSoon('save:frozen:gone', () => [BrowserWindow.getAllWindows().length, quits], [0, 1], 200);
+  check('save:frozen:asked', JSON.stringify(asked) === JSON.stringify([NO_ANSWER, NO_ANSWER]) && taken === 1, JSON.stringify([asked, taken]));
+  check('save:frozen', disk('frozen.md') === '# Z\n\n最後a\n', JSON.stringify(disk('frozen.md')));
+}
 
 async function outside(debug, js, wc, logged) {
   const { dir, disk, put, stamp, type, bar, text, file, dirty, status, startComposition, endComposition } = noteTools('outside', debug, js);
@@ -1513,8 +1563,9 @@ const steps = {
     leaving('close', (win) => win.close()),
     // The item 終了 of the menu is this.
     leaving('quit', () => app.quit()),
-    leavingUnsaved('fail', async () => { throw new Error('write on purpose'); }),
-    leavingUnsaved('hang', () => new Promise(() => {})),
+    leavingFailed,
+    leavingHung,
+    leavingFrozen,
   ],
   outside: [outside],
   view: [view],

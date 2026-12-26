@@ -3,6 +3,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from 
 import type { IpcMainEvent, MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
 import { statSync } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import type { KonaiNoteApi, MenuAction, Opened } from '../core/api.ts';
 import { langOf, t, type Key, type Lang } from '../core/i18n.ts';
@@ -16,8 +17,10 @@ const APP_NAME = 'konai-note';
 // Put in by scripts/build.mjs: the version of package.json, and the commit it was built from (`dev` when unknown).
 declare const KONAI_NOTE_VERSION: string;
 declare const KONAI_NOTE_COMMIT: string;
-/** How long the page may take to save before the window closes; the person is asked then. */
-const FLUSH_TIMEOUT_MS = 3000;
+/** How long the page may take to save before the window closes; the person is asked then, */
+const ANSWER_MS = 3000;
+/** and again after this, when they go on waiting. */
+const ANSWER_AGAIN_MS = 5000;
 
 /** The opened folder, and the file named on the command line. Only the command line and the folder dialog set it. */
 let current: Target | null = target(launchArgs(), process.env.OWD ?? process.cwd(), statKind);
@@ -210,21 +213,54 @@ function buildMenu(lang: Lang): Menu {
 }
 
 let flushes = 0;
-/** Has the page save what is not saved. false when it could not, or has not in time. */
-function flush(contents: WebContents): Promise<boolean> {
+/** Has the page save what is not saved, and gives whether it could. Takes as long as the page does; stop: no longer. */
+function flush(contents: WebContents): { answer: Promise<boolean>; stop(): void } {
   const id = ++flushes;
-  return new Promise((resolve) => {
-    const finish = (saved: boolean): void => {
-      clearTimeout(timer);
-      ipcMain.removeListener('flushed', onFlushed);
-      resolve(saved);
-    };
+  let stop = (): void => {};
+  const answer = new Promise<boolean>((resolve) => {
     // The answer to an earlier question, come too late, is not about what was typed since.
-    const onFlushed = (_e: IpcMainEvent, answered: unknown, saved: unknown): void => { if (answered === id) finish(saved === true); };
-    const timer = setTimeout(() => finish(false), FLUSH_TIMEOUT_MS);
+    const onFlushed = (_e: IpcMainEvent, answered: unknown, saved: unknown): void => { if (answered === id) resolve(saved === true); };
     ipcMain.on('flushed', onFlushed);
-    contents.send('flush', id);
+    stop = () => { ipcMain.removeListener('flushed', onFlushed); };
   });
+  contents.send('flush', id);
+  return { answer, stop };
+}
+
+/** Whether to close without the page's answer. The question goes away by itself when that comes. */
+async function askWithoutAnswer(lang: Lang, answer: Promise<boolean>): Promise<boolean> {
+  // The smoke test: no one is there to answer.
+  if (process.env.KONAI_NOTE_CONFIRM === 'yes') return true;
+  const answered = new AbortController();
+  void answer.then(() => answered.abort());
+  const { response } = await showMessageBox({
+    type: 'question',
+    message: t(lang, 'notAnswering'),
+    buttons: [t(lang, 'keepWaiting'), t(lang, 'discardOk')],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+    signal: answered.signal,
+  });
+  return response === 1;
+}
+
+/** Whether win may close: all is saved, or the person gives up what is not. */
+async function mayClose(win: BrowserWindow): Promise<boolean> {
+  const lang = langOf(app.getLocale());
+  const { answer, stop } = flush(win.webContents);
+  try {
+    for (let wait = ANSWER_MS; ; wait = ANSWER_AGAIN_MS) {
+      // What the page has not said is not known: it may be busy, with all saved or not.
+      const saved = await Promise.race([answer, sleep(wait, null)]);
+      if (saved !== null) return saved || await confirm(t(lang, 'discardQuestion'), t(lang, 'discardOk'));
+      // It will never answer.
+      if (win.isDestroyed() || win.webContents.isCrashed()) return true;
+      if (await askWithoutAnswer(lang, answer)) return true;
+    }
+  } finally {
+    stop();
+  }
 }
 
 /** Saves before win closes, also when the app quits: that closes the window, and the app ends with its last one. */
@@ -236,10 +272,9 @@ function saveBeforeClosing(win: BrowserWindow): void {
     if (state === 'saving') return;
     state = 'saving';
     void (async () => {
-      const lang = langOf(app.getLocale());
       let go = false;
       try {
-        go = await flush(win.webContents) || await confirm(t(lang, 'discardQuestion'), t(lang, 'discardOk'));
+        go = await mayClose(win);
       } catch (cause) {
         console.error(cause);
       } finally {
