@@ -3,7 +3,7 @@
 import type { FileContent } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
 import { crepeLabelsJa } from '../core/labels.ts';
-import { outsideChange, saveStep, type Bar, type SaveState } from '../core/saving.ts';
+import { outsideChange, saveStep, writeStep, type Bar, type Question, type SaveState } from '../core/saving.ts';
 import { unwrap, wrap } from '../core/text.ts';
 import { createPane, type EditorPane } from './preview.ts';
 
@@ -31,7 +31,7 @@ export interface Note {
   flush(): Promise<void>;
   /** The file, or a folder it is in, may have been changed by something else. */
   follow(): Promise<void>;
-  /** What the buttons of the bar do. */
+  /** What the buttons of the bar do: the save of keep and save is that of Ctrl+S. */
   answer(action: BarAction): Promise<void>;
   undo(): void;
   redo(): void;
@@ -42,10 +42,15 @@ export interface Note {
   discard(): Promise<void>;
 }
 
+/** seen: the bar on the screen when it was asked for. */
+interface SaveRequest { cause: 'pause' | 'key'; seen: Question | null }
+
 export interface NoteHost {
   say(key: Key): string;
   /** Called at every change of it, and once at the start. */
   onState(state: SaveState): void;
+  /** The file could not be read, or not shown: the note stays as it was. A failed save is in the state. */
+  onOutsideFailed(cause: unknown): void;
   /** The file is to be shown as it is now, and is no text any more. */
   onUnreadable(): void;
 }
@@ -81,11 +86,11 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   let wrapped = unwrap(fileText);
   /** A body, and the text of the whole file for it: wrap would make its mixed line endings the same. */
   let known = { body: wrapped.body, text: fileText };
-  let bar: Bar | null = null;
+  let bar: Question | null = null;
   let barElement: HTMLElement | null = null;
   let composing = false;
   /** What is to be done when the conversion is over. */
-  let afterComposition: { save: 'pause' | 'key' | null; follow: boolean } = { save: null, follow: false };
+  let afterComposition: { save: SaveRequest | null; follow: boolean } = { save: null, follow: false };
   let timer = 0;
   let closed = false;
   let pane = await makePane(scroller, wrapped.body);
@@ -101,7 +106,9 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   }
   const text = (): string => textOf(pane.getMarkdown());
   const isDirty = (): boolean => text() !== disk;
-  const saving = () => ({ dirty: isDirty(), composing, bar });
+  const saving = (seen: Question | null) => ({ dirty: isDirty(), composing, bar, seen });
+  /** The file as it is now, also when it has grown past what is opened: the note has no more than 3 bytes a letter. */
+  const readFile = (mine: string): Promise<FileContent> => api.read(path, 3 * Math.max(disk.length, mine.length));
 
   // The file is read and written by one thing at a time: a change is never compared with a save half done.
   let queue: Promise<void> = Promise.resolve();
@@ -113,9 +120,11 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   /** For what no one waits for: a failed save has been said in the state by then. */
   const inTurn = (work: () => Promise<void>): Promise<void> => enqueue(work).catch((cause: unknown) => console.error(cause));
 
+  const followInTurn = (): Promise<void> => enqueue(follow).catch(on.onOutsideFailed);
+
   /** Says whether all is saved. A note whose file is gone is not, whatever was typed. */
   function showState(): void {
-    on.onState(bar !== 'missing' && !isDirty() ? 'saved' : 'unsaved');
+    on.onState(bar?.kind !== 'missing' && !isDirty() ? 'saved' : 'unsaved');
   }
 
   function changed(): void {
@@ -126,30 +135,34 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
 
   function schedule(): void {
     clearTimeout(timer);
-    timer = window.setTimeout(() => void inTurn(() => saveFor('pause')), PAUSE_MS);
+    timer = window.setTimeout(() => void inTurn(() => saveFor({ cause: 'pause', seen: null })), PAUSE_MS);
   }
 
-  async function saveFor(cause: 'pause' | 'key'): Promise<void> {
-    const step = saveStep(cause, saving());
-    if (step === 'wait') afterComposition.save = afterComposition.save === 'key' ? 'key' : cause;
-    else if (step === 'write' || step === 'overwrite') await write(step === 'overwrite');
+  async function saveFor(request: SaveRequest): Promise<void> {
+    const step = saveStep(request.cause, saving(request.seen));
+    if (step === 'wait') {
+      // What the person asked for counts more than a pause.
+      if (request.cause === 'key' || !afterComposition.save) afterComposition.save = request;
+    }
+    else if (step === 'write' || step === 'overwrite') await write(step === 'overwrite' ? bar!.kind : null);
     // Changed and changed back.
     else showState();
   }
 
   /**
-   * Writes the note's text. What something else has written meanwhile is not lost: the file is read before, and
-   * unless it is to be overwritten, a change there brings the bar instead. Rejects when it fails.
+   * Writes the note's text. What something else has written meanwhile is not lost: the file is read before, and a
+   * change there that the person was not asked about brings the bar instead. answered is the bar they answered with
+   * "mine". Rejects when it fails.
    */
-  async function write(overwrite: boolean): Promise<void> {
+  async function write(answered: Bar | null): Promise<void> {
     try {
       const body = pane.getMarkdown();
       const mine = textOf(body);
-      const now = await api.read(path);
-      const change = outsideChange(now, disk, mine);
-      if (!overwrite && (change === 'ask' || change === 'missing')) return showBar(change === 'ask' ? 'changed' : 'missing');
+      const now = await readFile(mine);
+      const step = writeStep(outsideChange(now, disk, mine), answered);
+      if (step !== 'write') return showBar(step);
       // The person has decided. When the write fails, it is tried again as any other.
-      if (bar === 'changed' && now.kind === 'text') {
+      if (answered === 'changed' && now.kind === 'text') {
         disk = now.text;
         showBar(null);
       }
@@ -169,8 +182,8 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   }
 
   function showBar(kind: Bar | null): void {
-    if (kind !== bar) {
-      bar = kind;
+    if (kind !== (bar?.kind ?? null)) {
+      bar = kind && { kind };
       barElement?.remove();
       const button = (key: Key, action: BarAction) => ({ label: on.say(key), run: () => void note.answer(action) });
       barElement = kind === null ? null
@@ -187,7 +200,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
       afterComposition.follow = true;
       return;
     }
-    const now = await api.read(path);
+    const now = await readFile(text());
     const body = pane.getMarkdown();
     const mine = textOf(body);
     switch (outsideChange(now, disk, mine)) {
@@ -202,14 +215,17 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
           if (isDirty()) schedule();
         }
         return;
-      case 'reload': return reload(now, false);
+      case 'reload': return reload(false);
       case 'ask': return showBar('changed');
       case 'missing': return showBar('missing');
     }
   }
 
   /** Shows the file as it is now. What was typed goes only when the person said so (discarding). */
-  async function reload(now: FileContent, discarding: boolean): Promise<void> {
+  async function reload(discarding: boolean): Promise<void> {
+    // Read as any file that is opened: too large is too large.
+    const now = await api.read(path);
+    if (!discarding && (composing || isDirty())) return follow();
     if (now.kind === 'missing') return showBar('missing');
     if (now.kind !== 'text') {
       // Nothing more can be typed that would go with it.
@@ -268,7 +284,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
       composing = false;
       const { save, follow: toFollow } = afterComposition;
       afterComposition = { save: null, follow: false };
-      if (toFollow) void inTurn(follow);
+      if (toFollow) void followInTurn();
       if (save) void inTurn(() => saveFor(save));
     }, SETTLE_MS);
   }
@@ -292,24 +308,32 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   const note: Note = {
     path,
     get dirty() { return isDirty(); },
-    get bar() { return bar; },
+    get bar() { return bar?.kind ?? null; },
     get pane() { return pane; },
     text,
-    save: () => inTurn(() => saveFor('key')),
+    save: () => {
+      const seen = bar;
+      return inTurn(() => saveFor({ cause: 'key', seen }));
+    },
     flush: async () => {
       await endComposition();
       await enqueue(async () => {
         // Again for what was typed while it was being written.
         for (;;) {
-          const step = saveStep('leave', saving());
+          const step = saveStep('leave', saving(null));
           if (step === 'nothing') return;
           if (step === 'refuse') throw new Error('the note was changed outside, and the person has not answered yet');
-          await write(false);
+          await write(null);
         }
       });
     },
-    follow: () => inTurn(follow),
-    answer: (action) => inTurn(async () => (action === 'reload' ? reload(await api.read(path), true) : write(true))),
+    follow: followInTurn,
+    answer: async (action) => {
+      if (action !== 'reload') return note.save();
+      const seen = bar;
+      // Not when the question has gone meanwhile: what was typed is no longer to be thrown away.
+      await enqueue(async () => { if (seen && bar === seen) await reload(true); }).catch(on.onOutsideFailed);
+    },
     undo: () => pane.undo(),
     redo: () => pane.redo(),
     focus: () => pane.focus(),

@@ -35,7 +35,11 @@ export interface KonaiNoteApi {
   openPicked(): Promise<Opened>;
   /** In the order to show. `.git` is left out. */
   list(dir: string): Promise<Entry[]>;
-  read(path: string): Promise<FileContent>;
+  /**
+   * Files that are too large to open or binary are not read. A note that is open may have grown to that by its own
+   * text: heldBytes, the most its text can take, lets a file of that size through, whatever is in it.
+   */
+  read(path: string, heldBytes?: number): Promise<FileContent>;
   write(path: string, text: string): Promise<void>;
   /** Makes the folders on the way. */
   writeBytes(path: string, bytes: Uint8Array): Promise<void>;

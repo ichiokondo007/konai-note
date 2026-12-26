@@ -15,6 +15,8 @@ const NOTHING: Shown = { file: null, kind: 'none', note: null };
 
 /** What the bottom bar says of a note. */
 const STATE_TEXTS: Record<SaveState, Key> = { saved: 'saved', saving: 'saving', unsaved: 'unsaved', failed: 'saveFailed' };
+/** What it says when something about the note did not work. */
+const NOTE_MESSAGES: Key[] = ['noteNotClosed', 'answerFirst', 'outsideFailed'];
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: Node[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -107,16 +109,20 @@ export async function startShell(app: HTMLElement): Promise<void> {
     if (shown.file === path && document.activeElement === list) shown.note?.focus();
   }
 
-  /** Empties the right side. false when the note there could not be saved: it stays, with what was typed. */
-  async function close(): Promise<boolean> {
+  /**
+   * Empties the right side. When the note there cannot be saved, it stays, with what was typed; the person is told
+   * why, and it is given.
+   */
+  async function close(): Promise<Key | null> {
     try {
       await shown.note?.close();
     } catch (cause) {
-      tell('noteNotClosed', cause);
-      return false;
+      const failure = shown.note?.bar ? 'answerFirst' : 'noteNotClosed';
+      tell(failure, cause);
+      return failure;
     }
     empty();
-    return true;
+    return null;
   }
 
   function empty(): void {
@@ -129,7 +135,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   async function show(path: string, keyboard: 'follows' | 'stays' = 'follows'): Promise<void> {
     message.textContent = '';
     // The note that is open stays as it is, with its undo history.
-    if (shown.note?.path !== path && !await close()) return;
+    if (shown.note?.path !== path && await close()) return;
     tree?.select(path, keyboard);
     if (shown.note) return;
     fileName.textContent = basename(path);
@@ -137,6 +143,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
     content.append(host);
     try {
       shown = { file: path, ...await fill(host, path) };
+      // A notice that came while it was being opened found no note to tell.
+      void shown.note?.follow();
     } catch (cause) {
       console.error(cause);
       host.replaceChildren(noticeView(say('failed')));
@@ -179,9 +187,11 @@ export async function startShell(app: HTMLElement): Promise<void> {
       onState: (state) => {
         saveState.textContent = say(STATE_TEXTS[state]);
         saveState.classList.toggle('failed', state === 'failed');
-        // It has been saved after all.
-        if (state === 'saved' && message.textContent === say('noteNotClosed')) message.textContent = '';
+        // What the person was told of the note is over.
+        const over = NOTE_MESSAGES.some((key) => message.textContent === say(key));
+        if (state === 'saved' && over) message.textContent = '';
       },
+      onOutsideFailed: (cause) => tell('outsideFailed', cause),
       onUnreadable: () => void inTurn('failed', async () => {
         if (shown.note !== note) return;
         await note.discard();
@@ -221,7 +231,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
    */
   async function changeEntry(path: string, work: () => Promise<void>, movedTo: string | null): Promise<Key | null> {
     const file = shown.file !== null && isWithin(shown.file, path) ? shown.file : null;
-    if (file !== null && !await close()) return 'noteNotClosed';
+    const failure = file === null ? null : await close();
+    if (failure) return failure;
     try {
       await work();
     } catch (cause) {
@@ -263,7 +274,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
       message.textContent = '';
       if (!await api.pickFolder()) return;
       // Before the main process changes folders: what is written later would go into the new one.
-      if (await close()) await showProject(await api.openPicked());
+      if (!await close()) await showProject(await api.openPicked());
     });
   }
 

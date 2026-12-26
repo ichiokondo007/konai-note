@@ -257,3 +257,17 @@ test('writeBytes makes the folders on the way', async () => {
   assert.deepEqual(new Uint8Array(await fs.readFile(path.join(root, 'docs', 'asset', 'a.png'))), bytes);
   assert.deepEqual(await fs.readdir(path.join(root, 'docs', 'asset')), ['a.png']);
 });
+
+test('read: for a note that is open, what it holds itself is never too large or binary', async () => {
+  const text = 'x'.repeat(MAX_TEXT_BYTES + 1);
+  await put('big.md', text);
+  assert.deepEqual(await read(root, 'big.md'), { kind: 'tooLarge', bytes: text.length });
+  assert.deepEqual(await read(root, 'big.md', text.length), { kind: 'text', text });
+  // Longer than all the note has: it is something else, whatever is in it.
+  assert.deepEqual(await read(root, 'big.md', text.length - 1), { kind: 'tooLarge', bytes: text.length });
+  await put('nul.md', 'a\0b');
+  assert.deepEqual(await read(root, 'nul.md'), { kind: 'binary' });
+  assert.deepEqual(await read(root, 'nul.md', 3), { kind: 'text', text: 'a\0b' });
+  // The usual limit holds for what is small.
+  assert.deepEqual(await read(root, 'nul.md', 1), { kind: 'text', text: 'a\0b' });
+});

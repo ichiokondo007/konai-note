@@ -63,6 +63,10 @@ function bool(v: unknown): boolean {
   if (typeof v !== 'boolean') throw new TypeError('a boolean is expected');
   return v;
 }
+function num(v: unknown): number {
+  if (typeof v !== 'number') throw new TypeError('a number is expected');
+  return v;
+}
 function bytes(v: unknown): Uint8Array {
   if (!(v instanceof Uint8Array)) throw new TypeError('bytes are expected');
   return v;
@@ -113,7 +117,7 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'onChanged' | 'onMenu' | 'on
     return openedNow();
   },
   list: async (dir) => projectFs.list(openRoot(), str(dir)),
-  read: async (rel) => projectFs.read(openRoot(), str(rel)),
+  read: async (rel, held) => projectFs.read(openRoot(), str(rel), held === undefined ? undefined : num(held)),
   write: async (rel, text) => projectFs.write(openRoot(), str(rel), str(text)),
   writeBytes: async (rel, data) => projectFs.writeBytes(openRoot(), str(rel), bytes(data)),
   create: async (rel, dir) => projectFs.create(openRoot(), str(rel), bool(dir)),
@@ -210,8 +214,15 @@ function saveBeforeClosing(win: BrowserWindow): void {
     state = 'saving';
     void (async () => {
       const lang = langOf(app.getLocale());
-      const go = await flush(win.webContents) || await confirm(t(lang, 'discardQuestion'), t(lang, 'discardOk'));
-      state = go ? 'closing' : 'open';
+      let go = false;
+      try {
+        go = await flush(win.webContents) || await confirm(t(lang, 'discardQuestion'), t(lang, 'discardOk'));
+      } catch (cause) {
+        console.error(cause);
+      } finally {
+        // Whatever went wrong, the next press on the close button is heard.
+        state = go ? 'closing' : 'open';
+      }
       if (go && !win.isDestroyed()) win.close();
     })();
   });

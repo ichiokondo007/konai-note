@@ -109,16 +109,16 @@ async function isDir(root: string, rel: string): Promise<boolean> {
   return abs !== null && ((await orNull(fs.stat(abs)))?.isDirectory() ?? false);
 }
 
-/** The text comes as it is on the disk, with its BOM and line endings. */
-export async function read(root: string, rel: string): Promise<FileContent> {
+/** The text comes as it is on the disk, with its BOM and line endings. heldBytes: see KonaiNoteApi. */
+export async function read(root: string, rel: string, heldBytes?: number): Promise<FileContent> {
   const { abs } = await locateOrThrow(root, rel);
   const stat = await orNull(fs.stat(abs));
   if (!stat) return { kind: 'missing' };
   if (!stat.isFile()) throw new Error('not a file');
-  if (stat.size > MAX_TEXT_BYTES) return { kind: 'tooLarge', bytes: stat.size };
+  if (stat.size > Math.max(MAX_TEXT_BYTES, heldBytes ?? 0)) return { kind: 'tooLarge', bytes: stat.size };
   const bytes = await orNull(fs.readFile(abs));
   if (!bytes) return { kind: 'missing' };
-  if (bytes.subarray(0, BINARY_PROBE_BYTES).includes(0)) return { kind: 'binary' };
+  if (heldBytes === undefined && bytes.subarray(0, BINARY_PROBE_BYTES).includes(0)) return { kind: 'binary' };
   try {
     // ignoreBOM: true is what keeps the BOM in the text.
     return { kind: 'text', text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };

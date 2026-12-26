@@ -796,23 +796,110 @@ async function saving(debug, js, wc, logged) {
   check('save:bar:stops-saving', disk('texts/API2.md') === '# 外\n', JSON.stringify(disk('texts/API2.md')));
   await debug('open', 'README.md');
   await expectSoon('save:bar:switch', async () => [await file(), (await text()).includes('私も')], ['texts/API2.md', true]);
+  await expectSoon('save:bar:switch:message', message, '先に、ノートの上の問いに答えてください');
   await logged('save:bar:switch:logged', /not answered/);
   await debug('barAction', 'keep');
   await expectSoon('save:bar:keep', async () => [await bar(), disk('texts/API2.md'), await status(), await message()], [null, '# API\n\n追記変換YZ残改名私も\n', '保存済み', '']);
   await type('。');
   await expectSoon('save:bar:goes-on', () => disk('texts/API2.md'), '# API\n\n追記変換YZ残改名私も。\n');
 
+  // --- Ctrl+S answers only a bar that was there to be seen ---
+  const API2 = 'texts/API2.md';
+  /** The main process's notice, sent by hand: none comes by itself in this step. */
+  const notice = () => wc.send('changed', [API2]);
+  const read = answers.read;
+  let letRead = null;
+  answers.read = async (...args) => {
+    if (!letRead) await new Promise((resolve) => { letRead = resolve; });
+    return read(...args);
+  };
+  await type('二');
+  put(API2, '# 外 A\n');
+  // Before the first reading of the file ends: no bar is there yet.
+  await until(() => letRead, Boolean);
+  await js(`(() => { for (let i = 0; i < 2; i++) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })); })()`);
+  letRead();
+  answers.read = read;
+  await expectSoon('save:ctrl-s-twice:bar', bar, 'changed');
+  await sleep(300);
+  check('save:ctrl-s-twice', disk(API2) === '# 外 A\n' && await bar() === 'changed', `${JSON.stringify(disk(API2))}, ${await bar()}`);
+  await debug('barAction', 'keep');
+  await expectSoon('save:ctrl-s-twice:keep', async () => [await bar(), disk(API2) === await text()], [null, true]);
+
+  await startComposition();
+  await type('三');
+  put(API2, '# 外 B\n');
+  notice();
+  press(wc, 'S', ['control']);
+  await sleep(300);
+  await endComposition();
+  await expectSoon('save:composing:ctrl-s-outside:bar', bar, 'changed');
+  await sleep(300);
+  check('save:composing:ctrl-s-outside', disk(API2) === '# 外 B\n' && await bar() === 'changed', `${JSON.stringify(disk(API2))}, ${await bar()}`);
+
+  // --- A reload that fails is said ---
+  answers.read = async () => { throw new Error('read on purpose'); };
+  await debug('barAction', 'reload');
+  await expectSoon('save:reload-failed', async () => [await message(), await bar(), (await text()).includes('三')], ['外での変更を読み込めませんでした', 'changed', true]);
+  await logged('save:reload-failed:logged', /read on purpose/);
+  answers.read = read;
+  await debug('barAction', 'reload');
+  await expectSoon('save:reload-again', async () => [await message(), await bar(), await text()], ['', null, '# 外 B\n']);
+
+  // --- Gone, and there again with something else in it ---
+  await type('四');
+  fs.rmSync(path.join(dir, API2));
+  notice();
+  await expectSoon('save:missing', bar, 'missing');
+  put(API2, '# 外 C\n');
+  await debug('barAction', 'save');
+  await expectSoon('save:missing:back', async () => [await bar(), disk(API2), (await text()).includes('四')], ['changed', '# 外 C\n', true]);
+  await debug('barAction', 'keep');
+  await expectSoon('save:missing:back:keep', async () => [await bar(), disk(API2)], [null, '# 外 B\n\n四\n']);
+
+  // --- A note that has grown past what is opened stays open ---
+  answers.read = async (e, file, held) => (held === undefined ? { kind: 'tooLarge', bytes: 9e6 } : read(e, file, held));
+  await type('五');
+  await expectSoon('save:grown', () => disk(API2), '# 外 B\n\n四五\n');
+  notice();
+  await type('六');
+  await expectSoon('save:grown:again', async () => [disk(API2), await bar(), (await debug('state')).kind, await status()], ['# 外 B\n\n四五六\n', null, 'markdown', '保存済み']);
+  notice();
+  await sleep(500);
+  check('save:grown:stays', (await debug('state')).kind === 'markdown' && await bar() === null, (await debug('state')).kind);
+  // Now it is not the note's own text.
+  put(API2, '# 外 D\n');
+  notice();
+  await expectSoon('save:grown:outside', async () => (await debug('state')).kind, 'tooLarge');
+  answers.read = read;
+
+  // --- Changed while it is being opened ---
+  await debug('open', 'README.md');
+  let reads = 0;
+  answers.read = async (...args) => {
+    const got = await read(...args);
+    if (++reads === 1) {
+      put(API2, '# API\n\n追記\n');
+      notice();
+      await sleep(200);
+    }
+    return got;
+  };
+  await debug('open', API2);
+  await expectSoon('save:changed-while-opening', text, '# API\n\n追記\n');
+  answers.read = read;
+
   // --- Another folder: written to the old one, before ---
   await type('旧');
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path.join(dir, '..', 'other')] });
   menuItem(wc, 'ファイル', 'フォルダを開く…');
-  await expectSoon('save:folder', async () => [(await debug('state')).tree, disk('texts/API2.md'), await status()], [['other.md'], '# API\n\n追記変換YZ残改名私も。旧\n', '']);
+  await expectSoon('save:folder', async () => [(await debug('state')).tree, disk('texts/API2.md'), await status()], [['other.md'], '# API\n\n追記旧\n', '']);
   check('save:folder:nothing-new', fs.readdirSync(path.join(dir, '..', 'other')).join() === 'other.md', String(fs.readdirSync(path.join(dir, '..', 'other'))));
 }
 
-/** Waits for the window to be gone; the app would end with it. */
+/** Waits for the window to be gone, and the app to end with it. */
 async function windowGone(name) {
-  await expectSoon(name, () => BrowserWindow.getAllWindows().length, 0);
+  await expectSoon(name, () => [BrowserWindow.getAllWindows().length, quits], [0, 1]);
 }
 
 /** Closing the window, or quitting, right after typing. */
@@ -828,20 +915,34 @@ const leaving = (name, leave) => async (debug, js, wc) => {
 const leavingUnsaved = (name, write) => async (debug, js, wc, logged) => {
   const { disk, type, text } = noteTools('leave', debug, js);
   const win = BrowserWindow.fromWebContents(wc);
-  const old = disk(`${name}.md`);
+  let old = disk(`${name}.md`);
   const asked = [];
   let answer = 1;
   delete process.env.KONAI_NOTE_CONFIRM;
+  let broken = 0;
+  if (name === 'fail') {
+    // A question that cannot be asked must not leave a window that never closes.
+    dialog.showMessageBox = async () => { broken++; throw new Error('dialog on purpose'); };
+    const save = answers.write;
+    answers.write = write;
+    await type('最');
+    win.close();
+    await expectSoon('save:fail:no-dialog', () => [broken, win.isDestroyed()], [1, false]);
+    answers.write = save;
+    await type('後');
+    await expectSoon('save:fail:no-dialog:goes-on', () => disk('fail.md'), '# F\n\n最後\n');
+    old = disk('fail.md');
+  }
   dialog.showMessageBox = async (_win, { message, buttons }) => { asked.push([message, buttons]); return { response: answer }; };
   const question = ['保存できていない内容があります。このまま閉じると、その内容は失われます。', ['保存せずに閉じる', 'キャンセル']];
   const save = answers.write;
   answers.write = write;
-  await type('最後');
+  await type('終');
   win.close();
   // A second press while it is being saved changes nothing.
   win.close();
   await expectSoon(`save:${name}:asks`, () => asked, [question]);
-  await expectSoon(`save:${name}:stays`, async () => [win.isDestroyed(), await text()], [false, `${old}\n最後\n`]);
+  await expectSoon(`save:${name}:stays`, async () => [win.isDestroyed(), await text()], [false, name === 'fail' ? '# F\n\n最後終\n' : '# H\n\n終\n']);
   answer = 0;
   win.close();
   await windowGone(`save:${name}:gone`);
@@ -981,8 +1082,12 @@ const steps = {
   outside: [outside],
 };
 
-// The checks go on when the last window is gone.
-app.on('will-quit', (e) => e.preventDefault());
+// The checks go on when the app would end.
+let quits = 0;
+app.on('will-quit', (e) => {
+  quits++;
+  e.preventDefault();
+});
 
 app.whenReady().then(async () => {
   const run = steps[step]?.[Number(process.env.KONAI_NOTE_RUN)];
