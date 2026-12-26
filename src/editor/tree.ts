@@ -2,9 +2,9 @@
 import type { Entry } from '../core/api.ts';
 import { basename, dirname, isWithin, join, noteName, validName } from '../core/paths.ts';
 import { t, type Key, type Lang } from '../core/i18n.ts';
-import { openKind } from '../core/openKind.ts';
 import { showContextMenu, type MenuItem } from './contextMenu.ts';
 import { openNameInput, type NameInput } from './nameInput.ts';
+import { osActions, type OsRequests } from './osActions.ts';
 
 export type TreeAction = 'newNote' | 'newFolder' | 'rename' | 'delete';
 
@@ -20,7 +20,7 @@ export interface Tree {
 }
 
 /** What the list asks for. A change gives why it was not done, or null; it does not reject. */
-export interface TreeRequests {
+export interface TreeRequests extends OsRequests {
   open(path: string): Promise<void>;
   /** Opens a note that was just made, ready to type in. */
   openNew(path: string): Promise<void>;
@@ -28,8 +28,6 @@ export interface TreeRequests {
   rename(from: string, to: string): Promise<Key | null>;
   /** Asks the person first, and tells them a failure. */
   trash(path: string): Promise<Key | null>;
-  openWithOs(path: string): void;
-  revealInFolder(path: string): void;
 }
 
 interface Row { entry: Entry; element: HTMLElement }
@@ -296,9 +294,7 @@ export function createTree(host: HTMLElement, lang: Lang, on: TreeRequests): Tre
       items.push(
         { label: t(lang, 'rename'), key: 'F2', run: () => void askRename(entry.path) },
         { label: t(lang, 'delete'), key: 'Delete', run: () => void remove(entry.path) },
-        openKind(entry.name) === 'open'
-          ? { label: t(lang, 'openWithOs'), run: () => on.openWithOs(entry.path) }
-          : { label: t(lang, 'revealInFolder'), run: () => on.revealInFolder(entry.path) },
+        ...osActions(entry, (key) => t(lang, key), on),
       );
       moveTo(entry.path);
       host.classList.add('menu-open');

@@ -38,7 +38,8 @@
       "src/index.html",
       "LICENSE",
       "THIRD_PARTY_LICENSES.md",
-      "package.json"
+      "package.json",
+      "!node_modules/**/*"
     ],
     "linux": {
       "target": [

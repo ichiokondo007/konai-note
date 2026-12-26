@@ -2,11 +2,11 @@
 // shown on the right at a time.
 import type { Opened } from '../core/api.ts';
 import { langOf, t, type Key } from '../core/i18n.ts';
-import { openKind } from '../core/openKind.ts';
 import { basename, fileKind, isWithin } from '../core/paths.ts';
 import type { SaveState } from '../core/saving.ts';
 import { installDebug, typeAtEnd } from './debug.ts';
 import { openNote, type Note } from './note.ts';
+import { osActions } from './osActions.ts';
 import { createTree, type Tree } from './tree.ts';
 import { noticeView, pictureView, textView } from './viewers.ts';
 
@@ -205,9 +205,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
 
   /** A message with the button that opens the file in the OS's app, or shows it in its folder. */
   function withOs(text: string, path: string): HTMLElement {
-    return noticeView(text, openKind(basename(path)) === 'open'
-      ? { label: say('openWithOs'), run: () => openWithOs(path) }
-      : { label: say('revealInFolder'), run: () => revealInFolder(path) });
+    return noticeView(text, osActions({ path, dir: false }, say, { openWithOs, revealInFolder })[0]);
   }
 
   // --- Changes from the list ---

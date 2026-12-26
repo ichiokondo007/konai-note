@@ -299,6 +299,8 @@ test('openablePath: only a known kind, judged by the file itself and not by the 
   await assert.rejects(openablePath(root, 'none.txt'), { message: 'nothing is there' });
   await assert.rejects(openablePath(root, '../proj-other/a.txt'), { message: 'outside the project' });
   await assert.rejects(openablePath(root, ''));
+  await fs.mkdir(path.join(root, 'v1.zip'));
+  await assert.rejects(openablePath(root, 'v1.zip'), { message: 'not a file' });
   if (!await link(t, 'run.sh', 'safe.txt', 'file')) return;
   await assert.rejects(openablePath(root, 'safe.txt'), refused);
   await link(t, 'safe.txt', 'safer.pdf', 'file');

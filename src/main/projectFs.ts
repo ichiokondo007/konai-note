@@ -94,13 +94,15 @@ export async function existingPath(root: string, rel: string): Promise<string> {
 
 /**
  * The file itself (symlinks followed) for the OS's default app; fails when it is not of a kind to open (openKind),
- * whatever the name of the link says.
+ * whatever the name of the link says, and for a folder.
  */
 export async function openablePath(root: string, rel: string): Promise<string> {
   const { real } = await locateEntry(root, rel);
   const file = path.join(await fs.realpath(root), real);
   if (openKind(path.basename(file)) !== 'open') throw new Error('not a kind to open');
-  if (!await orNull(fs.lstat(file))) throw new Error('nothing is there');
+  const stat = await orNull(fs.stat(file));
+  if (!stat) throw new Error('nothing is there');
+  if (!stat.isFile()) throw new Error('not a file');
   return file;
 }
 

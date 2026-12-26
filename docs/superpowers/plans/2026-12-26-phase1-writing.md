@@ -466,7 +466,7 @@ tests/core/*.test.ts  tests/main/*.test.ts  tests/fixtures/roundtrip/*.md
   /** 既定のアプリで開いてよい種類か。拡張子で決める（大文字小文字を問わない）。'open' は開く、'reveal' はフォルダで表示するだけ。 */
   export function openKind(name: string): 'open' | 'reveal'
   ```
-  `open` にするのは、決めた一覧にある拡張子だけ：PDF、画像（`fileKind === 'image'` と `.ico` `.tif` `.tiff` `.heic`）、音声・動画（`.mp3` `.wav` `.ogg` `.flac` `.m4a` `.mp4` `.mov` `.webm` `.mkv` `.avi`）、Office と OpenDocument（`.doc` `.docx` `.xls` `.xlsx` `.ppt` `.pptx` `.odt` `.ods` `.odp`）、文字（`.txt` `.md` `.markdown` `.csv` `.tsv` `.json` `.yaml` `.yml` `.toml` `.xml` `.log`）、`.zip`、`.konai`。**ほかはすべて `reveal`**：`.exe` `.bat` `.cmd` `.com` `.msi` `.ps1` `.vbs` `.js` `.jar` `.lnk` `.scr` `.sh` `.desktop` `.app` `.html` `.htm` `.svg` を含む、一覧に無い拡張子、拡張子なし、末尾が `.` や空白の名前。（`.svg` は画像として右に出すが、既定のアプリ＝ブラウザでスクリプトが動くので `reveal`。）
+  `open` にするのは、決めた一覧にある拡張子だけ：PDF、画像（`fileKind === 'image'` と `.ico` `.tif` `.tiff` `.heic`）、音声・動画（`.mp3` `.wav` `.ogg` `.flac` `.m4a` `.mp4` `.mov` `.webm` `.mkv` `.avi`）、Office と OpenDocument（`.doc` `.docx` `.xls` `.xlsx` `.ppt` `.pptx` `.odt` `.ods` `.odp`）、文字（`.txt` `.md` `.markdown` `.csv` `.tsv` `.json` `.yaml` `.yml` `.toml` `.log`）、`.zip`、`.konai`。**ほかはすべて `reveal`**：`.exe` `.bat` `.cmd` `.com` `.msi` `.ps1` `.vbs` `.js` `.jar` `.lnk` `.scr` `.sh` `.desktop` `.app` `.html` `.htm` `.svg` `.xml` を含む、一覧に無い拡張子、拡張子なし、末尾が `.` や空白の名前。（`.svg` は画像として右に出すが、既定のアプリ＝ブラウザでスクリプトが動くので `reveal`。`.xml` も同じ理由で `reveal`。）
 - `KonaiNoteApi`：`openWithOs(path)` は、main が実体（symlink をたどった先）の名前で `openKind` を調べ、`open` のときだけ `shell.openPath`。`reveal` なら reject。足す：`revealInFolder(path: string): Promise<void>`（`shell.showItemInFolder`。プロジェクトの中だけ）。
 - 画面：「既定のアプリで開く」を出す所（右の表示、一覧の右クリック）は、`openKind` が `reveal` なら「フォルダで表示」を出す。画面側の判定は表示のためだけで、止めるのは main。
 - `read` の `heldBytes`：負でない安全な整数だけを受け、上限 64MB で切る（`NaN`・`Infinity` で 5MB の制限が外れない）。
@@ -633,7 +633,7 @@ tests/core/*.test.ts  tests/main/*.test.ts  tests/fixtures/roundtrip/*.md
 - Modify: `package.json`、`src/main/main.ts`
 
 **Interfaces:**
-- `package.json` の `build`（konai-draw と同じ形）：`appId: "dev.konai.note"`、`productName: "konai-note"`、`executableName: "konai-note"`、`files: ["out/**/*", "src/index.html", "LICENSE", "THIRD_PARTY_LICENSES.md", "package.json"]`、`linux.target: ["AppImage"]`・`category: "Office"`、`win.target: ["nsis", "portable"]`、`nsis: { oneClick: false, allowToChangeInstallationDirectory: true }`。アイコンは Electron の既定のまま（フェーズ 5）。scripts に `dist`（`npm run build && electron-builder --publish never`）と `check-package`。
+- `package.json` の `build`（konai-draw と同じ形）：`appId: "dev.konai.note"`、`productName: "konai-note"`、`executableName: "konai-note"`、`files: ["out/**/*", "src/index.html", "LICENSE", "THIRD_PARTY_LICENSES.md", "package.json", "!node_modules/**/*"]`、`linux.target: ["AppImage"]`・`category: "Office"`、`win.target: ["nsis", "portable"]`、`nsis: { oneClick: false, allowToChangeInstallationDirectory: true }`。アイコンは Electron の既定のまま（フェーズ 5）。scripts に `dist`（`npm run build && electron-builder --publish never`）と `check-package`。
 - `npm run dist` は、回した OS の分を作る（Linux で AppImage、Windows で Windows 版）。Windows 版は CI の `windows-latest` で作る。
 - `scripts/check-package.mjs`：`dist/linux-unpacked/konai-note`（Windows は `dist/win-unpacked/konai-note.exe`）を、一時フォルダ（`a.md` 入り）を引数にヘッドレスで起動し、`KONAI_NOTE_CHECK=1` のときアプリが「一覧に `a.md` が出た」時点で `ok packaged` を標準出力に出して終わる。出なければ FAIL。
 - **起動時間**：`KONAI_NOTE_TIMING=1` のとき、main がプロセスの開始（`process.getCreationTime()`）から、画面が「ノートを打てる状態になった」と知らせる（IPC `ready`）までのミリ秒を標準出力に `startup <ms>` と出す。

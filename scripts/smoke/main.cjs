@@ -7,6 +7,7 @@
 // KONAI_NOTE_SHOTS=<folder> also saves pictures of the window there, to look at.
 // KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
 // KONAI_NOTE_RUN is which start of the step this is (from 0); scripts/run-smoke.mjs has the files and arguments of each.
+const { spawnSync } = require('node:child_process');
 const { app, BrowserWindow, dialog, ipcMain, Menu, net, shell } = require('electron');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
@@ -188,7 +189,7 @@ function menuItem(wc, menu, label) {
   submenu.items.find((item) => item.label === label).click(undefined, BrowserWindow.fromWebContents(wc), wc);
 }
 
-const TOP = ['asset', 'docs', 'node_modules', 'src', '.env', 'big.md', 'bin.dat', 'mixed.md', 'paper.pdf', 'plan.konai', 'run.sh', 'sjis.md', 'tool'];
+const TOP = ['asset', 'docs', 'node_modules', 'src', 'v1.zip', '.env', 'big.md', 'bin.dat', 'mixed.md', 'paper.pdf', 'plan.konai', 'run.sh', 'sjis.md', 'tool'];
 /** What the right side says (a message), or null. */
 const NOTICE = `document.querySelector('.content .notice p')?.textContent ?? null`;
 
@@ -197,7 +198,7 @@ async function openFolder(debug, js, wc, logged) {
   const shown = async () => { const { file, kind, dirty, view, text } = await debug('state'); return { file, kind, dirty, view, text }; };
   const nothing = { dirty: false, view: 'preview', text: null };
   await expectSoon('open:list', async () => (await tree()).slice().sort(), TOP.slice().sort());
-  check('open:list:folders-first', (await tree()).slice(0, 4).sort().join() === TOP.slice(0, 4).join(), String(await tree()));
+  check('open:list:folders-first', (await tree()).slice(0, 5).sort().join() === TOP.slice(0, 5).join(), String(await tree()));
   await expectSoon('open:project-name', () => js(`document.querySelector('.project').textContent`), 'open');
   await expectSoon('open:faint', () => js(`[...document.querySelectorAll('.tree .faint')].map((row) => row.dataset.path).sort()`), ['.env', 'node_modules']);
   await expectSoon('open:nothing-yet', shown, { file: null, kind: 'none', ...nothing });
@@ -271,6 +272,7 @@ async function openFolder(debug, js, wc, logged) {
     ['openWithOs', 'run.sh', 'not a kind to open'],
     ['openWithOs', 'tool', 'not a kind to open'],
     ['openWithOs', 'asset/a.svg', 'not a kind to open'],
+    ['openWithOs', 'v1.zip', 'not a file'],
     ['openWithOs', '../outside.png', 'outside the project'],
     ['revealInFolder', '../outside.png', 'outside the project'],
     ['revealInFolder', 'gone.sh', 'nothing is there'],
@@ -286,17 +288,18 @@ async function openFolder(debug, js, wc, logged) {
   await logged('open:os:reveal-failed:logged', /nothing is there/);
   fs.writeFileSync(inProject('tool'), Buffer.from([1, 0, 2]));
 
-  // The menu of the list says the same. A folder has no kind: it is shown where it is.
-  const last = () => js(`[...document.querySelectorAll('.context-menu .label')].at(-1)?.textContent`);
-  for (const [file, label] of [['paper.pdf', OPEN], ['tool', REVEAL], ['docs', REVEAL]]) {
+  // The menu of the list can always show it in its folder: also where opening has failed. A folder is not opened,
+  // whatever its name.
+  const offered = () => js(`[...document.querySelectorAll('.context-menu .label')].slice(4).map((e) => e.textContent)`);
+  for (const [file, ...labels] of [['paper.pdf', OPEN, REVEAL], ['tool', REVEAL], ['docs', REVEAL], ['v1.zip', REVEAL]]) {
     await click(wc, `.tree [data-path="${file}"]`, 'right');
-    await expectSoon(`open:menu-of:${file}`, last, label);
+    await expectSoon(`open:menu-of:${file}`, offered, labels);
     press(wc, 'Escape');
     await sleep(100);
   }
   await debug('open', 'run.sh');
   await click(wc, '.tree [data-path="run.sh"]', 'right');
-  await expectSoon('open:menu-of:run.sh', last, REVEAL);
+  await expectSoon('open:menu-of:run.sh', offered, [REVEAL]);
   await shot(wc, 'reveal-menu');
   await js(`[...document.querySelectorAll('.context-menu button')].at(-1).click()`);
   await expectSoon('open:menu-of:reveals', () => given, { opened: [], shown: [inProject('run.sh')] });
@@ -309,7 +312,10 @@ async function openFolder(debug, js, wc, logged) {
   await expectSoon('open:about', () => about.map(({ message }) => message), ['konai-note']);
   const { version } = require('../../package.json');
   const detail = about[0]?.detail ?? '';
-  check('open:about:build', detail.startsWith(`バージョン ${version}（`) && /（([0-9a-f]{7,}|dev)）$/.test(detail), detail);
+  const git = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
+  const [, commit = ''] = /（(.*)）$/.exec(detail) ?? [];
+  const isBuilt = git.status === 0 ? commit.length >= 7 && git.stdout.startsWith(commit) : commit === 'dev';
+  check('open:about:build', detail === `バージョン ${version}（${commit}）` && isBuilt, `${detail}, built from ${git.stdout}`);
   dialog.showMessageBox = showMessageBox;
 
   // Of two asked for at once, the last one stays.
@@ -578,7 +584,7 @@ async function files(debug, js, wc, logged) {
   await keys('Escape');
   await expectSoon('files:input:escape', async () => [await editing(), await js(`document.querySelectorAll('.tree .edit').length`), await inList()], [null, 0, true]);
 
-  const ROW_MENU = ['新規ノート', '新規フォルダ', '名前の変更', '削除', '既定のアプリで開く'];
+  const ROW_MENU = ['新規ノート', '新規フォルダ', '名前の変更', '削除', '既定のアプリで開く', 'フォルダで表示'];
   await click(wc, row('top.md'), 'right');
   await expectSoon('files:menu:row', menu, ROW_MENU);
   await sleep(200);
@@ -598,7 +604,7 @@ async function files(debug, js, wc, logged) {
   press(wc, 'F10', ['shift']);
   await expectSoon('files:menu:by-key', menu, ROW_MENU);
   await keys('Down', 'Down', 'Up', 'Up');
-  await expectSoon('files:menu:arrows', () => js(`document.activeElement.querySelector('.label')?.textContent`), '既定のアプリで開く');
+  await expectSoon('files:menu:arrows', () => js(`document.activeElement.querySelector('.label')?.textContent`), 'フォルダで表示');
   await keys('Escape');
   const openWithOs = answers.openWithOs;
   const given = [];

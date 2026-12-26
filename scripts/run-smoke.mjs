@@ -67,6 +67,7 @@ const STEPS = {
       'tool': Buffer.from([1, 0, 2]),
       'paper.pdf': Buffer.from('%PDF-1.7\n\0'),
       'node_modules/m/index.js': '',
+      'v1.zip/a.md': '',
       '.env': 'A=1\n',
       'mixed.md': 'one\r\n\r\ntwo\n\nthree\r\n',
       'asset/broken.png': 'not a picture',

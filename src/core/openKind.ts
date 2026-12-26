@@ -1,5 +1,6 @@
 // Which files may be opened with the OS's default app. A press on a button must never start a program: what is not
-// known to be harmless is only shown in its folder. The main process decides with this, on the file itself (after
+// known to be harmless is only shown in its folder (.html, .svg and .xml too: their default app is mostly a browser,
+// and it runs the scripts in them). The main process decides with this, on the file itself (after
 // symlinks); the page uses it only to say the right thing on its buttons.
 import { fileKind } from './paths.ts';
 
@@ -9,7 +10,7 @@ const OPENED = new Set([
   'ico', 'tif', 'tiff', 'heic',
   'mp3', 'wav', 'ogg', 'flac', 'm4a', 'mp4', 'mov', 'webm', 'mkv', 'avi',
   'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp',
-  'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'yaml', 'yml', 'toml', 'xml', 'log',
+  'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'yaml', 'yml', 'toml', 'log',
   'zip', 'konai',
 ]);
 
@@ -17,7 +18,7 @@ const OPENED = new Set([
 export function openKind(name: string): 'open' | 'reveal' {
   // Nothing after the last dot (`a.txt.`), or a space there, is no extension of the list.
   const extension = /\.([^.]*)$/.exec(name)?.[1].toLowerCase();
-  // The default app for an SVG is a browser, and it runs the scripts in it.
+  // A picture to fileKind, but see above.
   if (extension === undefined || extension === 'svg') return 'reveal';
   return OPENED.has(extension) || fileKind(name) === 'image' ? 'open' : 'reveal';
 }
