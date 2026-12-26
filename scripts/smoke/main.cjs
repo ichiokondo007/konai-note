@@ -667,6 +667,8 @@ app.whenReady().then(async () => {
   check('the page starts', up, problems.join(' | '));
   if (up) await run((name, ...args) => js(`window.__konaiNoteDebug.${name}(...${JSON.stringify(args)})`), js, wc, logged);
   check('the page has no errors or warnings', problems.length === 0, problems.join(' | '));
+  // The runner fails a run without this line: it ended before all was checked.
+  console.log(`done ${step} ${process.env.KONAI_NOTE_RUN}`);
   app.exit(failures ? 1 : 0);
 }).catch((err) => {
   // A check that throws must fail the run, not leave it to time out.

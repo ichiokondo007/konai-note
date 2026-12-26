@@ -1,5 +1,5 @@
 // Runs the smoke steps against one throwaway profile. KONAI_NOTE_STEPS picks some of them (all by default);
-// KONAI_NOTE_SHOTS=<folder> saves pictures of the window there.
+// KONAI_NOTE_SHOTS=<folder> saves pictures of the window there. KONAI_NOTE_TIMEOUT_MS is how long one start may take.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -74,9 +74,18 @@ const STEPS = {
   files: () => [[project('files', { 'docs/api.md': '# API\n', 'deep/inner/old.md': '', 'slow/a.md': '', 'top.md': NOTE })]],
 };
 
+const TIMEOUT_MS = Number(process.env.KONAI_NOTE_TIMEOUT_MS) || 300000;
+
 /** The Electron that is running. */
 let child = null;
 let stopped = false;
+
+/** Ends the app; by force when it does not go by itself (its main process may hang). */
+function endApp() {
+  const app = child;
+  app?.kill();
+  setTimeout(() => app?.kill('SIGKILL'), 5000).unref();
+}
 
 /** Resolves when the app has ended. */
 function run(step, index, args) {
@@ -91,24 +100,29 @@ function run(step, index, args) {
       ...(process.platform === 'win32' && !process.env.CI ? { KONAI_NOTE_TRASH: join(temp, 'trash') } : {}),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 300000,
   });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    endApp();
+  }, TIMEOUT_MS);
   let out = '';
   let err = '';
   child.stdout.setEncoding('utf8').on('data', (text) => { out += text; });
   child.stderr.setEncoding('utf8').on('data', (text) => { err += text; });
   return new Promise((resolve) => {
     const ended = (status, signal, error) => {
+      clearTimeout(timer);
       if (stopped) return resolve();
-      // A killed Electron exits 0: a step that ran out of time must still fail.
-      if (error || signal) {
-        console.log(`FAIL ${step} step did not finish — ${error?.message ?? signal}`);
+      const all = out.split(/\r?\n/);
+      const lines = all.filter((l) => /^(ok|FAIL) /.test(l));
+      if (lines.length > 0) console.log(lines.join('\n'));
+      // The exit status does not tell: an Electron that is asked to end exits 0, wherever it was.
+      if (timedOut) {
+        console.log(`FAIL ${step} ran out of time — ${TIMEOUT_MS} ms`);
         failed = true;
-      }
-      const lines = out.split('\n').filter((l) => /^(ok|FAIL) /.test(l));
-      console.log(lines.join('\n'));
-      if (lines.length === 0) {
-        console.log(`FAIL ${step} reported nothing — ${err.trim().slice(-500)}`);
+      } else if (!all.includes(`done ${step} ${index}`)) {
+        console.log(`FAIL ${step} did not reach its end — ${error?.message ?? signal ?? `exit ${status}`} ${err.trim().slice(-500)}`);
         failed = true;
       }
       if (status !== 0) failed = true;
@@ -123,7 +137,7 @@ function run(step, index, args) {
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     stopped = true;
-    child?.kill();
+    endApp();
   });
 }
 
