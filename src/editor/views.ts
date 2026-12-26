@@ -1,0 +1,271 @@
+// The panes of a note, and going from one view to another: the preview, the source, or both side by side. The file
+// and the saving are not known here (note.ts): what goes in and out is the content, which is the file's text without
+// its byte order mark, and with LF.
+import type { View } from '../core/api.ts';
+import type { Key } from '../core/i18n.ts';
+import { crepeLabelsJa } from '../core/labels.ts';
+import { splitFrontMatter } from '../core/text.ts';
+import { followWait } from '../core/view.ts';
+import { createFindBar } from './findBar.ts';
+import { createPane, type EditorPane } from './preview.ts';
+import { createSource, scrollRatio, scrollTo, type SourcePane } from './source.ts';
+
+export interface Views {
+  /** All panes are in it, and nothing else. */
+  readonly root: HTMLElement;
+  readonly view: View;
+  /** The one that is typed in. */
+  readonly pane: EditorPane | SourcePane;
+  /** What is in that pane: to the letter what was shown last, as long as nothing is edited. */
+  content(): string;
+  /** How long the page was stopped the last time the content had to be made (ms). */
+  readonly cost: number;
+  /**
+   * Shows content in a view. Making a preview takes time, and the old pane takes what is typed until it is there;
+   * then `still` says whether it is still to be shown. When not, all stays as it was, and false is given.
+   */
+  show(view: View, content: string, still: () => boolean): Promise<boolean>;
+  /** Opens the search of the view. */
+  find(): void;
+  destroy(): Promise<void>;
+}
+
+export interface ViewsHost {
+  say(key: Key): string;
+  /** Something was typed. */
+  onChange(): void;
+  /** Whether a conversion of Japanese input is going on. */
+  composing(): boolean;
+}
+
+interface Preview {
+  pane: EditorPane;
+  /** The content it was made of. */
+  content: string;
+  /** The Markdown the pane gave for it, before anything was typed. '' side by side, where it is not asked. */
+  first: string;
+  /** Not in the pane: it stands before its Markdown. */
+  frontMatter: string;
+  /** Takes it out of `loading`, where it was made out of sight. */
+  uncover(): void;
+  takeDown(): Promise<void>;
+}
+
+export async function createViews(host: HTMLElement, first: { view: View; content: string }, on: ViewsHost): Promise<Views> {
+  const root = document.createElement('div');
+  root.className = 'note-views';
+  const scroller = document.createElement('div');
+  scroller.className = 'note-scroll';
+  root.append(scroller);
+  // The find bar lies over the panes, but is not in root: a conversion in it is none in the note.
+  const body = document.createElement('div');
+  body.className = 'note-body';
+  body.append(root);
+  host.append(body);
+  const findBar = createFindBar(body, scroller, () => preview?.pane.root ?? null, on.say);
+
+  let view = first.view;
+  /** null when the view has none; side by side, until the first one is made. */
+  let preview: Preview | null = null;
+  let source: SourcePane | null = null;
+  /** The content, until something is typed. */
+  let made: string | null = null;
+  let cost = 0;
+  let gone = false;
+
+  async function makePreview(content: string): Promise<Preview> {
+    const { frontMatter, body } = splitFrontMatter(content);
+    const loading = document.createElement('div');
+    loading.className = 'loading';
+    scroller.append(loading);
+    try {
+      const pane = await createPane(loading, body, { labels: crepeLabelsJa });
+      return {
+        pane, content, frontMatter, first: '',
+        uncover: () => { loading.className = ''; },
+        // An editor that cannot be taken down must not keep what comes next from being shown.
+        takeDown: async () => {
+          loading.className = 'loading';
+          await pane.destroy().catch((cause: unknown) => console.error(cause));
+          loading.remove();
+        },
+      };
+    } catch (cause) {
+      loading.remove();
+      throw cause;
+    }
+  }
+
+  function changed(): void {
+    made = null;
+    on.onChange();
+  }
+
+  /** Makes what `make` gives, and notes how long the page was stopped by it. */
+  function timed(make: () => string): string {
+    const start = performance.now();
+    const text = make();
+    cost = performance.now() - start;
+    return text;
+  }
+
+  function content(): string {
+    made ??= timed(() => {
+      if (source) return source.getText();
+      const { pane, frontMatter, first, content: loaded } = preview!;
+      const now = pane.getMarkdown();
+      return now === first ? loaded : frontMatter + now;
+    });
+    return made;
+  }
+
+  /** Puts it on the screen in the place of the one that is there. */
+  function place(next: Preview): void {
+    const old = preview;
+    preview = next;
+    next.uncover();
+    void old?.takeDown();
+  }
+
+  function dropPreview(): void {
+    void preview?.takeDown();
+    preview = null;
+  }
+
+  // --- Side by side: the right follows the left ---
+  let timer = 0;
+  let following = false;
+  /** How long the last preview took to make. */
+  let took = 0;
+
+  function followSoon(): void {
+    clearTimeout(timer);
+    timer = window.setTimeout(() => void follow(), followWait(took));
+  }
+
+  async function follow(): Promise<void> {
+    // One at a time: when it is there, it is seen whether there is something newer.
+    if (following || view !== 'split') return;
+    // What is being converted is not the text yet, and must not wait for the preview.
+    if (on.composing()) return followSoon();
+    const shown = content();
+    const start = performance.now();
+    following = true;
+    try {
+      const next = await makePreview(shown);
+      took = performance.now() - start;
+      if (gone || view !== 'split') return void next.takeDown();
+      next.pane.setReadonly(true);
+      const { scrollTop } = scroller;
+      place(next);
+      scroller.scrollTop = scrollTop;
+      followScroll();
+    } catch (cause) {
+      // The one before stays.
+      console.error(cause);
+    } finally {
+      following = false;
+    }
+    if (!gone && view === 'split' && content() !== shown) followSoon();
+  }
+
+  function followScroll(): void {
+    const ratio = source && scrollRatio(source.scroller);
+    if (view === 'split' && ratio !== null) scrollTo(scroller, ratio);
+  }
+
+  // --- Going to a view ---
+  function makeSource(text: string): SourcePane {
+    const pane = createSource(root, text, on.say);
+    // The left one.
+    root.prepend(pane.root);
+    pane.onChange(() => {
+      changed();
+      if (view === 'split') followSoon();
+    });
+    pane.onScroll(followScroll);
+    return pane;
+  }
+
+  function dropSource(): void {
+    source?.destroy();
+    source = null;
+  }
+
+  async function show(next: View, text: string, still: () => boolean): Promise<boolean> {
+    if (next === 'preview') {
+      const coming = await makePreview(text);
+      if (!still()) {
+        await coming.takeDown();
+        return false;
+      }
+      const { pane } = coming;
+      coming.first = timed(() => pane.getMarkdown());
+      pane.onChange(() => { if (preview?.pane === pane) changed(); });
+      if (view === 'preview' && preview) {
+        // Another text in the same view: as near to the old place as can be.
+        const { scrollTop } = scroller;
+        const hadFocus = preview.pane.root.contains(document.activeElement);
+        pane.setCursor(preview.pane.cursor());
+        place(coming);
+        if (hadFocus) pane.focus();
+        scroller.scrollTop = scrollTop;
+      } else {
+        const ratio = source && scrollRatio(source.scroller);
+        place(coming);
+        dropSource();
+        setView('preview');
+        if (ratio !== null) scrollTo(scroller, ratio);
+        // What is typed next goes in where the person looks.
+        if (scroller.scrollTop > 0) pane.setCursorAtHeight(scroller.getBoundingClientRect().top + 40);
+      }
+      made = text;
+      return true;
+    }
+    const ratio = source ? null : scrollRatio(scroller);
+    if (!source || next === 'source') dropPreview();
+    setView(next);
+    if (source) source.setText(text);
+    else {
+      findBar.close();
+      cost = 0;
+      source = makeSource(text);
+      if (ratio) {
+        scrollTo(source.scroller, ratio);
+        source.setCursorInSight();
+      }
+    }
+    made = text;
+    if (next === 'split') void follow();
+    return true;
+  }
+
+  function setView(next: View): void {
+    view = next;
+    // Which panes are seen is in the CSS.
+    root.dataset.view = next;
+  }
+
+  setView(first.view);
+  await show(first.view, first.content, () => true);
+
+  return {
+    root,
+    get view() { return view; },
+    get pane() { return source ?? preview!.pane; },
+    content,
+    get cost() { return cost; },
+    show,
+    find: () => {
+      if (source) source.openSearch();
+      else findBar.open();
+    },
+    destroy: async () => {
+      gone = true;
+      clearTimeout(timer);
+      findBar.close();
+      dropSource();
+      await preview?.takeDown();
+    },
+  };
+}

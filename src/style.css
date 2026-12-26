@@ -40,7 +40,41 @@ html, body {
 
 /* A note: a question about it, and under that what scrolls */
 .host.note { display: flex; flex-direction: column; }
-.note-scroll { flex: 1; min-height: 0; position: relative; overflow: auto; }
+/* The panes; which of them are seen is by the view. The find bar lies over them. */
+.note-body { flex: 1; min-height: 0; position: relative; }
+.note-views { height: 100%; position: relative; display: flex; }
+.note-scroll { flex: 1 1 0; min-width: 0; position: relative; overflow: auto; }
+/* Not display: none, so that a preview made there has its width. */
+[data-view="source"] > .note-scroll { position: absolute; inset: 0; visibility: hidden; }
+[data-view="split"] > .note-scroll { border-left: 1px solid var(--line); }
+[data-view="split"] .milkdown .ProseMirror { padding: 24px 28px; }
+/* Beside the first line of the source. The first element may be the cursor that Crepe draws. */
+[data-view="split"] .milkdown .ProseMirror > :is(:first-child, .prosemirror-virtual-cursor:first-child + *) { margin-top: 0; }
+.source { flex: 1 1 0; min-width: 0; }
+.source .cm-editor { height: 100%; }
+.source .cm-editor.cm-focused { outline: none; }
+.source .cm-scroller { font: 14px/1.7 ui-monospace, Consolas, "Noto Sans Mono CJK JP", monospace; }
+.source .cm-content { padding: 24px 0; }
+.source .cm-line { padding: 0 28px; }
+/* CodeMirror underlines headings, and the first row of a table with them. */
+.source .cm-line span { text-decoration: none; }
+.source .cm-panels { color: inherit; background: var(--side); border-color: var(--line); user-select: none; }
+
+.source .cm-panel.cm-search { padding: 6px 30px 6px 10px; font: inherit; }
+.source .cm-panel.cm-search label { font-size: inherit; }
+.source .cm-panel.cm-search .cm-textfield { box-sizing: border-box; width: 190px; height: 26px; padding: 0 8px; font: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; outline: none; }
+.source .cm-panel.cm-search .cm-textfield:focus { border-color: var(--accent); }
+.source .cm-panel.cm-search .cm-button { height: 26px; padding: 0 10px; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
+.source .cm-panel.cm-search .cm-button:hover { background: var(--hover); }
+.source .cm-panel.cm-search [name="close"] { top: 4px; width: 24px; height: 24px; font-size: 18px; cursor: pointer; }
+
+.find-bar { position: absolute; z-index: 5; top: 0; right: 18px; display: flex; align-items: center; gap: 2px; padding: 5px; border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); user-select: none; }
+.find-bar input { box-sizing: border-box; width: 190px; height: 26px; padding: 0 8px; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; outline: none; }
+.find-bar input:focus { border-color: var(--accent); }
+.find-bar .count { min-width: 58px; padding: 0 6px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.find-bar button { width: 26px; height: 26px; padding: 0; }
+::highlight(find) { color: var(--ink); background-color: #fde68a; }
+::highlight(find-current) { color: var(--ink); background-color: #fb923c; }
 .note-scroll > .loading { position: absolute; inset: 0 0 auto; height: 0; overflow: hidden; visibility: hidden; }
 .bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 6px 14px; border-bottom: 1px solid #ecd9a0; background: #fdf6e0; user-select: none; }
 .bar span { flex: 1 1 auto; }
@@ -48,7 +82,7 @@ html, body {
 .bar button:hover { background: var(--hover); }
 .bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.project, .toggle-side, .menu button, .notice button {
+.project, .toggle-side, .views button, .find-bar button, .menu button, .notice button {
   font: inherit;
   color: inherit;
   background: transparent;
@@ -56,8 +90,8 @@ html, body {
   border-radius: 6px;
   cursor: pointer;
 }
-:is(.project, .toggle-side, .menu button, .notice button):hover { background: var(--hover); }
-:is(.project, .toggle-side, .menu button, .notice button, .tree):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:is(.project, .toggle-side, .views button:enabled, .find-bar button, .menu button, .notice button):hover { background: var(--hover); }
+:is(.project, .toggle-side, .views button, .find-bar button, .menu button, .notice button, .tree):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .project { max-width: 100%; height: 26px; padding: 0 8px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project::after { content: ' ▾'; color: var(--muted); }
@@ -68,6 +102,12 @@ html, body {
 .context-menu .key { color: var(--muted); }
 
 .file-name { flex: 1; min-width: 0; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.view-notice { flex: 0 1 auto; min-width: 0; padding: 0 8px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.views { flex: none; display: flex; gap: 2px; }
+.views[hidden] { display: none; }
+.views button { height: 26px; padding: 0 9px; color: var(--muted); }
+.views button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.views button:disabled { opacity: 0.45; cursor: default; }
 .toggle-side { flex: none; width: 28px; height: 26px; display: grid; place-items: center; }
 .toggle-side::before { content: ''; box-sizing: border-box; width: 16px; height: 13px; border: 1.5px solid; border-left-width: 5px; border-radius: 3px; }
 

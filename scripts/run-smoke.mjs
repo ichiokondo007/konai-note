@@ -1,7 +1,7 @@
 // Runs the smoke steps against one throwaway profile. KONAI_NOTE_STEPS picks some of them (all by default);
 // KONAI_NOTE_SHOTS=<folder> saves pictures of the window there. KONAI_NOTE_TIMEOUT_MS is how long one start may take.
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -91,6 +91,24 @@ const STEPS = {
   outside: () => {
     const lines = Array.from({ length: 80 }, (_, i) => `${i + 1} 行目`).join('\n\n');
     return [[project('outside', { 'docs/api.md': '# API\n', 'README.md': NOTE, 'long.md': `${lines}\n`, 'gone/a.md': '# G\n' })]];
+  },
+  view: () => {
+    const fixtures = 'tests/fixtures/roundtrip';
+    const lines = (n, line) => Array.from({ length: n }, (_, i) => line(i + 1));
+    return [[project('view', {
+      ...Object.fromEntries(readdirSync(fixtures).map((name) => [`same/${name}`, readFileSync(join(fixtures, name))])),
+      'same/mixed.md': 'one\r\n\r\ntwo\n\nthree\r\n',
+      'same/windows.md': '\uFEFF---\r\ntitle: a\r\n---\r\n# 見出し\r\n\r\n本文\r\n',
+      'same/return.md': 'one\rtwo\n\nthree\n',
+      'README.md': NOTE,
+      'windows.md': '\uFEFF---\r\ntitle: a\r\n---\r\n# 見出し\r\n\r\n本文\r\n',
+      'return.md': 'one\rtwo\n\nthree\n',
+      'long.md': `${lines(80, (i) => `${i} 行目`).join('\n\n')}\n`,
+      // 6 in the text, one of them half bold, and 300 in code, most of it far below what is drawn.
+      'find.md': `# API\n\nthe api, **A**PI and\\\napi\n\n| api | b |\n| --- | --- |\n| x | Api |\n\n\`\`\`ts\n${lines(300, (i) => `api(${i});`).join('\n')}\n\`\`\`\n`,
+      'large.md': `# 大きいノート\n\n${lines(8000, (i) => `${i} 番目の段落です。少し長く書く。`).join('\n\n')}\n`,
+      'huge.md': `# とても大きいノート\n\n${lines(24000, (i) => `${i} 番目の段落です。少し長く書く。`).join('\n\n')}\n`,
+    })]];
   },
 };
 

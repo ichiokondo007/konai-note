@@ -1,4 +1,5 @@
 // window.__konaiNoteDebug: what the smoke test drives. It is in the product too, and does nothing until it is called.
+import { EditorView as SourceView } from '@codemirror/view';
 import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import type { View } from '../core/api.ts';
@@ -6,6 +7,7 @@ import type { Bar } from '../core/saving.ts';
 import { crepeLabelsJa } from '../core/labels.ts';
 import type { BarAction } from './note.ts';
 import { createPane, viewOf, type EditorPane } from './preview.ts';
+import type { SourcePane } from './source.ts';
 import type { TreeAction } from './tree.ts';
 
 /** What the shell gives: it knows what is open. */
@@ -17,8 +19,15 @@ export interface ShellDebug {
    * in the input and entered. Gives the reason shown when it was not done, or null.
    */
   treeAction(action: TreeAction, path: string, name?: string): Promise<string | null>;
-  /** Types at the end of the open note, in a paragraph of its own when the last block is something else. */
+  /**
+   * Types at the end of the open note: in the source right there, in the preview in a paragraph of its own when the
+   * last block is something else.
+   */
   type(text: string): Promise<void>;
+  /** What the buttons for the views do. */
+  setView(view: View): Promise<void>;
+  /** Types query in the find bar of the preview, and gives the number of matches it says. */
+  find(query: string): Promise<number>;
   /** Which bar is over the open note. */
   bar(): Bar | null;
   /** What the bar's buttons do. */
@@ -72,12 +81,27 @@ function type(view: EditorView, text: string): void {
   if (!view.someProp('handleTextInput', (handle) => handle(view, from, to, text, insert))) view.dispatch(insert());
 }
 
-export function typeAtEnd(pane: EditorPane, text: string): void {
+export function typeAtEnd(pane: EditorPane | SourcePane, text: string): void {
+  if ('getText' in pane) {
+    const source = SourceView.findFromDOM(pane.root)!;
+    const end = source.state.doc.length;
+    source.dispatch({ changes: { from: end, insert: text }, selection: { anchor: end + text.length }, scrollIntoView: true, userEvent: 'input.type' });
+    return;
+  }
   const view = viewOf(pane);
   const { doc, schema } = view.state;
   if (doc.lastChild?.type.name !== 'paragraph') view.dispatch(view.state.tr.insert(doc.content.size, schema.nodes.paragraph.create()));
   view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
   type(view, text);
+}
+
+export function findIn(app: HTMLElement, query: string): number {
+  const bar = app.querySelector('.find-bar');
+  if (!bar) throw new Error('no find bar is open');
+  const input = bar.querySelector('input')!;
+  input.value = query;
+  input.dispatchEvent(new Event('input'));
+  return Number(bar.querySelector('.count')!.textContent.split(' / ')[1] ?? 0);
 }
 
 export function installDebug(shell: ShellDebug): void {

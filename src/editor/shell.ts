@@ -1,11 +1,12 @@
 // The window's frame: the file list on the left, what is opened on the right, a bar under both. One thing is
 // shown on the right at a time.
-import type { Opened } from '../core/api.ts';
+import type { Opened, View } from '../core/api.ts';
 import { langOf, t, type Key } from '../core/i18n.ts';
 import { basename, fileKind, isWithin } from '../core/paths.ts';
 import type { SaveState } from '../core/saving.ts';
-import { installDebug, typeAtEnd } from './debug.ts';
-import { openNote, type Note } from './note.ts';
+import { nextView } from '../core/view.ts';
+import { findIn, installDebug, typeAtEnd } from './debug.ts';
+import { openNote, type Note, type ViewState } from './note.ts';
 import { osActions } from './osActions.ts';
 import { createTree, type Tree } from './tree.ts';
 import { noticeView, pictureView, textView } from './viewers.ts';
@@ -16,6 +17,8 @@ const NOTHING: Shown = { file: null, kind: 'none', note: null };
 
 /** What the bottom bar says of a note. */
 const STATE_TEXTS: Record<SaveState, Key> = { saved: 'saved', saving: 'saving', unsaved: 'unsaved', failed: 'saveFailed' };
+/** The buttons for the views, in their order. */
+const VIEWS: [View, Key][] = [['preview', 'viewPreview'], ['source', 'viewSource'], ['split', 'viewSplit']];
 /** What it says when something about the note did not work. */
 const NOTE_MESSAGES: Key[] = ['noteNotClosed', 'answerFirst', 'outsideFailed'];
 
@@ -57,8 +60,20 @@ export async function startShell(app: HTMLElement): Promise<void> {
   toggle.title = say('toggleSide');
   toggle.setAttribute('aria-label', say('toggleSide'));
   toggle.addEventListener('click', toggleSide);
+  // Why the note is not in the view the person had last.
+  const viewNotice = element('span', 'view-notice');
+  const viewButtons = VIEWS.map(([view, key]) => {
+    const button = element('button', '');
+    button.textContent = say(key);
+    button.addEventListener('click', () => void chooseView(view));
+    return button;
+  });
+  const views = element('div', 'views', ...viewButtons);
+  views.setAttribute('role', 'group');
+  views.setAttribute('aria-label', say('views'));
+  views.hidden = true;
   const content = element('div', 'content');
-  const main = element('main', 'main', element('div', 'main-top', fileName, toggle), content);
+  const main = element('main', 'main', element('div', 'main-top', fileName, viewNotice, views, toggle), content);
   // TODO(Task 9): the path after the state of saving, the settings on the right.
   const saveState = element('span', 'save-state');
   const message = element('span', 'message');
@@ -130,7 +145,49 @@ export async function startShell(app: HTMLElement): Promise<void> {
     shown = NOTHING;
     fileName.textContent = '';
     saveState.textContent = '';
+    showViews(null);
     content.replaceChildren();
+  }
+
+  // --- The views of a note ---
+  /** The one the person chose last: the next note opens in it, unless it is large. TODO(Task 9): in the settings. */
+  let wantedView: View = 'preview';
+  /** The one that was asked for and is not there yet. */
+  let comingView: View | null = null;
+
+  /** null: no note is open. */
+  function showViews(state: ViewState | null): void {
+    views.hidden = !state;
+    viewNotice.textContent = state?.forced ? say('openedAsSource') : '';
+    viewNotice.title = viewNotice.textContent;
+    if (!state) return;
+    for (const [i, [view]] of VIEWS.entries()) {
+      const button = viewButtons[i]!;
+      const barred = view !== 'source' && !state.canPreview;
+      button.setAttribute('aria-pressed', String(view === state.view));
+      button.disabled = barred;
+      button.title = barred ? say('sourceOnly') : '';
+    }
+  }
+
+  async function chooseView(view: View): Promise<void> {
+    const { note } = shown;
+    if (!note) return;
+    comingView = view;
+    try {
+      await note.setView(view);
+      // Not when the note is too large for it.
+      if (note.view === view) wantedView = view;
+      if (shown.note === note && comingView === view) note.focus();
+    } catch (cause) {
+      tell('viewFailed', cause);
+    } finally {
+      if (comingView === view) comingView = null;
+    }
+  }
+
+  function chooseNextView(): void {
+    if (shown.note) void chooseView(nextView(comingView ?? shown.note.view));
   }
 
   async function show(path: string, keyboard: 'follows' | 'stays' = 'follows'): Promise<void> {
@@ -183,7 +240,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   }
 
   async function openShownNote(host: HTMLElement, path: string, text: string): Promise<Note> {
-    const note = await openNote(host, path, text, {
+    const note = await openNote(host, path, text, wantedView, {
       say,
       onState: (state) => {
         saveState.textContent = say(STATE_TEXTS[state]);
@@ -192,6 +249,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
         const over = NOTE_MESSAGES.some((key) => message.textContent === say(key));
         if (state === 'saved' && over) message.textContent = '';
       },
+      onView: showViews,
       onOutsideFailed: (cause) => tell('outsideFailed', cause),
       onUnreadable: () => void inTurn('failed', async () => {
         if (shown.note !== note) return;
@@ -307,6 +365,9 @@ export async function startShell(app: HTMLElement): Promise<void> {
     const run = !mod || e.altKey ? null
       : key === 'l' && e.shiftKey ? toggleSide
       : key === 's' && !e.shiftKey ? save
+      : key === 'f' && !e.shiftKey ? find
+      // Shift or not: on some keyboards the letter needs it.
+      : key === '/' ? chooseNextView
       : null;
     if (!run) return;
     // Whatever has the focus does not get it as well.
@@ -317,6 +378,10 @@ export async function startShell(app: HTMLElement): Promise<void> {
 
   function save(): void {
     void shown.note?.save();
+  }
+
+  function find(): void {
+    shown.note?.find();
   }
 
   /** In the note, but in an ordinary input (a link's address, a picture's caption) on what was typed there. */
@@ -332,10 +397,18 @@ export async function startShell(app: HTMLElement): Promise<void> {
       case 'save': save(); break;
       case 'undo':
       case 'redo': stepHistory(action); break;
+      case 'find': find(); break;
       case 'toggleSide': toggleSide(); break;
+      case 'preview':
+      case 'source':
+      case 'split': void chooseView(action); break;
+      case 'nextView': chooseNextView(); break;
       default: action satisfies never;
     }
   });
+
+  // Another window may be about to read the file.
+  window.addEventListener('blur', () => void shown.note?.pause());
 
   api.onChanged((paths) => {
     const { note } = shown;
@@ -368,13 +441,18 @@ export async function startShell(app: HTMLElement): Promise<void> {
       return tree.act(action, path, name);
     },
     type: async (text) => typeAtEnd(openedNote().pane, text),
+    setView: chooseView,
+    find: async (query) => {
+      openedNote().find();
+      return findIn(app, query);
+    },
     bar: () => shown.note?.bar ?? null,
     barAction: (which) => openedNote().answer(which),
     state: () => ({
       file: shown.file,
       kind: shown.kind,
       dirty: shown.note?.dirty ?? false,
-      view: 'preview',
+      view: shown.note?.view ?? 'preview',
       text: shown.note?.text() ?? null,
       tree: [...app.querySelectorAll<HTMLElement>('.tree [data-path]')].map((row) => row.dataset.path!),
     }),

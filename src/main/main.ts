@@ -187,11 +187,20 @@ function buildMenu(lang: Lang): Menu {
         role('menuCopy', 'copy'),
         role('menuPaste', 'paste'),
         role('menuSelectAll', 'selectAll'),
+        { type: 'separator' },
+        { label: t(lang, 'find'), ...shown('CmdOrCtrl+F'), click: ask('find') },
       ],
     },
     {
       label: t(lang, 'menuView'),
-      submenu: [{ label: t(lang, 'toggleSide'), ...shown('CmdOrCtrl+Shift+L'), click: ask('toggleSide') }],
+      submenu: [
+        { label: t(lang, 'viewPreview'), click: ask('preview') },
+        { label: t(lang, 'viewSource'), click: ask('source') },
+        { label: t(lang, 'viewSplit'), click: ask('split') },
+        { label: t(lang, 'nextView'), ...shown('CmdOrCtrl+/'), click: ask('nextView') },
+        { type: 'separator' },
+        { label: t(lang, 'toggleSide'), ...shown('CmdOrCtrl+Shift+L'), click: ask('toggleSide') },
+      ],
     },
     {
       label: t(lang, 'menuHelp'),

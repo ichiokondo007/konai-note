@@ -13,7 +13,7 @@ export type FileContent =
 export type View = 'preview' | 'source' | 'split';
 
 /** What the menu bar asks of the page. */
-export const MENU_ACTIONS = ['openFolder', 'save', 'undo', 'redo', 'toggleSide'] as const;
+export const MENU_ACTIONS = ['openFolder', 'save', 'undo', 'redo', 'find', 'toggleSide', 'preview', 'source', 'split', 'nextView'] as const;
 export type MenuAction = (typeof MENU_ACTIONS)[number];
 
 export function isMenuAction(v: unknown): v is MenuAction {

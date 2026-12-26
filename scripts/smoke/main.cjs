@@ -4,6 +4,7 @@
 //   KONAI_NOTE_STEP=files      new note, new folder, rename and delete in the file list
 //   KONAI_NOTE_STEP=save       saving by itself and with Ctrl+S, and before the note or the window goes away
 //   KONAI_NOTE_STEP=outside    changes made outside the app: the note and the file list follow them
+//   KONAI_NOTE_STEP=view       the three views of a note, and find in the note
 // KONAI_NOTE_SHOTS=<folder> also saves pictures of the window there, to look at.
 // KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
 // KONAI_NOTE_RUN is which start of the step this is (from 0); scripts/run-smoke.mjs has the files and arguments of each.
@@ -1142,6 +1143,255 @@ async function outside(debug, js, wc, logged) {
   await expectSoon('outside:folder:followed', tree, ['api.md', 'more.md']);
 }
 
+async function view(debug, js, wc) {
+  const { dir, disk, put, stamp, type, bar, text, dirty, status } = noteTools('view', debug, js);
+  const viewNow = async () => (await debug('state')).view;
+  const RIGHT = '.content .note-scroll .ProseMirror';
+  const right = () => js(`document.querySelector('${RIGHT}')?.textContent ?? null`);
+  const pressed = () => js(`[...document.querySelectorAll('.views button')].map((b) => [b.textContent, b.getAttribute('aria-pressed'), b.disabled])`);
+  const notice = () => js(`document.querySelector('.view-notice').textContent`);
+  const composition = (kind) => js(`document.querySelector('.content .source .cm-content').dispatchEvent(new CompositionEvent(${JSON.stringify(kind)}, { bubbles: true, data: '' }))`);
+  const tell = (file) => wc.send('changed', [file]);
+  const keys = async (...names) => {
+    for (const name of names) {
+      const parts = name.split('+');
+      const key = parts.pop();
+      wc.sendInputEvent({ type: 'keyDown', keyCode: key, modifiers: parts });
+      if (key === 'Enter') wc.sendInputEvent({ type: 'char', keyCode: '\r', modifiers: parts });
+      wc.sendInputEvent({ type: 'keyUp', keyCode: key, modifiers: parts });
+      await sleep(50);
+    }
+  };
+
+  // --- Going round the views changes nothing ---
+  for (const name of fs.readdirSync(path.join(dir, 'same')).sort()) {
+    const file = `same/${name}`;
+    const [whole, before] = [disk(file), stamp(file)];
+    await debug('open', file);
+    const seen = [];
+    for (const next of ['source', 'split', 'preview']) {
+      await debug('setView', next);
+      if (next === 'split') await until(right, (t) => t !== null);
+      const state = await debug('state');
+      seen.push(state.view, state.text === whole, state.dirty);
+    }
+    press(wc, 'S', ['control']);
+    await expectSoon(`view:same:${name}`, async () => [seen, await status(), disk(file) === whole, stamp(file) === before], [['source', true, false, 'split', true, false, 'preview', true, false], '保存済み', true, true]);
+  }
+
+  // --- The source is saved as it is typed ---
+  await debug('open', 'README.md');
+  const readme = disk('README.md');
+  await shot(wc, 'view-preview');
+  await debug('setView', 'source');
+  await expectSoon('view:source:panes', () => js(`[document.querySelectorAll('.content .source').length, document.querySelectorAll('.content .ProseMirror').length]`), [1, 0]);
+  await shot(wc, 'view-source');
+  await type('S');
+  await expectSoon('view:source:saved', async () => [disk('README.md'), await dirty()], [`${readme}S`, false]);
+  await debug('setView', 'preview');
+  await expectSoon('view:source:in-preview', async () => [(await right()).endsWith('S'), await text(), await dirty()], [true, `${readme}S`, false]);
+  // Typed in the preview, seen in the source.
+  await type('P');
+  await debug('setView', 'source');
+  await expectSoon('view:preview:in-source', async () => [(await text()).includes('SP'), disk('README.md') === await text()], [true, true]);
+
+  // --- Side by side ---
+  await debug('setView', 'split');
+  await until(right, Boolean);
+  await type('T');
+  await expectSoon('view:split:follows', async () => (await right()).includes('SPT'), true);
+  await expectSoon('view:split:right-readonly', () => js(`document.querySelector('${RIGHT}').getAttribute('contenteditable')`), 'false');
+  await expectSoon('view:split:saved', async () => [disk('README.md').includes('SPT'), await dirty()], [true, false]);
+  await shot(wc, 'view-split');
+  await composition('compositionstart');
+  await type('漢');
+  await sleep(1500);
+  check('view:composing:waits', !disk('README.md').includes('漢') && !(await right()).includes('漢') && await status() === '未保存', JSON.stringify([disk('README.md').slice(-20), (await right()).slice(-20), await status()]));
+  await composition('compositionend');
+  await expectSoon('view:composing:after', async () => [disk('README.md').includes('SPT漢'), (await right()).includes('SPT漢')], [true, true]);
+
+  // A conversion whose end never comes does not keep the view from changing.
+  await composition('compositionstart');
+  await type('字');
+  await debug('setView', 'preview');
+  await expectSoon('view:composing:switch', async () => [await viewNow(), (await text()).includes('漢字')], ['preview', true]);
+  await debug('setView', 'split');
+
+  await debug('open', 'long.md');
+  await expectSoon('view:kept-for-the-next', viewNow, 'split');
+  await until(right, Boolean);
+  const ratio = (selector) => js(`(() => { const e = document.querySelector('${selector}'); return e.scrollTop / (e.scrollHeight - e.clientHeight); })()`);
+  const LEFT = '.source .cm-scroller';
+  await js(`(() => { const e = document.querySelector('${LEFT}'); e.scrollTop = (e.scrollHeight - e.clientHeight) / 2; })()`);
+  // The left one finds out how tall its lines are as it goes: its place is a little off the middle.
+  await expectSoon('view:split:scroll', async () => { const [l, r] = [await ratio(LEFT), await ratio('.note-scroll')]; return [Math.abs(l - 0.5) < 0.1, Math.abs(l - r) < 0.02]; }, [true, true]);
+  // It moves the right by itself while it finds that out; when it is still, so is the right.
+  const place = () => js(`document.querySelector('${LEFT}').scrollTop`);
+  const left = await place();
+  await until(async () => {
+    await js(`document.querySelector('.note-scroll').scrollTop = 0; 0`);
+    await sleep(300);
+    return ratio('.note-scroll');
+  }, (r) => r === 0, 10);
+  check('view:split:scroll:one-way', await place() === left && await ratio('.note-scroll') === 0, `${left}, ${await place()}, ${await ratio('.note-scroll')}`);
+
+  // --- In another view, the same place is on the screen, and what is typed goes in there ---
+  await debug('setView', 'source');
+  const middle = [];
+  for (const [next, scroller, mark] of [['preview', '.note-scroll', '甲'], ['source', LEFT, '乙']]) {
+    await debug('setView', next);
+    middle.push(Math.abs(await ratio(scroller) - 0.5) < 0.1);
+    await wc.insertText(mark);
+    await until(text, (t) => t.includes(mark));
+    const line = Number(/(\d+) 行目/.exec((await text()).slice((await text()).indexOf(mark)))?.[1]);
+    middle.push(line > 25 && line < 50);
+  }
+  check('view:place', middle.every(Boolean), `${middle}, ${JSON.stringify((await text()).slice(200, 700))}`);
+
+  // --- What stands round the text, and single returns, are kept ---
+  await debug('setView', 'source');
+  await debug('open', 'windows.md');
+  await expectSoon('view:source:front-matter', () => js(`document.querySelector('.source .cm-line').textContent`), '---');
+  await type('X');
+  await expectSoon('view:source:bom-crlf', async () => [disk('windows.md'), await text() === disk('windows.md')], ['\uFEFF---\r\ntitle: a\r\n---\r\n# 見出し\r\n\r\n本文\r\nX', true]);
+  await js(`(() => { const data = new DataTransfer(); data.setData('text/plain', 'a\\r\\nb'); document.querySelector('.source .cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`);
+  await expectSoon('view:source:pasted-lines', () => disk('windows.md').endsWith('Xa\r\nb'), true);
+  await debug('open', 'return.md');
+  await type('X');
+  await expectSoon('view:source:single-return', () => disk('return.md'), 'one\rtwo\n\nthree\nX');
+
+  // --- Changed outside: the note follows, or asks ---
+  await debug('open', 'long.md');
+  const long = disk('long.md');
+  await js(`document.querySelector('.source .cm-content').focus()`);
+  await keys('control+Home', 'Down', 'Down', 'End');
+  await js(`document.querySelector('.source .cm-scroller').scrollTop = 900; 0`);
+  await sleep(200);
+  put('long.md', long.replace('80 行目', '80 行目（外）'));
+  tell('long.md');
+  await expectSoon('view:source:reload', async () => [(await text()).includes('（外）'), await dirty(), await bar(), await js(`document.querySelector('.source .cm-scroller').scrollTop`)], [true, false, null, 900]);
+  await wc.insertText('印');
+  await expectSoon('view:source:reload:cursor', () => disk('long.md'), long.replace('80 行目', '80 行目（外）').replace('2 行目', '2 行目印'));
+  await type('私');
+  put('long.md', '外\n');
+  tell('long.md');
+  await expectSoon('view:source:ask', bar, 'changed');
+  press(wc, 'S', ['control']);
+  await expectSoon('view:source:ctrl-s-keeps', async () => [await bar(), disk('long.md').endsWith('私')], [null, true]);
+  await debug('setView', 'split');
+  await type('も');
+  put('long.md', '外 2\n');
+  tell('long.md');
+  await expectSoon('view:split:ask', bar, 'changed');
+  await debug('barAction', 'reload');
+  await expectSoon('view:split:reload', async () => [await bar(), await text(), await dirty(), await right()], [null, '外 2\n', false, '外 2']);
+
+  // --- Saved at once when the window loses the focus; the wait grows with the cost ---
+  await debug('setView', 'preview');
+  await js(`(() => {
+    window.realTimeout = window.setTimeout;
+    window.waits = [];
+    window.setTimeout = (run, ms, ...args) => { if (ms >= 800) { waits.push(ms); return 0; } return realTimeout.call(window, run, ms, ...args); };
+  })()`);
+  await type('幕');
+  await expectSoon('view:wait:short', () => js(`waits.at(-1)`), 800);
+  await js(`window.dispatchEvent(new Event('blur'))`);
+  await expectSoon('view:blur', async () => [disk('long.md').includes('幕'), await dirty()], [true, false]);
+  await js(`(() => { window.realNow = performance.now; let more = 0; performance.now = () => realNow.call(performance) + (more += 150); })()`);
+  await type('遅');
+  await dirty();
+  await type('い');
+  await js(`(() => { performance.now = realNow; })()`);
+  await expectSoon('view:wait:long', () => js(`waits.at(-1)`), 2500);
+  press(wc, 'S', ['control']);
+  await expectSoon('view:wait:ctrl-s', () => disk('long.md').includes('遅い'), true);
+  await js(`(() => { window.setTimeout = realTimeout; })()`);
+
+  // --- The buttons, the key and the menu ---
+  await debug('open', 'README.md');
+  const [P, S, B] = ['プレビュー', 'ソース', '並べる'];
+  const buttons = (on, off = false) => [P, S, B].map((label) => [label, String(label === on), off && label !== S]);
+  await expectSoon('view:buttons', pressed, buttons(P));
+  await click(wc, '.views button:nth-child(2)');
+  await expectSoon('view:buttons:press', async () => [await viewNow(), await pressed(), await js(`document.activeElement.classList.contains('cm-content')`)], ['source', buttons(S), true]);
+  await keys('control+/', 'control+/');
+  await expectSoon('view:key', async () => [await viewNow(), await pressed()], ['preview', buttons(P)]);
+  menuItem(wc, '表示', B);
+  await expectSoon('view:menu', viewNow, 'split');
+  menuItem(wc, '表示', P);
+  await expectSoon('view:menu:preview', viewNow, 'preview');
+
+  // --- Find, in the preview ---
+  const find = () => js(`(() => { const b = document.querySelector('.find-bar'); return b && [b.querySelector('input').value, b.querySelector('.count').textContent, CSS.highlights.size, document.activeElement === b.querySelector('input')]; })()`);
+  await debug('open', 'find.md');
+  await js(`document.querySelector('.content .ProseMirror').focus()`);
+  await keys('control+F');
+  await expectSoon('view:find:open', find, ['', '', 0, true]);
+  await wc.insertText('api');
+  await expectSoon('view:find:typed', find, ['api', '1 / 306', 2, true]);
+  await shot(wc, 'view-find');
+  await keys('Enter');
+  await expectSoon('view:find:next', find, ['api', '2 / 306', 2, true]);
+  await keys('shift+Enter', 'shift+Enter');
+  await expectSoon('view:find:before', find, ['api', '306 / 306', 2, true]);
+  /** Whether the match that is shown as the current one is on the screen. */
+  const currentSeen = () => js(`(() => {
+    const [range] = CSS.highlights.get('find-current') ?? [];
+    if (!range) return null;
+    const [r, box] = [range.getBoundingClientRect(), document.querySelector('.note-scroll').getBoundingClientRect()];
+    return [range.toString().toLowerCase(), range.startContainer.parentElement.closest('.cm-line').textContent, r.height > 0 && r.top >= box.top && r.bottom <= box.bottom];
+  })()`);
+  await expectSoon('view:find:far', currentSeen, ['api', 'api(300);', true]);
+  await js(`document.querySelector('.find-bar input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }))`);
+  await sleep(200);
+  check('view:find:composing', (await find())[1] === '306 / 306', String(await find()));
+  await type('api');
+  await expectSoon('view:find:changed', async () => (await find())[1], '306 / 307');
+  await keys('Escape');
+  await expectSoon('view:find:closed', async () => [await find(), await js(`[CSS.highlights.size, document.activeElement === document.querySelector('.content .ProseMirror')]`)], [null, [0, true]]);
+  await debug('open', 'same/ai-doc.md');
+  const count = await debug('find', 'api');
+  check('view:find:debug', count > 0 && await js(`CSS.highlights.size > 0`), String(count));
+  await expectSoon('view:find:not-dirty', async () => [await dirty(), await text() === disk('same/ai-doc.md')], [false, true]);
+  // Under a question about the note, not over it.
+  await type('。');
+  put('same/ai-doc.md', '# 外\n');
+  await expectSoon('view:find:bar', async () => [await bar(), await js(`document.querySelector('.find-bar').getBoundingClientRect().top >= document.querySelector('.bar')?.getBoundingClientRect().bottom`)], ['changed', true]);
+  await debug('barAction', 'keep');
+  await expectSoon('view:find:bar:kept', bar, null);
+  // --- And in the source ---
+  await debug('setView', 'source');
+  await expectSoon('view:find:gone-with-the-view', async () => [await find(), await js(`CSS.highlights.size`)], [null, 0]);
+  menuItem(wc, '編集', '検索');
+  await expectSoon('view:find:source', () => js(`document.activeElement === document.querySelector('.source .cm-search [name=search]')`), true);
+  await wc.insertText('api');
+  // CodeMirror's input looks for a key.
+  await keys('Right');
+  await expectSoon('view:find:source:marked', () => js(`document.querySelectorAll('.source .cm-searchMatch').length > 0`), true);
+  await shot(wc, 'view-find-source');
+  await keys('Escape');
+  await expectSoon('view:find:source:closed', () => js(`[document.querySelector('.cm-search'), document.activeElement.classList.contains('cm-content')]`), [null, true]);
+  await debug('setView', 'preview');
+
+  // --- Large notes ---
+  await debug('open', 'large.md');
+  await expectSoon('view:large', async () => [await viewNow(), await pressed(), await notice()], ['source', buttons(S), '大きいノートなので、ソース表示で開きました']);
+  await shot(wc, 'view-large');
+  await type('大');
+  await expectSoon('view:large:saved', async () => [disk('large.md').endsWith('\n大'), await dirty()], [true, false]);
+  await debug('open', 'huge.md');
+  await expectSoon('view:huge', async () => [await viewNow(), await pressed(), await js(`document.querySelector('.views button').title`)], ['source', buttons(S, true), '1 MB を超えるノートは、ソース表示だけで開けます']);
+  await keys('control+/');
+  await debug('setView', 'split');
+  check('view:huge:stays', await viewNow() === 'source', await viewNow());
+  await debug('open', 'README.md');
+  await expectSoon('view:large:over', async () => [await viewNow(), await notice()], ['preview', '']);
+  // A small note that has become very large outside is not made into a preview.
+  put('README.md', disk('huge.md'));
+  tell('README.md');
+  await expectSoon('view:grown-outside', async () => [await viewNow(), await text() === disk('huge.md'), await pressed(), await notice()], ['source', true, buttons(S, true), '大きいノートなので、ソース表示で開きました']);
+}
+
 /** What each start of a step checks. */
 const steps = {
   roundtrip: [roundtrip],
@@ -1156,6 +1406,7 @@ const steps = {
     leavingUnsaved('hang', () => new Promise(() => {})),
   ],
   outside: [outside],
+  view: [view],
 };
 
 // The checks go on when the app would end.

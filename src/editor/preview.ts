@@ -19,6 +19,8 @@ export interface EditorPane {
   cursor(): number;
   /** Puts it there, or at the nearest place that can have it. */
   setCursor(at: number): void;
+  /** Puts it in the text that is at this height of the window; leaves it where it is when nothing is there. */
+  setCursorAtHeight(y: number): void;
   readonly root: HTMLElement;
   destroy(): Promise<void>;
 }
@@ -85,6 +87,11 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
     setCursor: (at) => {
       const { doc, tr } = view.state;
       view.dispatch(tr.setSelection(TextSelection.near(doc.resolve(Math.min(at, doc.content.size)))));
+    },
+    setCursorAtHeight: (y) => {
+      const left = view.dom.getBoundingClientRect().left + parseFloat(getComputedStyle(view.dom).paddingLeft) + 1;
+      const found = view.posAtCoords({ left, top: y });
+      if (found) pane.setCursor(found.pos);
     },
     destroy: async () => {
       await crepe.destroy();

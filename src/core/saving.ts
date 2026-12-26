@@ -34,6 +34,14 @@ export function saveStep(cause: 'pause' | 'key' | 'leave', { dirty, composing, b
   return dirty ? 'write' : 'nothing';
 }
 
+/**
+ * From the last change to the save (ms). blockedMs is how long the page took no key the last time the text to write
+ * was made: when that is felt, it must not come at every short pause.
+ */
+export function saveWait(blockedMs: number): number {
+  return blockedMs > 100 ? 2500 : 800;
+}
+
 export type OutsideChange = 'nothing' | 'same' | 'reload' | 'ask' | 'missing';
 
 /**

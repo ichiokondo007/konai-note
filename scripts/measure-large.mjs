@@ -1,4 +1,5 @@
-// Measures large notes in the real app: `npm run measure`, or `npm run measure -- 0.5 1` for other sizes (MB).
+// Measures large notes in the real app, in the source view: `npm run measure`. `npm run measure -- preview 0.5 1` is
+// for another view (preview, source or split) and other sizes (MB; the views with a preview go up to 1).
 // Not a test: nothing passes or fails, and CI does not run it. The numbers are written down in docs/large-files.md.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,12 +8,14 @@ import os from 'node:os';
 import { join } from 'node:path';
 
 const MB = 1024 * 1024;
-const args = process.argv.slice(2).map(Number);
-if (args.some((size) => !(size > 0 && size <= 5))) {
-  console.error('sizes are in MB, up to 5: larger files are not opened');
+const args = process.argv.slice(2);
+const view = ['preview', 'source', 'split'].includes(args[0]) ? args.shift() : 'source';
+const largest = view === 'source' ? 5 : 1;
+const sizes = args.length > 0 ? args.map(Number) : [0.3, 1, 3, 5].filter((size) => size <= largest);
+if (sizes.some((size) => !(size > 0 && size <= largest))) {
+  console.error(`sizes are in MB, up to ${largest}: larger files are not opened in this view`);
   process.exit(1);
 }
-const sizes = args.length > 0 ? args : [1, 3, 5];
 
 if (spawnSync(process.execPath, ['scripts/build.mjs'], { stdio: 'inherit' }).status !== 0) process.exit(1);
 
@@ -76,9 +79,10 @@ function run(size) {
   const dir = join(temp, String(size));
   mkdirSync(dir);
   writeFileSync(join(dir, 'large.md'), note(size * MB));
+  writeFileSync(join(dir, 'small.md'), '# small\n');
   return new Promise((resolve, reject) => {
     const child = spawn(electron, ['--ozone-platform=headless', 'scripts/measure/main.cjs', dir], {
-      env: { ...process.env, KONAI_NOTE_PROFILE: join(temp, `profile-${size}`) },
+      env: { ...process.env, KONAI_NOTE_PROFILE: join(temp, `profile-${size}`), KONAI_NOTE_VIEW: view },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     let out = '';
@@ -95,12 +99,13 @@ function run(size) {
 const ms = (value) => `${Math.round(value)} ms`;
 try {
   console.log(`${os.cpus()[0].model} × ${os.cpus().length}, ${Math.round(os.totalmem() / 2 ** 30)} GB, ${os.type()} ${os.release()}`);
-  console.log('| size | open | type: median (min–max) | save: median (min–max) | longest freeze while saving |');
-  console.log('|---|---|---|---|---|');
+  console.log(`view: ${view}`);
+  console.log('| size | open | type: median (min–max) | save: median (min–max) | longest freeze while saving |' + (view === 'split' ? ' freeze for the right side |' : ''));
+  console.log(`|---|---|---|---|---|${view === 'split' ? '---|' : ''}`);
   for (const size of sizes) {
-    const { open, type, save, freeze } = await run(size);
+    const { open, type, save, freeze, follow } = await run(size);
     const spread = ({ median, min, max }) => `${ms(median)} (${Math.round(min)}–${Math.round(max)})`;
-    console.log(`| ${size} MB | ${ms(open)} | ${spread(type)} | ${spread(save)} | ${ms(freeze.median)} |`);
+    console.log(`| ${size} MB | ${ms(open)} | ${spread(type)} | ${spread(save)} | ${ms(freeze.median)} |${view === 'split' ? ` ${ms(follow)} |` : ''}`);
   }
 } finally {
   rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

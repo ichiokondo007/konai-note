@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { outsideChange, saveStep, writeStep, type Question, type Saving } from '../../src/core/saving.ts';
+import { outsideChange, saveStep, saveWait, writeStep, type Question, type Saving } from '../../src/core/saving.ts';
 
 const quiet: Saving = { dirty: false, composing: false, bar: null, seen: null };
 const typed: Saving = { ...quiet, dirty: true };
@@ -66,4 +66,8 @@ test('outsideChange: gone, and what cannot be shown as a note', () => {
     assert.equal(outsideChange(now, 'a', 'a'), 'reload', now.kind);
     assert.equal(outsideChange(now, 'a', 'aX'), 'ask', now.kind);
   }
+});
+
+test('saveWait: longer when making the text to write stops the page for long', () => {
+  assert.deepEqual([0, 100, 101, 2300].map(saveWait), [800, 800, 2500, 2500]);
 });
