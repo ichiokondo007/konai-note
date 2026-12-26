@@ -1,0 +1,168 @@
+// The files of the opened folder. Nothing outside it is read or written, whatever path is asked for: every
+// function goes through inside(). Node only (no electron), so that the tests run it as it is.
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { Entry, FileContent } from '../core/api.ts';
+import { compareEntries, join } from '../core/paths.ts';
+
+export const MAX_TEXT_BYTES = 5 * 1024 * 1024;
+/** A NUL in this many first bytes makes a file binary. */
+const BINARY_PROBE_BYTES = 8000;
+
+const codeOf = (err: unknown): unknown => (err instanceof Error && 'code' in err ? err.code : undefined);
+/** Nothing is there (ENOTDIR: a file stands where the path needs a folder). */
+const isMissing = (err: unknown): boolean => codeOf(err) === 'ENOENT' || codeOf(err) === 'ENOTDIR';
+
+/** p's result; null when it fails because nothing is there. */
+async function orNull<T>(p: Promise<T>): Promise<T | null> {
+  try {
+    return await p;
+  } catch (err) {
+    if (isMissing(err)) return null;
+    throw err;
+  }
+}
+
+function contains(dir: string, p: string): boolean {
+  const rel = path.relative(dir, p);
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+/**
+ * rel as an absolute path in the project, whether something is there or not. null when it is absolute (in the
+ * POSIX or the Windows form), has a NUL, or leads out of the project — by `..` or through a symlink.
+ */
+export async function inside(root: string, rel: string): Promise<string | null> {
+  if (rel.includes('\0') || path.posix.isAbsolute(rel) || path.win32.isAbsolute(rel)) return null;
+  const abs = path.resolve(root, rel);
+  if (!contains(path.resolve(root), abs)) return null;
+  const realRoot = await fs.realpath(root);
+  // What is not there yet will be made under the nearest thing that is.
+  for (let p = abs; ; p = path.dirname(p)) {
+    try {
+      const real = await orNull(fs.realpath(p));
+      if (real !== null) return contains(realRoot, real) ? abs : null;
+      // A link to nothing: writing there could make its target, wherever that is.
+      if (await orNull(fs.lstat(p))) return null;
+    } catch {
+      // Where it leads cannot be told (a loop of links, no permission).
+      return null;
+    }
+    if (p === path.dirname(p)) return null;
+  }
+}
+
+async function insideOrThrow(root: string, rel: string): Promise<string> {
+  const abs = await inside(root, rel);
+  if (abs === null) throw new Error('outside the project');
+  return abs;
+}
+
+/** The absolute path of a file or folder in the project; fails for what is outside, and for the project itself. */
+export async function entryPath(root: string, rel: string): Promise<string> {
+  const abs = await insideOrThrow(root, rel);
+  if (abs === path.resolve(root)) throw new Error('the project itself is not an entry');
+  return abs;
+}
+
+export async function list(root: string, dir: string): Promise<Entry[]> {
+  const abs = await insideOrThrow(root, dir);
+  const base = path.relative(root, abs).split(path.sep).join('/');
+  const entries = await Promise.all((await fs.readdir(abs, { withFileTypes: true }))
+    .filter((d) => d.name !== '.git')
+    .map(async (d): Promise<Entry> => {
+      const rel = join(base, d.name);
+      return { name: d.name, path: rel, dir: d.isSymbolicLink() ? await isDir(root, rel) : d.isDirectory() };
+    }));
+  return entries.sort(compareEntries);
+}
+
+/** Whether a symlink leads to a folder in the project. */
+async function isDir(root: string, rel: string): Promise<boolean> {
+  const abs = await inside(root, rel);
+  return abs !== null && ((await orNull(fs.stat(abs)))?.isDirectory() ?? false);
+}
+
+/** The text comes as it is on the disk, with its BOM and line endings. */
+export async function read(root: string, rel: string): Promise<FileContent> {
+  const abs = await insideOrThrow(root, rel);
+  const stat = await orNull(fs.stat(abs));
+  if (!stat) return { kind: 'missing' };
+  if (!stat.isFile()) throw new Error('not a file');
+  if (stat.size > MAX_TEXT_BYTES) return { kind: 'tooLarge', bytes: stat.size };
+  const bytes = await orNull(fs.readFile(abs));
+  if (!bytes) return { kind: 'missing' };
+  if (bytes.subarray(0, BINARY_PROBE_BYTES).includes(0)) return { kind: 'binary' };
+  try {
+    // ignoreBOM: true is what keeps the BOM in the text.
+    return { kind: 'text', text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
+  } catch {
+    return { kind: 'notUtf8' };
+  }
+}
+
+/** The waits (ms) between the tries of a rename. */
+const WAITS = [20, 50, 100, 200, 400];
+
+/** On Windows a rename fails while another program (a virus scanner, an indexer) holds the file, mostly for a moment. */
+async function replaceFile(tmp: string, file: string): Promise<void> {
+  for (const wait of process.platform === 'win32' ? WAITS : []) {
+    try {
+      return await fs.rename(tmp, file);
+    } catch (err) {
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(String(codeOf(err)))) throw err;
+      await sleep(wait);
+    }
+  }
+  await fs.rename(tmp, file);
+}
+
+/** Written beside the file and put in its place: no one sees half a file, and a failure leaves the old one. */
+async function writeAtomic(abs: string, data: string | Uint8Array): Promise<void> {
+  // Through a symlink, the file it leads to is written and the link stays.
+  const file = await orNull(fs.realpath(abs)) ?? abs;
+  const old = await orNull(fs.stat(file));
+  const tmp = path.join(path.dirname(file), `.konai-note-${randomUUID()}.tmp`);
+  try {
+    await fs.writeFile(tmp, data, { flag: 'wx', flush: true });
+    if (old) await fs.chmod(tmp, old.mode & 0o777);
+    await replaceFile(tmp, file);
+  } catch (err) {
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
+    throw err;
+  }
+}
+
+export async function write(root: string, rel: string, text: string): Promise<void> {
+  await writeAtomic(await entryPath(root, rel), text);
+}
+
+/** Makes the folders on the way. */
+export async function writeBytes(root: string, rel: string, bytes: Uint8Array): Promise<void> {
+  const abs = await entryPath(root, rel);
+  await fs.mkdir(path.dirname(abs), { recursive: true });
+  await writeAtomic(abs, bytes);
+}
+
+/** An empty file or folder; fails when the name is taken. */
+export async function create(root: string, rel: string, dir: boolean): Promise<void> {
+  const abs = await entryPath(root, rel);
+  if (dir) await fs.mkdir(abs);
+  else await fs.writeFile(abs, '', { flag: 'wx' });
+}
+
+/** Fails when `to` is taken. */
+export async function rename(root: string, from: string, to: string): Promise<void> {
+  const absFrom = await entryPath(root, from);
+  const absTo = await entryPath(root, to);
+  const there = await orNull(fs.lstat(absTo, { bigint: true }));
+  if (there) {
+    // readme.md → README.md where case does not count (Windows): what is there is the file itself.
+    const own = await fs.lstat(absFrom, { bigint: true });
+    const sameFile = there.ino === own.ino && there.dev === own.dev;
+    if (!sameFile || absFrom.toLowerCase() !== absTo.toLowerCase()) throw new Error('the name is taken');
+  }
+  await fs.rename(absFrom, absTo);
+}

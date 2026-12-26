@@ -1,0 +1,205 @@
+import { after, beforeEach, test } from 'node:test';
+import type { TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { MAX_TEXT_BYTES, create, entryPath, inside, list, read, rename, write, writeBytes } from '../../src/main/projectFs.ts';
+
+const base = await fs.mkdtemp(path.join(os.tmpdir(), 'konai-note-test-'));
+let n = 0;
+let root = '';
+let outside = '';
+beforeEach(async () => {
+  root = path.join(base, String(++n), 'proj');
+  // Its name starts with the project's: comparing the paths as text would let it through.
+  outside = path.join(base, String(n), 'proj-other');
+  await fs.mkdir(root, { recursive: true });
+  await fs.mkdir(outside);
+});
+after(() => fs.rm(base, { recursive: true, force: true }));
+
+const put = (rel: string, data: string | Uint8Array) => fs.writeFile(path.join(root, rel), data);
+const get = (rel: string) => fs.readFile(path.join(root, rel), 'utf8');
+
+/** Makes root/rel a link to target; false (and the test skipped) where links cannot be made (Windows without the right). */
+async function link(t: TestContext, target: string, rel: string, type: 'dir' | 'file'): Promise<boolean> {
+  try {
+    await fs.symlink(target, path.join(root, rel), type);
+    return true;
+  } catch (err) {
+    if (process.platform !== 'win32') throw err;
+    t.skip('no right to make symlinks');
+    return false;
+  }
+}
+
+test('inside: a path in the project, there or not', async () => {
+  await put('a.md', '');
+  assert.equal(await inside(root, 'a.md'), path.join(root, 'a.md'));
+  assert.equal(await inside(root, 'new/dir/b.md'), path.join(root, 'new', 'dir', 'b.md'));
+  assert.equal(await inside(root, 'x/../a.md'), path.join(root, 'a.md'));
+  assert.equal(await inside(root, '..a/...md'), path.join(root, '..a', '...md'));
+  assert.equal(await inside(root, ''), root);
+});
+
+test('a path out of the project is neither read nor written', async () => {
+  await put('in.md', 'x');
+  const paths = ['..', '../x', 'a/../../x', '../proj-other/x', '/etc/passwd', path.join(outside, 'x'), 'C:\\x', 'C:/x', '\\\\host\\share\\x', '\\x', 'a\0b'];
+  for (const rel of paths) {
+    assert.equal(await inside(root, rel), null, JSON.stringify(rel));
+    const refused = { message: 'outside the project' };
+    await assert.rejects(write(root, rel, 'x'), refused);
+    await assert.rejects(writeBytes(root, rel, new Uint8Array(1)), refused);
+    await assert.rejects(create(root, rel, false), refused);
+    await assert.rejects(create(root, rel, true), refused);
+    await assert.rejects(rename(root, rel, 'y'), refused);
+    await assert.rejects(rename(root, 'in.md', rel), refused);
+    await assert.rejects(read(root, rel), refused);
+    await assert.rejects(list(root, rel), refused);
+    await assert.rejects(entryPath(root, rel), refused);
+  }
+  assert.deepEqual(await fs.readdir(root), ['in.md']);
+  assert.deepEqual(await fs.readdir(outside), []);
+  assert.deepEqual((await fs.readdir(path.dirname(root))).sort(), ['proj', 'proj-other']);
+});
+
+test('the project itself is not one of its files', async () => {
+  for (const rel of ['', '.', 'a/..']) {
+    await assert.rejects(write(root, rel, 'x'));
+    await assert.rejects(rename(root, rel, 'y'));
+    await assert.rejects(entryPath(root, rel));
+  }
+  assert.deepEqual((await fs.readdir(path.dirname(root))).sort(), ['proj', 'proj-other']);
+});
+
+test('a symlink that leads out is not followed', async (t) => {
+  await fs.writeFile(path.join(outside, 'a'), 'secret');
+  if (!await link(t, outside, 'link', 'dir')) return;
+  await link(t, path.join(outside, 'a'), 'file', 'file');
+  await link(t, path.join(outside, 'none'), 'dangling', 'file');
+  for (const rel of ['link', 'link/a', 'link/new', 'link/new/deep', 'file', 'dangling', 'dangling/x']) {
+    assert.equal(await inside(root, rel), null, rel);
+    await assert.rejects(read(root, rel), rel);
+    await assert.rejects(writeBytes(root, rel, new Uint8Array(1)), rel);
+    await assert.rejects(create(root, rel, true), rel);
+  }
+  await assert.rejects(list(root, 'link'));
+  assert.deepEqual(await fs.readdir(outside), ['a']);
+  assert.equal(await fs.readFile(path.join(outside, 'a'), 'utf8'), 'secret');
+  // They are in the list, but not as folders to open.
+  assert.deepEqual((await list(root, '')).map((e) => [e.name, e.dir]), [['dangling', false], ['file', false], ['link', false]]);
+});
+
+test('a symlink within the project works, and writing keeps it', async (t) => {
+  await fs.mkdir(path.join(root, 'docs'));
+  await put('docs/a.md', 'old');
+  if (!await link(t, path.join(root, 'docs'), 'd', 'dir')) return;
+  await link(t, path.join('docs', 'a.md'), 'README.md', 'file');
+  assert.deepEqual(await list(root, 'd'), [{ name: 'a.md', path: 'd/a.md', dir: false }]);
+  assert.equal((await list(root, '')).find((e) => e.name === 'd')?.dir, true);
+  await write(root, 'README.md', 'new');
+  assert.equal(await get('docs/a.md'), 'new');
+  assert.equal((await fs.lstat(path.join(root, 'README.md'))).isSymbolicLink(), true);
+});
+
+test('a project opened through a symlink works', async (t) => {
+  await put('a.md', 'x');
+  if (!await link(t, root, '../alias', 'dir')) return;
+  const alias = path.join(path.dirname(root), 'alias');
+  assert.deepEqual(await read(alias, 'a.md'), { kind: 'text', text: 'x' });
+});
+
+test('list: folders first, by name, no .git, node_modules shown', async () => {
+  for (const dir of ['docs', 'docs/sub', 'node_modules', '.git']) await fs.mkdir(path.join(root, dir));
+  for (const file of ['a10.md', 'a2.md', 'docs/b.md', 'docs/.git']) await put(file, '');
+  assert.deepEqual(await list(root, ''), [
+    { name: 'docs', path: 'docs', dir: true },
+    { name: 'node_modules', path: 'node_modules', dir: true },
+    { name: 'a2.md', path: 'a2.md', dir: false },
+    { name: 'a10.md', path: 'a10.md', dir: false },
+  ]);
+  assert.deepEqual(await list(root, 'docs'), [
+    { name: 'sub', path: 'docs/sub', dir: true },
+    { name: 'b.md', path: 'docs/b.md', dir: false },
+  ]);
+  await assert.rejects(list(root, 'none'));
+});
+
+test('read: text, binary, not UTF-8, too large, missing', async () => {
+  await put('a.md', '# a\r\n');
+  await put('bom.md', '\uFEFF# あ\r\nb\n');
+  await put('empty.md', '');
+  await put('bin.dat', new Uint8Array([0x61, 0, 0x62]));
+  await put('sjis.md', new Uint8Array([0x82, 0xa0, 0x82, 0xa2]));
+  await put('big.md', new Uint8Array(MAX_TEXT_BYTES + 1).fill(0x61));
+  await put('full.md', new Uint8Array(MAX_TEXT_BYTES).fill(0x61));
+  assert.deepEqual(await read(root, 'a.md'), { kind: 'text', text: '# a\r\n' });
+  assert.deepEqual(await read(root, 'bom.md'), { kind: 'text', text: '\uFEFF# あ\r\nb\n' });
+  assert.deepEqual(await read(root, 'empty.md'), { kind: 'text', text: '' });
+  assert.deepEqual(await read(root, 'bin.dat'), { kind: 'binary' });
+  assert.deepEqual(await read(root, 'sjis.md'), { kind: 'notUtf8' });
+  assert.deepEqual(await read(root, 'big.md'), { kind: 'tooLarge', bytes: MAX_TEXT_BYTES + 1 });
+  assert.equal((await read(root, 'full.md')).kind, 'text');
+  assert.deepEqual(await read(root, 'none.md'), { kind: 'missing' });
+  assert.deepEqual(await read(root, 'none/a.md'), { kind: 'missing' });
+  assert.deepEqual(await read(root, 'a.md/b.md'), { kind: 'missing' });
+  await assert.rejects(read(root, ''));
+});
+
+test('write puts the text as it is and leaves no temporary file', async () => {
+  const text = '\uFEFF# あ\r\nb\n';
+  await write(root, 'a.md', 'old');
+  await write(root, 'a.md', text);
+  assert.deepEqual(await fs.readFile(path.join(root, 'a.md')), Buffer.from(text, 'utf8'));
+  assert.deepEqual(await fs.readdir(root), ['a.md']);
+});
+
+test('a write that fails leaves nothing behind', async () => {
+  await fs.mkdir(path.join(root, 'dir'));
+  // The temporary file is written; putting it in the place of a folder is what fails.
+  await assert.rejects(write(root, 'dir', 'x'));
+  await assert.rejects(write(root, 'none/a.md', 'x'));
+  assert.deepEqual(await fs.readdir(root), ['dir']);
+  assert.deepEqual(await fs.readdir(path.join(root, 'dir')), []);
+});
+
+test('write keeps the permissions', { skip: process.platform === 'win32' }, async () => {
+  await put('run.sh', 'old');
+  await fs.chmod(path.join(root, 'run.sh'), 0o777);
+  await write(root, 'run.sh', 'new');
+  assert.equal((await fs.stat(path.join(root, 'run.sh'))).mode & 0o777, 0o777);
+});
+
+test('create and rename refuse a name that is taken', async () => {
+  await create(root, 'a.md', false);
+  await create(root, 'docs', true);
+  await create(root, 'docs/b.md', false);
+  assert.equal(await get('a.md'), '');
+  await put('a.md', 'a');
+  for (const dir of [false, true]) {
+    await assert.rejects(create(root, 'a.md', dir));
+    await assert.rejects(create(root, 'docs', dir));
+  }
+  await assert.rejects(rename(root, 'docs/b.md', 'a.md'), { message: 'the name is taken' });
+  await assert.rejects(rename(root, 'a.md', 'docs'), { message: 'the name is taken' });
+  await assert.rejects(rename(root, 'none.md', 'x.md'));
+  assert.equal(await get('a.md'), 'a');
+  await rename(root, 'a.md', 'docs/c.md');
+  assert.equal(await get('docs/c.md'), 'a');
+  await rename(root, 'docs', 'notes');
+  assert.deepEqual((await fs.readdir(path.join(root, 'notes'))).sort(), ['b.md', 'c.md']);
+});
+
+test('rename changes only the case', async () => {
+  await put('readme.md', 'x');
+  await rename(root, 'readme.md', 'README.md');
+  assert.deepEqual(await fs.readdir(root), ['README.md']);
+});
+
+test('writeBytes makes the folders on the way', async () => {
+  const bytes = new Uint8Array([0x89, 0x50, 0, 0xff]);
+  await writeBytes(root, 'docs/asset/a.png', bytes);
+  assert.deepEqual(new Uint8Array(await fs.readFile(path.join(root, 'docs', 'asset', 'a.png'))), bytes);
+  assert.deepEqual(await fs.readdir(path.join(root, 'docs', 'asset')), ['a.png']);
+});

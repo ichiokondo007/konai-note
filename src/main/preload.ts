@@ -1,4 +1,22 @@
 // What the page may ask of the main process: window.konaiNote.
-import { contextBridge } from 'electron';
+import { contextBridge, ipcRenderer } from 'electron';
+import type { KonaiNoteApi } from '../core/api.ts';
 
-contextBridge.exposeInMainWorld('konaiNote', {});
+const api: KonaiNoteApi = {
+  opened: () => ipcRenderer.invoke('opened'),
+  pickFolder: () => ipcRenderer.invoke('pickFolder'),
+  list: (dir) => ipcRenderer.invoke('list', dir),
+  read: (path) => ipcRenderer.invoke('read', path),
+  write: (path, text) => ipcRenderer.invoke('write', path, text),
+  writeBytes: (path, bytes) => ipcRenderer.invoke('writeBytes', path, bytes),
+  create: (path, dir) => ipcRenderer.invoke('create', path, dir),
+  rename: (from, to) => ipcRenderer.invoke('rename', from, to),
+  trash: (path) => ipcRenderer.invoke('trash', path),
+  confirm: (message, okLabel) => ipcRenderer.invoke('confirm', message, okLabel),
+  openWithOs: (path) => ipcRenderer.invoke('openWithOs', path),
+  onChanged: (cb) => {
+    ipcRenderer.on('changed', (_e, paths: string[]) => cb(paths));
+  },
+};
+
+contextBridge.exposeInMainWorld('konaiNote', api);
