@@ -20,7 +20,6 @@ const japanese = {
   'block.divider': '区切り線',
   'block.image': '画像',
   'block.table': '表',
-  'block.frontmatter': 'front matter',
   'slashMenu.textGroup': '文字',
   'slashMenu.listGroup': 'リスト',
   'slashMenu.advancedGroup': 'そのほか',

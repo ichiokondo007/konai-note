@@ -3,6 +3,7 @@ import { Crepe } from '@milkdown/crepe';
 import { editorViewCtx } from '@milkdown/kit/core';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import type { CrepeLabels } from '../core/labels.ts';
+import { keepDefinitions } from './keepDefinitions.ts';
 
 export interface EditorPane {
   getMarkdown(): string;
@@ -47,11 +48,14 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
       [Crepe.Feature.TopBar]: false,
       [Crepe.Feature.AI]: false,
       [Crepe.Feature.Mdx]: false,
+      // unwrap has taken the front matter off: a `---` that is left is a rule, and a second one must not be made.
+      [Crepe.Feature.Frontmatter]: false,
     },
     featureConfigs: {
       [Crepe.Feature.ImageBlock]: { proxyDomURL: options.domUrl, onUpload: options.onUpload },
     },
   });
+  crepe.editor.use(keepDefinitions);
   await crepe.create();
   const view = crepe.editor.action((ctx) => ctx.get(editorViewCtx));
   const pane: EditorPane = {
