@@ -5,7 +5,7 @@ import { imageType, mayFetch } from '../../src/core/outsideImage.ts';
 test('mayFetch: http and https to the internet', () => {
   for (const url of [
     'https://example.com/a.png', 'http://example.com:8080/a.png', 'HTTPS://Example.COM/a', 'https://8.8.8.8/a.png', 'https://172.32.0.1/', 'https://192.169.0.1/',
-    'https://100.128.0.1/', 'https://[2606:4700::1111]/a.png', 'https://localhost.example.com/', 'https://10.example.com/', 'https://例え.jp/図.png',
+    'https://100.128.0.1/', 'https://198.17.0.1/', 'https://198.20.0.1/', 'https://[2606:4700::1111]/a.png', 'https://localhost.example.com/', 'https://10.example.com/', 'https://例え.jp/図.png',
   ]) assert.equal(mayFetch(url), true, url);
 });
 
@@ -17,7 +17,7 @@ test('mayFetch: nothing else than http and https', () => {
 
 test('mayFetch: not this computer, nor the network it is in, however the address is written', () => {
   for (const host of [
-    'localhost', 'LOCALHOST', 'localhost.', 'a.localhost', 'router', 'printer.local', 'nas.lan', 'db.internal', 'box.home.arpa',
+    'localhost', 'LOCALHOST', 'localhost.', 'localhost..', '198.18.0.1', '198.19.255.255', 'a.localhost', 'router', 'printer.local', 'nas.lan', 'db.internal', 'box.home.arpa',
     '127.0.0.1', '127.0.0.1.', '127.1', '2130706433', '0x7f.1', '0177.0.0.1', '0.0.0.0', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.1', '169.254.169.254', '100.64.0.1', '224.0.0.1', '255.255.255.255',
     '[::]', '[::1]', '[fe80::1]', '[febf::1]', '[fc00::1]', '[fd12:3456::1]', '[ff02::1]', '[::ffff:127.0.0.1]', '[::ffff:192.168.0.1]', '[::ffff:0:10.0.0.1]', '[::127.0.0.1]', '[64:ff9b::10.0.0.1]', '[2002:7f00:1::]',
   ]) assert.equal(mayFetch(`http://${host}/a.png`), false, host);

@@ -46,6 +46,8 @@ export interface KonaiNoteApi {
   write(path: string, text: string): Promise<void>;
   /** Makes the folders on the way. */
   writeBytes(path: string, bytes: Uint8Array): Promise<void>;
+  /** writeBytes for a new file: false, and nothing written, when the name is taken. */
+  createFile(path: string, bytes: Uint8Array): Promise<boolean>;
   /** Fails when the name is taken. */
   create(path: string, dir: boolean): Promise<void>;
   /** Fails when `to` is taken. */

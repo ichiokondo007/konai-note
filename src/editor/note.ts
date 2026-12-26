@@ -127,6 +127,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     say: on.say,
     onChange: changed,
     composing: () => composing,
+    onDropBeside: () => on.onRefused('dropOnSource'),
     onMaking: (value) => {
       making = value;
       showView();

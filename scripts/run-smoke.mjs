@@ -41,6 +41,12 @@ function imageFiles() {
     'table.md': '| a | b |\n| --- | --- |\n| x | y |\n',
     'list.md': '- 一\n- 二\n',
     'late.md': '# L\n',
+    'end.md': '# E\n\nlast words\n',
+    'heading.md': '# H\n',
+    'code.md': 'before\n\n```\ncode\n```\n',
+    'order.md': 'first\n\nsecond\n',
+    'selected.md': 'one two three\n\nnext\n',
+    'whole.md': 'all\n\nnext\n',
     'bad.md': '<img src=x onerror="window.__pwned=1">\n\n<script>window.__pwned=1</script>\n\n<iframe src="javascript:parent.__pwned=1" srcdoc="<script>parent.__pwned=1</script>"></iframe>\n\n'
       + '文の中 <img src=x onerror="window.__pwned=1"> と [押す](javascript:window.__pwned=1) と [外](https://example.com/) と ![j](javascript:window.__pwned=1)。\n\n<svg onload="window.__pwned=1"></svg>\n',
     'lost.md': '![1](none.png)\n\n![2](../elsewhere/x.png)\n\n![3](asset/secret.txt)\n\n![4](file:///etc/hostname)\n\n![5](asset/linked.png)\n',

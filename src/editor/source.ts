@@ -7,7 +7,7 @@ import { EditorView, keymap } from '@codemirror/view';
 import { minimalSetup } from 'codemirror';
 import type { Key } from '../core/i18n.ts';
 import { imageMarkdown, type NoteImage } from '../core/imageName.ts';
-import { filesOf } from './files.ts';
+import { filesOf, isFromPreview } from './files.ts';
 
 export interface SourcePane {
   getText(): string;
@@ -63,18 +63,18 @@ export function createSource(host: HTMLElement, text: string, { say, takeFiles }
   root.className = 'source';
   host.append(root);
   const changes: (() => void)[] = [];
-  /** Where the files that are being saved will go. */
-  const places = new Set<{ at: number }>();
+  /** Where the files that are being saved will go: in the place of the text from there to there. */
+  const places = new Set<{ from: number; to: number }>();
   let gone = false;
 
-  async function putFiles(files: File[], at: number): Promise<void> {
-    const place = { at };
+  async function putFiles(files: File[], from: number, to = from): Promise<void> {
+    const place = { from, to };
     places.add(place);
     const images = await takeFiles(files);
     places.delete(place);
     if (gone || images.length === 0) return;
     const insert = images.map(imageMarkdown).join('\n\n');
-    view.dispatch({ changes: { from: place.at, insert }, selection: { anchor: place.at + insert.length }, scrollIntoView: true, userEvent: 'input.paste' });
+    view.dispatch({ changes: { ...place, insert }, selection: { anchor: place.from + insert.length }, scrollIntoView: true, userEvent: 'input.paste' });
   }
   const view = new EditorView({
     parent: root,
@@ -92,7 +92,8 @@ export function createSource(host: HTMLElement, text: string, { say, takeFiles }
             const files = filesOf(event.clipboardData);
             if (files.length === 0) return false;
             event.preventDefault();
-            void putFiles(files, state.selection.main.head);
+            const { from, to } = state.selection.main;
+            void putFiles(files, from, to);
             return true;
           },
           drop: (event, view) => {
@@ -101,7 +102,7 @@ export function createSource(host: HTMLElement, text: string, { say, takeFiles }
             event.preventDefault();
             const at = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
             // A picture of the preview beside this comes with a file of it, too: its Markdown is meant.
-            if (data.getData('text/html').includes('data-pm-slice')) view.dispatch({ changes: { from: at, insert: data.getData('text/plain').trim() }, userEvent: 'input.drop' });
+            if (isFromPreview(data)) view.dispatch({ changes: { from: at, insert: data.getData('text/plain').trim() }, userEvent: 'input.drop' });
             else void putFiles([...data.files], at);
             return true;
           },
@@ -111,7 +112,10 @@ export function createSource(host: HTMLElement, text: string, { say, takeFiles }
         search({ top: true }),
         EditorState.phrases.of(Object.fromEntries(Object.entries(PHRASES).map(([theirs, key]) => [theirs, say(key)]))),
         EditorView.updateListener.of(({ docChanged, changes: changed, transactions }) => {
-          if (docChanged) for (const place of places) place.at = changed.mapPos(place.at, 1);
+          if (docChanged) for (const place of places) {
+            place.from = changed.mapPos(place.from, 1);
+            place.to = Math.max(place.from, changed.mapPos(place.to, -1));
+          }
           if (docChanged && !transactions.some((tr) => tr.annotation(loaded))) for (const cb of changes) cb();
         }),
       ],

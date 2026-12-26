@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { MAX_HELD_BYTES, MAX_TEXT_BYTES, changeablePath, create, entryPath, existingPath, inside, list, openablePath, pictureFile, read, relativePath, rename, write, writeBytes } from '../../src/main/projectFs.ts';
+import { MAX_HELD_BYTES, MAX_TEXT_BYTES, changeablePath, create, createFile, entryPath, existingPath, inside, list, openablePath, pictureFile, read, relativePath, rename, write, writeBytes } from '../../src/main/projectFs.ts';
 
 const base = await fs.mkdtemp(path.join(os.tmpdir(), 'konai-note-test-'));
 let n = 0;
@@ -357,4 +357,24 @@ test('relativePath: only for what is really in the project', async (t) => {
   await fs.symlink(root, other, 'dir');
   assert.equal(await relativePath(other, path.join(root, 'asset', '図 1.png')), 'asset/図 1.png');
   assert.equal(await relativePath(root, path.join(other, 'asset', '図 1.png')), 'asset/図 1.png');
+});
+
+test('createFile: never over what is there, and not out of the project', async (t) => {
+  const bytes = Uint8Array.of(1, 2);
+  assert.equal(await createFile(root, 'asset/a.png', bytes), true);
+  assert.deepEqual([...await fs.readFile(path.join(root, 'asset/a.png'))], [1, 2]);
+  await put('asset/b.png', 'theirs');
+  assert.equal(await createFile(root, 'asset/b.png', bytes), false);
+  assert.equal(await get('asset/b.png'), 'theirs');
+  assert.deepEqual((await fs.readdir(path.join(root, 'asset'))).sort(), ['a.png', 'b.png']);
+  // Of two at once, one gets the name.
+  const both = await Promise.all([createFile(root, 'asset/c.png', bytes), createFile(root, 'asset/c.png', bytes)]);
+  assert.deepEqual(both.sort(), [false, true]);
+  await assert.rejects(createFile(root, '../x.png', bytes), { message: 'outside the project' });
+  await assert.rejects(createFile(root, '.git/x.png', bytes));
+  await put('file', '');
+  await assert.rejects(createFile(root, 'file/x.png', bytes));
+  if (!await link(t, 'b.png', 'asset/l.png', 'file')) return;
+  assert.equal(await createFile(root, 'asset/l.png', bytes), false);
+  assert.equal(await get('asset/b.png'), 'theirs');
 });

@@ -7,6 +7,9 @@ test('relativeLink', () => {
   assert.equal(relativeLink('README.md', 'asset/hoge.png'), 'asset/hoge.png');
   assert.equal(relativeLink('docs/a/b.md', 'docs/c.md'), '../c.md');
   assert.equal(relativeLink('docs/api.md', 'asset/構成 図.png'), '../asset/構成%20図.png');
+  // Else they would make a code span or HTML of the text round the link.
+  assert.equal(relativeLink('README.md', 'a`b<i>.png'), 'a%60b%3Ci%3E.png');
+  assert.equal(resolveLink('README.md', 'a%60b%3Ci%3E.png'), 'a`b<i>.png');
 });
 test('resolveLink', () => {
   assert.equal(resolveLink('docs/api.md', '../asset/hoge.png'), 'asset/hoge.png');

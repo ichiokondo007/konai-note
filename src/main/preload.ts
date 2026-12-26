@@ -10,6 +10,7 @@ const api: KonaiNoteApi = {
   read: (path, heldBytes) => ipcRenderer.invoke('read', path, heldBytes),
   write: (path, text) => ipcRenderer.invoke('write', path, text),
   writeBytes: (path, bytes) => ipcRenderer.invoke('writeBytes', path, bytes),
+  createFile: (path, bytes) => ipcRenderer.invoke('createFile', path, bytes),
   create: (path, dir) => ipcRenderer.invoke('create', path, dir),
   rename: (from, to) => ipcRenderer.invoke('rename', from, to),
   trash: (path) => ipcRenderer.invoke('trash', path),

@@ -4,7 +4,8 @@
 function isPublicIPv4(host: string): boolean {
   const [a = 0, b = 0] = host.split('.').map(Number);
   return !(a === 0 || a === 10 || a === 127 || a >= 224
-    || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168));
+    || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168)
+    || (a === 198 && (b === 18 || b === 19)));
 }
 
 /** The same for an IPv6 address without its brackets. Those that carry an IPv4 address in them are refused as well. */
@@ -27,7 +28,7 @@ export function mayFetch(address: string): boolean {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
   if (url.username || url.password) return false;
   // URL has made every way to write an IP address (127.1, 0x7f.1…) into the ordinary one, in small letters.
-  const host = url.hostname.replace(/\.$/, '');
+  const host = url.hostname.replace(/\.+$/, '');
   if (host.startsWith('[')) return isPublicIPv6(host.slice(1, -1));
   if (/^[\d.]+$/.test(host)) return isPublicIPv4(host);
   // A name of one word (localhost, a router) is of the network one is in; so are these endings.

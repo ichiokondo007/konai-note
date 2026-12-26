@@ -1664,6 +1664,52 @@ async function images(debug, js, wc, logged) {
   await pasteWith({ 'text/html': '<img src="https://example.com/copied.png">' });
   await expectSoon('images:paste:from-a-page', () => [disk('README.md').includes('](asset/copied.png)'), disk('README.md').includes('https:'), added().includes('copied.png')], [true, false, true]);
 
+  // --- Typed on after a paste, with real keys ---
+  /** Selects text in a block of the preview; at its end when from is not given. */
+  const select = (selector, from, to = from) => js(`(() => { const text = document.createTreeWalker(document.querySelector('.content .ProseMirror ${selector}'), NodeFilter.SHOW_TEXT).nextNode(); const [from, to] = [${from ?? 'text.length'}, ${to ?? 'text.length'}]; document.querySelector('.content .ProseMirror').focus(); getSelection().setBaseAndExtent(text, from, text, to); })()`).then(() => sleep(150));
+  const typeKeys = async (keys) => { for (const keyCode of keys) { for (const kind of ['keyDown', 'char', 'keyUp']) wc.sendInputEvent({ type: kind, keyCode }); await sleep(30); } };
+  await debug('open', 'end.md');
+  await select('p');
+  await pastePicture(js, 'one.png');
+  await expectSoon('images:type-after:pasted', async () => [disk('end.md'), await dirty()], ['# E\n\nlast words\n\n![one.png](asset/one.png)\n', false]);
+  await pastePicture(js, 'two.png');
+  await expectSoon('images:in-turn', async () => [disk('end.md'), await dirty()], ['# E\n\nlast words\n\n![one.png](asset/one.png)\n\n![two.png](asset/two.png)\n', false]);
+  await typeKeys('xyz');
+  await expectSoon('images:type-after:end', () => disk('end.md'), '# E\n\nlast words\n\n![one.png](asset/one.png)\n\n![two.png](asset/two.png)\n\nxyz\n');
+  await debug('open', 'heading.md');
+  await select('h1');
+  await pastePicture(js, 'h.png');
+  await expectSoon('images:type-after:heading:pasted', () => disk('heading.md'), '# H\n\n![h.png](asset/h.png)\n');
+  await typeKeys('xyz');
+  await expectSoon('images:type-after:heading', () => disk('heading.md'), '# H\n\n![h.png](asset/h.png)\n\nxyz\n');
+  await debug('open', 'code.md');
+  await select('p');
+  await pastePicture(js, 'c.png');
+  await until(() => disk('code.md'), (t) => t.includes('c.png'));
+  await typeKeys('xyz');
+  await expectSoon('images:type-after:before-code', () => disk('code.md'), 'before\n\n![c.png](asset/c.png)\n\nxyz\n\n```\ncode\n```\n');
+  await debug('open', 'order.md');
+  await select('p');
+  await Promise.all([pastePicture(js, 'm1.png'), pastePicture(js, 'm2.png')]);
+  await expectSoon('images:at-once', () => disk('order.md'), 'first\n\n![m1.png](asset/m1.png)\n\n![m2.png](asset/m2.png)\n\nsecond\n');
+  await debug('open', 'end.md');
+  await select('p:last-of-type');
+  await Promise.all([pastePicture(js, 'm3.png'), pastePicture(js, 'm4.png')]);
+  await expectSoon('images:at-once:end', () => disk('end.md').split('xyz')[1], '\n\n![m3.png](asset/m3.png)\n\n![m4.png](asset/m4.png)\n');
+  // What is selected is replaced; not when the file is refused.
+  await debug('open', 'selected.md');
+  await select('p', 3, 8);
+  await js(`__konaiNoteDebug.paste(new Uint8Array(1), 'no.txt')`);
+  await expectSoon('images:selected:refused', async () => [await message(), await text()], ['画像ではないファイルは、ノートに入れられません', 'one two three\n\nnext\n']);
+  await pastePicture(js, 'sel.png');
+  await expectSoon('images:selected', () => disk('selected.md'), 'one\n\n![sel.png](asset/sel.png)\n\nthree\n\nnext\n');
+  await typeKeys('xyz');
+  await expectSoon('images:selected:type-after', () => disk('selected.md'), 'one\n\n![sel.png](asset/sel.png)\n\nxyzthree\n\nnext\n');
+  await debug('open', 'whole.md');
+  await select('p', 0, 3);
+  await pastePicture(js, 'all.png');
+  await expectSoon('images:selected:paragraph', () => disk('whole.md'), '![all.png](asset/all.png)\n\nnext\n');
+
   // --- Dropped ---
   let names = inAsset();
   await debug('open', 'docs/api.md');
@@ -1681,18 +1727,32 @@ async function images(debug, js, wc, logged) {
   await dropFiles(wc, [elsewhere('big.png')]);
   await expectSoon('images:drop:too-large', message, '20 MB を超える画像は、ノートに入れられません');
   await expectSoon('images:drop:refused', async () => [inAsset().join() === names.join(), await text() === readme, await dirty()], [true, true, false]);
-  const { writeBytes } = answers;
-  answers.writeBytes = async () => { throw new Error('picture on purpose'); };
+  const { createFile } = answers;
+  answers.createFile = async () => { throw new Error('picture on purpose'); };
   await dropFiles(wc, [elsewhere('y.png')]);
   await expectSoon('images:drop:failed', async () => [await message(), await text() === readme], ['画像を入れられませんでした', true]);
   await logged('images:drop:failed:logged', /picture on purpose/);
   // The note is left before the picture is on the disk: the link is not lost.
-  answers.writeBytes = async (...args) => { await sleep(500); return writeBytes(...args); };
+  answers.createFile = async (...args) => { await sleep(500); return createFile(...args); };
   await debug('open', 'late.md');
   await dropFiles(wc, [elsewhere('y.png')]);
   await debug('open', 'README.md');
   await expectSoon('images:drop:left-at-once', () => [disk('late.md').includes('](asset/y-2.png)'), inAsset().includes('y-2.png')], [true, true]);
-  answers.writeBytes = writeBytes;
+  answers.createFile = createFile;
+  // Something else takes the name after the list of them was read.
+  fs.mkdirSync(path.join(dir, 'asset'), { recursive: true });
+  answers.createFile = async (...args) => {
+    answers.createFile = createFile;
+    fs.writeFileSync(path.join(dir, 'asset', 'race.png'), 'theirs');
+    return createFile(...args);
+  };
+  await debug('open', 'late.md');
+  await pastePicture(js, 'race.png');
+  await expectSoon('images:name-taken-meanwhile', () => [disk('asset/race.png'), disk('late.md').includes('](asset/race-2.png)')], ['theirs', true]);
+  await dropFiles(wc, [elsewhere('notes.txt'), elsewhere('big.png'), elsewhere('notes.txt')]);
+  await expectSoon('images:drop:refused:several', message, '画像ではないファイルは、ノートに入れられません（ほか 2 件も入れられませんでした）');
+  await pastePicture(js, 'fine.png');
+  await expectSoon('images:drop:refused:over', message, '');
   // A table and a list stay what they are.
   await debug('open', 'table.md');
   await js(`(() => { const cell = document.querySelector('.content td'); getSelection().collapse(cell.querySelector('p') ?? cell, 0); document.querySelector('.content .ProseMirror').focus(); })()`);
@@ -1717,9 +1777,17 @@ async function images(debug, js, wc, logged) {
   await expectSoon('images:source:right', shown, [PICTURE]);
   await dropFiles(wc, [elsewhere('x.png'), path.join(dir, 'asset', 'a.png')]);
   await expectSoon('images:source:drop', () => disk('source.md'), '# S\n\n前![s\\[1\\].png](asset/s[1].png)![x-4.png](asset/x-4.png)\n\n![a.png](asset/a.png)後\n');
+  await js(`(() => { const all = document.querySelector('.source .cm-content'); getSelection().setBaseAndExtent(all.firstChild.firstChild, 0, all.firstChild, all.firstChild.childNodes.length); })()`);
+  await sleep(200);
+  await pastePicture(js, 'line.png');
+  await expectSoon('images:source:selected', () => disk('source.md').split('\n')[0], '![line.png](asset/line.png)');
+  // On the right side nothing can be put in.
+  const written = disk('source.md');
+  await js(`(() => { const e = document.querySelector('.note-scroll .ProseMirror'); const data = new DataTransfer(); data.items.add(new File(['x'], 'r.png', { type: 'image/png' })); const { left, top } = e.getBoundingClientRect(); const send = (type) => e.dispatchEvent(new DragEvent(type, { dataTransfer: data, clientX: left + 40, clientY: top + 10, bubbles: true, cancelable: true })); window.dropped = [send('dragover'), send('drop')]; })()`);
+  await expectSoon('images:drop:right', async () => [await js('dropped'), await message(), disk('source.md') === written], [[false, false], '右側には入れられません。左のソースにドロップしてください', true]);
   // A picture dragged from the preview beside it.
   await js(`(() => { const data = new DataTransfer(); data.items.add(new File(['x'], 'a.png', { type: 'image/png' })); data.setData('text/html', '<img data-pm-slice="0 0 []">'); data.setData('text/plain', '![m](asset/a.png)\\n'); const e = document.querySelector('.source .cm-content'); const { left, top } = e.querySelector('.cm-line').getBoundingClientRect(); e.dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: left, clientY: top + 8, bubbles: true, cancelable: true })); })()`);
-  await expectSoon('images:source:drop:from-the-preview', () => disk('source.md').startsWith('![m](asset/a.png)# S\n'), true);
+  await expectSoon('images:source:drop:from-the-preview', () => disk('source.md').startsWith('![m](asset/a.png)![line'), true);
   await dropFiles(wc, [elsewhere('notes.txt')]);
   await expectSoon('images:source:drop:refused', async () => [await message(), disk('source.md').endsWith('後\n'), await dirty()], ['画像ではないファイルは、ノートに入れられません', true, false]);
 
@@ -1743,13 +1811,14 @@ async function images(debug, js, wc, logged) {
     served.push([request.url, request.headers.cookie ?? null, request.headers.referer ?? null]);
     if (request.url === '/moved.png') return response.writeHead(302, { location: '/e.png', 'set-cookie': 'a=1' }).end();
     if (request.url === '/inward.png') return response.writeHead(302, { location: `http://127.0.0.1:${port}/e.png` }).end();
+    if (request.url === '/scheme.png') return response.writeHead(302, { location: 'konai-asset://p/asset/a.png' }).end();
     const [kind, body] = PICTURES[request.url] ?? [];
     response.writeHead(body ? 200 : 404, { 'content-type': kind ?? 'text/plain', 'set-cookie': 'a=1' }).end(body);
   });
   await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
   const { port } = server.address();
   const host = `pictures.test:${port}`;
-  const names2 = ['e.png', 'moved.png', 'inward.png', 's.svg', 'html.png', 'none.png'];
+  const names2 = ['e.png', 'moved.png', 'inward.png', 's.svg', 'html.png', 'none.png', 'scheme.png'];
   put('outside.md', `${names2.map((name) => `![${name}](http://${host}/${name})`).join('\n\n')}\n\n![local](http://127.0.0.1:${port}/e.png)\n\n文の中 ![e](http://${host}/e.png)\n`);
   const outsideText = disk('outside.md');
   await debug('open', 'outside.md');
@@ -1765,19 +1834,19 @@ async function images(debug, js, wc, logged) {
   await pressAt(0);
   // Both places of the same picture, and no other.
   await expectSoon('images:outside:pressed', shown, [LOADED, ...names2.slice(1).map(() => outside(host)), outside(`127.0.0.1:${port}`), LOADED]);
-  for (let i = 1; i < 7; i++) {
+  for (let i = 1; i < 8; i++) {
     await pressAt(i);
-    await expectSoon(`images:outside:pressed:${names2[i] ?? 'local'}`, async () => (await shown())[i], i === 1 ? LOADED : FAILED(i === 6 ? `127.0.0.1:${port}` : host));
+    await expectSoon(`images:outside:pressed:${names2[i] ?? 'local'}`, async () => (await shown())[i], i === 1 ? LOADED : FAILED(i === 7 ? `127.0.0.1:${port}` : host));
   }
   // The server in the person's own network was not asked, neither at first nor by a redirect; and no cookies went.
-  await expectSoon('images:outside:served', () => served, ['/e.png', '/moved.png', '/e.png', '/inward.png', '/s.svg', '/html.png', '/none.png'].map((url) => [url, null, null]));
+  await expectSoon('images:outside:served', () => served, ['/e.png', '/moved.png', '/e.png', '/inward.png', '/s.svg', '/html.png', '/none.png', '/scheme.png'].map((url) => [url, null, null]));
   // Pressed again when it had failed.
   PICTURES['/none.png'] = ['image/png', PIXEL];
   await pressAt(5);
   await expectSoon('images:outside:again', async () => (await shown())[5], LOADED);
   const count = served.length;
   await debug('setView', 'split');
-  await expectSoon('images:outside:remembered', async () => [(await shown()).map(([, kind]) => kind === 'blob'), served.length === count], [[true, true, false, false, false, true, false, true], true]);
+  await expectSoon('images:outside:remembered', async () => [(await shown()).map(([, kind]) => kind === 'blob'), served.length === count], [[true, true, false, false, false, true, false, false, true], true]);
   // In the right side, too.
   await pressAt(4);
   await expectSoon('images:outside:split:pressed', async () => [(await shown())[4], served.length === count + 1], [FAILED(), true]);

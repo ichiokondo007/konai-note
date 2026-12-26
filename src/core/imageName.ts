@@ -23,6 +23,7 @@ export function imageName(file: { name: string; type: string }, now: Date): stri
   return validName(name) && !/^\.[^.]*$/.test(name) ? name : timeName(now) + name.slice(name.lastIndexOf('.'));
 }
 
+/** link is one of relativeLink, which has no character that means something here. */
 export function imageMarkdown({ name, link }: NoteImage): string {
-  return `![${name.replace(/[\\[\]]/g, '\\$&')}](${link})`;
+  return `![${name.replace(/[\\[\]`<]/g, '\\$&')}](${link})`;
 }

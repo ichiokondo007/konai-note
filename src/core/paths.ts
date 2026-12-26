@@ -32,7 +32,7 @@ export function noteName(name: string): string {
 }
 
 /**
- * The link to toFile as seen from fromFile's folder. A space and `% # ? ( )` are written %xx, everything else as it is.
+ * The link to toFile as seen from fromFile's folder. A space and any of %#?()<>` are written %xx, everything else as it is.
  * A name with `:` cannot be linked: resolveLink refuses it.
  */
 export function relativeLink(fromFile: string, toFile: string): string {
@@ -41,7 +41,7 @@ export function relativeLink(fromFile: string, toFile: string): string {
   let same = 0;
   while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
   const link = [...from.slice(same).map(() => '..'), ...to.slice(same)].join('/');
-  return link.replace(/[ %#?()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return link.replace(/[ %#?()<>`]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
 /** %xx back to characters; a run that is not valid UTF-8 (or a lone `%`) stays as it is. */

@@ -225,6 +225,29 @@ export async function writeBytes(root: string, rel: string, bytes: Uint8Array): 
   await writeAtomic(abs, bytes);
 }
 
+/** writeBytes for a new file: false, and nothing written, when the name is taken by then. */
+export async function createFile(root: string, rel: string, bytes: Uint8Array): Promise<boolean> {
+  const abs = await changeablePath(root, rel);
+  await fs.mkdir(path.dirname(abs), { recursive: true });
+  let file;
+  try {
+    file = await fs.open(abs, 'wx');
+  } catch (err) {
+    if (codeOf(err) === 'EEXIST') return false;
+    throw err;
+  }
+  try {
+    await file.writeFile(bytes);
+  } catch (err) {
+    await file.close().catch(() => undefined);
+    // Ours, and only half there.
+    await fs.rm(abs, { force: true }).catch(() => undefined);
+    throw err;
+  }
+  await file.close();
+  return true;
+}
+
 /** An empty file or folder; fails when the name is taken. */
 export async function create(root: string, rel: string, dir: boolean): Promise<void> {
   const abs = await changeablePath(root, rel);

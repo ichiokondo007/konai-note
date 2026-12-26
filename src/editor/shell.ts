@@ -21,8 +21,6 @@ const STATE_TEXTS: Record<SaveState, Key> = { saved: 'saved', saving: 'saving', 
 const VIEWS: [View, Key][] = [['preview', 'viewPreview'], ['source', 'viewSource'], ['split', 'viewSplit']];
 /** What it says when something about the note did not work. */
 const VIEW_MESSAGES: Key[] = ['viewFailed', 'sourceOnly', 'noSplit'];
-/** And about a file that was to be a picture in it. */
-const PICTURE_MESSAGES: Key[] = ['notPicture', 'pictureTooLarge', 'assetIsFile', 'pictureFailed'];
 const NOTE_MESSAGES: Key[] = ['noteNotClosed', 'answerFirst', 'outsideFailed', ...VIEW_MESSAGES];
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: Node[]): HTMLElementTagNameMap[K] {
@@ -265,6 +263,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
   }
 
   async function openShownNote(host: HTMLElement, path: string, text: string): Promise<Note> {
+    /** What was said last of files that were to be pictures in it. */
+    let refusal = '';
     const note = await openNote(host, path, text, wantedView, {
       say,
       onState: (state) => {
@@ -274,10 +274,13 @@ export async function startShell(app: HTMLElement): Promise<void> {
         if (state === 'saved') clearMessage(NOTE_MESSAGES);
       },
       onView: showViews,
-      onRefused: (why, cause) => {
-        if (why === null) clearMessage(PICTURE_MESSAGES);
-        else if (cause !== undefined) tell(why, cause);
-        else message.textContent = say(why);
+      onRefused: (why, more = 0) => {
+        if (why === null) {
+          if (message.textContent === refusal) message.textContent = '';
+          return;
+        }
+        refusal = more > 0 ? say('morePictures', { first: say(why), count: String(more) }) : say(why);
+        message.textContent = refusal;
       },
       onOutsideFailed: (cause) => tell('outsideFailed', cause),
       onUnreadable: () => void inTurn('failed', async () => {

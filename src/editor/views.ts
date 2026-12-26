@@ -6,8 +6,9 @@ import type { Key } from '../core/i18n.ts';
 import { crepeLabelsJa } from '../core/labels.ts';
 import { splitFrontMatter } from '../core/text.ts';
 import { followWait, slowPreview } from '../core/view.ts';
-import type { Images } from './images.ts';
+import { isFromPreview } from './files.ts';
 import { createFindBar } from './findBar.ts';
+import type { Images } from './images.ts';
 import { createPane, type EditorPane } from './preview.ts';
 import { createSource, scrollRatio, scrollTo, type SourcePane } from './source.ts';
 import { noticeView } from './viewers.ts';
@@ -38,6 +39,8 @@ export interface ViewsHost {
   onChange(): void;
   /** Whether a conversion of Japanese input is going on. */
   composing(): boolean;
+  /** Files were dropped on the right side, where nothing is typed. */
+  onDropBeside(): void;
   /** A preview that takes long is being made, or is there. Not told of the first view. */
   onMaking(making: boolean): void;
 }
@@ -209,6 +212,14 @@ export async function createViews(
     }
     if (!gone && view === 'split' && content() !== shown) followSoon();
   }
+
+  // Side by side, the right side takes no files; it says so. Without the first, there would be no drop at all.
+  scroller.addEventListener('dragover', (e) => { if (view === 'split' && e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+  scroller.addEventListener('drop', (e) => {
+    if (view !== 'split' || !e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    if (!isFromPreview(e.dataTransfer)) on.onDropBeside();
+  });
 
   function followScroll(): void {
     const ratio = source && scrollRatio(source.scroller);

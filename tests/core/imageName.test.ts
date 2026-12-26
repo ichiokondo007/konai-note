@@ -29,4 +29,5 @@ test('imageName: null for what is no picture', () => {
 test('imageMarkdown', () => {
   assert.equal(imageMarkdown({ name: 'a.png', link: '../asset/a.png' }), '![a.png](../asset/a.png)');
   assert.equal(imageMarkdown({ name: 'a[1]\\.png', link: 'x' }), '![a\\[1\\]\\\\.png](x)');
+  assert.equal(imageMarkdown({ name: 'a`b<i>.png', link: 'x' }), '![a\\`b\\<i>.png](x)');
 });

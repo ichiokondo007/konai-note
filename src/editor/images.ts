@@ -33,9 +33,14 @@ let saving: Promise<unknown> = Promise.resolve();
 export function saveToAsset(noteFile: string, name: string, bytes: Uint8Array): Promise<string> {
   // One at a time: two of the same name must not both find it free.
   const saved = saving.then(async () => {
-    const path = `${ASSET}/${uniqueName(name, await assetNames())}`;
-    await window.konaiNote.writeBytes(path, bytes);
-    return relativeLink(noteFile, path);
+    const taken = await assetNames();
+    for (;;) {
+      const free = uniqueName(name, taken);
+      const path = `${ASSET}/${free}`;
+      if (await window.konaiNote.createFile(path, bytes)) return relativeLink(noteFile, path);
+      // Something else has taken it just now.
+      taken.add(free);
+    }
   });
   saving = saved.catch(() => undefined);
   return saved;
@@ -86,8 +91,8 @@ export interface Images {
 
 export interface ImagesHost {
   say(key: Key): string;
-  /** Tells the person why a file was not put in; cause is given when something failed. null: takes that away. */
-  onRefused(why: Key | null, cause?: unknown): void;
+  /** Tells the person why a file was not put in, and how many more were not. null: takes that away. */
+  onRefused(why: Key | null, more?: number): void;
 }
 
 let opened = 0;
@@ -160,15 +165,17 @@ export function createImages(root: HTMLElement, noteFile: string, on: ImagesHost
   async function takeAll(files: File[]): Promise<NoteImage[]> {
     on.onRefused(null);
     const images: NoteImage[] = [];
+    const refused: Key[] = [];
     for (const file of files) {
       try {
         const link = await linkFor(noteFile, file);
         images.push({ name: basename(resolveLink(noteFile, link)!), link });
       } catch (cause) {
-        if (cause instanceof Refused) on.onRefused(cause.key);
-        else on.onRefused('pictureFailed', cause);
+        if (!(cause instanceof Refused)) console.error(cause);
+        refused.push(cause instanceof Refused ? cause.key : 'pictureFailed');
       }
     }
+    if (refused[0]) on.onRefused(refused[0], refused.length - 1);
     return images;
   }
 

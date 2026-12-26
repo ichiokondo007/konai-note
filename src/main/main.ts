@@ -10,6 +10,7 @@ import { langOf, t, type Key, type Lang } from '../core/i18n.ts';
 import { mayFetch } from '../core/outsideImage.ts';
 import { target } from './args.ts';
 import type { Target } from './args.ts';
+import { ask } from './ask.ts';
 import { fetchImage } from './fetchImage.ts';
 import * as projectFs from './projectFs.ts';
 import { watch } from './watch.ts';
@@ -133,6 +134,7 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'on
   read: async (rel, held) => projectFs.read(openRoot(), str(rel), held === undefined ? undefined : num(held)),
   write: async (rel, text) => projectFs.write(openRoot(), str(rel), str(text)),
   writeBytes: async (rel, data) => projectFs.writeBytes(openRoot(), str(rel), bytes(data)),
+  createFile: async (rel, data) => projectFs.createFile(openRoot(), str(rel), bytes(data)),
   create: async (rel, dir) => projectFs.create(openRoot(), str(rel), bool(dir)),
   rename: async (from, to) => projectFs.rename(openRoot(), str(from), str(to)),
   trash: async (rel) => shell.trashItem(await projectFs.changeablePath(openRoot(), str(rel))),
@@ -143,7 +145,7 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'on
     if (reason) throw new Error(reason);
   },
   revealInFolder: async (rel) => shell.showItemInFolder(await projectFs.existingPath(openRoot(), str(rel))),
-  fetchImage: async (url) => fetchImage(str(url), (address, init) => net.fetch(address, init)),
+  fetchImage: async (url) => fetchImage(str(url), ask),
   relativePath: async (absolute) => projectFs.relativePath(openRoot(), str(absolute)),
 };
 for (const [name, handler] of Object.entries(handlers)) {
@@ -169,7 +171,7 @@ async function asset(request: Request): Promise<Response> {
 
 /**
  * What goes to the network: only the main process asks (fetchImage), never the page, and never an address in the
- * person's own network. A redirect comes through here as well, before it is followed.
+ * person's own network. fetchImage has checked all this by then; here it holds for whatever else may ask one day.
  */
 function guardNetwork(): void {
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, ({ url, webContentsId }, answer) => {
