@@ -137,8 +137,8 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
   let making: Pair | null = null;
   let atWork: Promise<void> | null = null;
   /**
-   * When konai-draw gave no answer the last time. It takes 30 s to get none: a person who was waiting by then takes that
-   * answer.
+   * When konai-draw was asked and gave no answer the last time. It takes 30 s to get none: a person who was waiting by then
+   * takes that answer.
    */
   let noAnswerAt = -Infinity;
 
@@ -248,9 +248,11 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
       if (!pair.writable) return 'failed';
       if (!isAsked && !isOld(one, pair)) return leave();
 
-      const png = await render(pair.file, over.signal, isAnew(askers));
+      const mayAsk = isAnew(askers);
+      const png = await render(pair.file, over.signal, mayAsk);
       if (over.signal.aborted) return 'failed';
-      if (png === 'noAnswer') noAnswerAt = now();
+      // Else it is the one that is remembered, and no one has waited for it.
+      if (png === 'noAnswer' && (mayAsk || noDraw === null)) noAnswerAt = now();
       if (png === 'none' || png === 'noAnswer') return png;
       // It is there, whatever has become of this one: the others are tried at once.
       noDraw = null;

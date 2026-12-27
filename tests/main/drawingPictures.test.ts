@@ -1353,6 +1353,20 @@ test('asked for while konai-draw is asked by itself: that answer is taken, and t
   }
 });
 
+test('asked for while a save takes the answer that is remembered: that is no new one, and konai-draw is asked', async () => {
+  const b = await failing([D], 'noAnswer');
+  b.auto.how = null;
+  await b.put(D, drawn('saved'));
+  b.change(D);
+  const save = await b.render(1);
+  const asked = b.pictures.redraw(D);
+  b.pass(5);
+  save.answer('noAnswer');
+  (await b.render(2)).answer(png('made'));
+  assert.equal(await asked, 'made');
+  assert.deepEqual(anew(b), [false, false, true]);
+});
+
 test('saved while konai-draw is asked anew: it is drawn with what it is now, and not asked again', async () => {
   const b = await failing([D], 'noAnswer');
   b.auto.how = null;
