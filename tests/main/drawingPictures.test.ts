@@ -800,7 +800,8 @@ test('what is being made is not queued again for the same content', async () => 
   await b.pictures.lookAtAll();
   const render = await b.render(0);
   b.change('asset');
-  await b.pictures.lookAtAll();
+  // A look, and that is all.
+  await b.pictures.redraw('');
   render.answer('failed');
   await until('the end', () => !b.pictures.all[0]!.making);
   assert.equal(b.renders.length, 1);
@@ -853,4 +854,102 @@ test('Windows: a drawing that cannot be read for a moment is read again, and is 
   b.change(D);
   await b.looked();
   assert.equal(await b.markAt('asset/c.png'), hashOf(drawn('c')));
+});
+
+test('a picture with no mark: made anew also when its drawing, or another one, is saved every 3 s from the opening on', async () => {
+  const b = await bench({ [D]: drawn('0'), [P]: png('own'), 'asset/konai/b.konai': drawn('b'), 'asset/b.png': png('own b') });
+  b.auto.how = png;
+  await b.pictures.lookAtAll();
+  for (let i = 1; i <= 5; i++) {
+    b.pass(2500);
+    await b.put(D, drawn(String(i)));
+    b.change(D);
+    await b.looked();
+  }
+  assert.equal(await b.markAt(P), hashOf(drawn('5')));
+  // The other one was never touched until now.
+  b.pass(2500);
+  await b.put('asset/konai/b.konai', drawn('edited'));
+  b.change('asset/konai/b.konai');
+  await b.looked();
+  assert.equal(await b.markAt('asset/b.png'), hashOf(drawn('edited')));
+});
+
+test('left alone as a notice came: the look after it has it made, also when that is before the end', async (t) => {
+  const b = await bench({ [D]: drawn('1') });
+  await b.pictures.lookAtAll();
+  const render = await b.render(0);
+  b.pictures.changed(['asset']);
+  // The look comes while the new file, which is not to take its place, is being removed.
+  const { rm } = fs;
+  let looks = 0;
+  t.mock.method(fs, 'rm', async (...args: Parameters<typeof rm>) => {
+    if (looks++ === 0) {
+      b.timeUp();
+      await b.pictures.redraw('');
+    }
+    return rm(...args);
+  });
+  render.answer(png('1'));
+  (await b.render(1)).answer(png('2'));
+  await until('the picture', async () => await b.markAt(P) === hashOf(drawn('1')));
+});
+
+test('lookAtAll while one is drawn: when that fails, it is tried again at once; when it is made, that is all', async () => {
+  for (const how of ['failed', png('old')] as const) {
+    const b = await bench({ [D]: drawn('1') });
+    await b.pictures.lookAtAll();
+    const hangs = await b.render(0);
+    // Another konai-draw was chosen.
+    await b.pictures.lookAtAll();
+    b.auto.how = png;
+    hangs.answer(how);
+    await until('the end', () => !b.pictures.all[0]!.making);
+    assert.deepEqual([b.renders.length, await b.markAt(P)], [how === 'failed' ? 2 : 1, hashOf(drawn('1'))]);
+  }
+});
+
+test('Windows: stop does not wait for files that are held', async (t) => {
+  const isDrawing = ([file]: unknown[]): boolean => String(file).endsWith('.konai');
+  let reads = 0;
+  let onRead = (): void => {};
+  const benches = [await bench({ [D]: drawn('1') }), await bench({ [D]: drawn('1') })] as const;
+  for (const b of benches) {
+    await b.pictures.lookAtAll();
+    await b.render(0);
+  }
+  held(t, 'readFile', (args) => {
+    if (!isDrawing(args)) return false;
+    reads++;
+    onRead();
+    return true;
+  });
+  // Before the picture is there.
+  const over = benches[0].pictures.stop();
+  benches[0].renders[0]!.answer(png('late'));
+  await over;
+  assert.equal(reads, 0);
+  // At the last check: that is brought to its end, with its 6 tries, and nothing is read after it.
+  let stopped: Promise<void> | null = null;
+  onRead = () => { stopped ??= benches[1].pictures.stop(); };
+  benches[1].renders[0]!.answer(png('late'));
+  await until('the stop', () => stopped !== null);
+  await stopped;
+  assert.equal(reads, 6);
+});
+
+test('a redraw that fails does not change when it is tried again by itself', async () => {
+  const b = await bench({ [D]: drawn('bad') });
+  b.auto.how = () => 'failed';
+  await b.pictures.lookAtAll();
+  await b.looked();
+  for (let i = 0; i < 3; i++) assert.equal(await b.pictures.redraw(D), 'failed');
+  assert.equal(b.renders.length, 4);
+  for (const wanted of [5, 6]) {
+    // 1 minute, and then 2.
+    b.pass((wanted - 4) * 60_000);
+    b.change('asset');
+    await b.looked();
+    assert.equal(b.renders.length, wanted);
+  }
 });

@@ -88,7 +88,7 @@ interface Known {
    * was quiet. Another one by now was changed after it. null: that is not known.
    */
   since: string | null;
-  /** When the picture, or since, was first seen. */
+  /** When the picture was first seen. Not later, whatever is saved: from LATE_MS after it, a change counts as one. */
   at: number;
   /** The last failure, with what it was of (sameAs), and until when that is left alone. null: none, or it was made since. */
   failed: { why: 'none' | 'failed'; hash: string; of: string; wait: number; until: number } | null;
@@ -160,7 +160,7 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
     known.set(drawing, one);
     if (state !== 'unreadable') one.state = state;
     // While more may come, a picture may be there before its drawing: that is no pair.
-    if (one.since === null && stirred === null && writable && (state === 'drawn' || state === 'empty')) Object.assign(one, { since: hash, at: now() });
+    if (one.since === null && stirred === null && writable && (state === 'drawn' || state === 'empty')) one.since = hash;
     return one;
   }
 
@@ -172,9 +172,17 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
   /** Whether the picture is not just coming from outside, maybe with a drawing that is not there yet. */
   const isSettled = ({ at }: Known): boolean => stirred === null || now() - at >= LATE_MS;
 
+  /** For make: what is there is for the next look, or as it should be. That look is not to take it for being made. */
+  function leave(): 'same' {
+    making = null;
+    return 'same';
+  }
+
   /** null: the drawing is gone. */
   async function make(drawing: string, isAsked: boolean): Promise<Redrawn | null> {
     for (;;) {
+      // Before each read, too: that may wait for a file that is held.
+      if (over.signal.aborted) return 'failed';
       const pair = await readPair(drawing);
       if (over.signal.aborted) return 'failed';
       const one = known.get(drawing);
@@ -186,16 +194,17 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
       making = pair;
       // Another picture came meanwhile: that one stays, or the next look has it made. What was asked for was to replace
       // the one that was there then.
-      if (isAsked && before && pair.png !== null && pair.png !== before.png) return 'same';
+      if (isAsked && before && pair.png !== null && pair.png !== before.png) return leave();
       if (pair.state === 'unreadable') return 'failed';
       one.state = pair.state;
       if (pair.state !== 'drawn') return pair.state;
       if (!pair.writable) return 'failed';
-      if (!isAsked && !isOld(one, pair)) return 'same';
+      if (!isAsked && !isOld(one, pair)) return leave();
 
       const png = await render(pair.file, over.signal);
+      if (over.signal.aborted) return 'failed';
       if (png === 'none') return png;
-      const isStill = async (): Promise<boolean> => isDeepStrictEqual(await readPair(drawing), pair) && !over.signal.aborted;
+      const isStill = async (): Promise<boolean> => !over.signal.aborted && isDeepStrictEqual(await readPair(drawing), pair) && !over.signal.aborted;
       if (png === 'failed') {
         // It may have been given half a file.
         if (await isStill()) return png;
@@ -207,6 +216,7 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
         const is = known.get(drawing);
         // A notice has come since the look: the next one decides.
         isLeft = !isAsked && !(is && isSettled(is));
+        if (isLeft) leave();
         return !isLeft && await isStill();
       });
       if (put === 'refused') {
@@ -246,15 +256,19 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
 
   function noteFailure(drawing: string, how: Redrawn | null, isAsked: boolean): void {
     const one = known.get(drawing);
-    if (!one || !making) return;
+    if (!one) return;
     if (how !== 'none' && how !== 'failed') {
       one.failed = null;
       return;
     }
+    if (!making) return;
     const before = one.failed;
     const { hash } = making;
     const of = sameAs(making);
-    const wait = before?.why === 'failed' && before.of === of ? Math.min(2 * before.wait, AGAIN_AT_MOST_MS) : AGAIN_MS;
+    const isAgain = before?.why === 'failed' && how === 'failed' && before.of === of;
+    // That a person tries it does not put off the next try.
+    if (isAsked && isAgain) return;
+    const wait = isAgain ? Math.min(2 * before.wait, AGAIN_AT_MOST_MS) : AGAIN_MS;
     one.failed = { why: how, hash, of, wait, until: now() + wait };
     // One that fails each time is not told again for each other one that is made between.
     if (isAsked || (before?.why === how && before.hash === hash) || toldWhy.has(how)) return;
@@ -267,9 +281,9 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
     tell();
   }
 
-  /** Whether a look has the picture made. isEager: what has failed is not left alone. */
+  /** Whether a look has the picture made. isEager: what has failed is not left alone, nor what may be about to fail. */
   function isTurn(drawing: string, one: Known, pair: Pair, isEager: boolean): boolean {
-    if (waiting.has(drawing) || (drawing === current && making && sameAs(making) === sameAs(pair))) return false;
+    if (waiting.has(drawing) || (!isEager && drawing === current && making && sameAs(making) === sameAs(pair))) return false;
     // No program is started where there is none: that may be tried each time.
     if (!isEager && one.failed?.why === 'failed' && one.failed.of === sameAs(pair) && now() < one.failed.until) return false;
     // Where it cannot be read, or no picture can be written, the person is to hear of it.
