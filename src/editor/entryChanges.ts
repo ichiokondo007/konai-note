@@ -40,6 +40,7 @@ export function createEntryChanges(
    */
   async function changeEntry(path: string, work: () => Promise<boolean>, movedTo: string | null): Promise<Key | null | false> {
     const file = right.file !== null && isWithin(right.file, path) ? right.file : null;
+    const wereCards = right.pictures !== null;
     if (file !== null) {
       const failure = await right.flush();
       if (failure) return failure;
@@ -53,7 +54,9 @@ export function createEntryChanges(
     }
     // It is not there any more.
     goOn.forget((other) => isWithin(other, path));
-    if (file !== null && movedTo !== null) await right.show(movedTo + file.slice(path.length));
+    if (file === null || movedTo === null) return null;
+    const to = movedTo + file.slice(path.length);
+    await (wereCards ? right.showPictures(to) : right.show(to));
     return null;
   }
 

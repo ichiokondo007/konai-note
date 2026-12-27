@@ -103,6 +103,9 @@ const x = 1;
 /** A PNG of one pixel. */
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
+/** A picture that is 10 pixels wide. */
+const SQUARE = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#0f766e"/></svg>';
+
 /** The settings the app has kept in a step. */
 const settingsOf = (step) => join(profile, step, 'settings.json');
 
@@ -234,7 +237,24 @@ const STEPS = {
       'asset/konai/図 1.konai': drawing(1), 'asset/konai/empty.konai': drawing(0), 'asset/konai/broken.konai': '{}', 'asset/konai/same.konai': drawing(0),
     });
     const without = project('draw-without', { 'README.md': '![図](asset/a.png)\n', 'other.md': '# O\n', 'asset/konai/there.konai': drawing(0) });
-    return [[dir], [note], [without]];
+    const cards = project('cards', {
+      'README.md': '# C\n\none\n', 'other.md': '# O\n', 'top.png': PIXEL,
+      'docs/api.md': '# API\n', 'docs/shots/x.png': PIXEL,
+      'few/one.png': PIXEL,
+      'pics/10.svg': SQUARE, 'pics/2.svg': SQUARE, 'pics/b.png': PIXEL, 'pics/broken.png': 'not a picture', 'pics/c.JPG': PIXEL, 'pics/notes.txt': 'x', 'pics/sub/z.png': PIXEL,
+      'asset/photo.png': readFileSync('tests/fixtures/drawing.png'), 'asset/konai/図.konai': drawing(2), 'asset/konai/empty.konai': drawing(0), 'asset/konai/bad.konai': '{}',
+      ...Object.fromEntries(['構成', 'a', 'a very long name of a picture that goes on and on, as those of screenshots do 2026-12-28 10.15.32', '長い名前の画像'.repeat(8), 'without_any_space_'.repeat(6)].map((name) => [`looks/${name}.svg`, DRAWING])),
+      'looks/small.svg': SQUARE, 'looks/broken.png': 'not a picture',
+      'looks/tall.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="900"><rect width="60" height="900" fill="#0f766e"/></svg>',
+      'looks/wide.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="60"><rect width="900" height="60" fill="#0f766e"/></svg>',
+    });
+    project('cards-other', { 'asset/photo.png': PIXEL, 'other.md': '' });
+    const outside = project('cards-outside', {
+      'README.md': '# C\n', 'pics/a.png': PIXEL, 'pics/b.png': PIXEL, 'pics/c.png': PIXEL, 'asset/photo.png': PIXEL,
+      ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`many/${String(i).padStart(3, '0')}.png`, PIXEL])),
+      'asset/konai/図.konai': drawing(2), 'asset/konai/empty.konai': drawing(0), 'asset/konai/bad.konai': '{}',
+    });
+    return [[dir], [note], [without], [cards], [outside]];
   },
   settings: () => {
     // Nothing in Japanese: in English, no Japanese is left on the page.

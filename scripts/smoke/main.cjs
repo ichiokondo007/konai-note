@@ -7,7 +7,8 @@
 //   KONAI_NOTE_STEP=images     pictures: shown, pasted, dropped, and from outside when pressed
 //   KONAI_NOTE_STEP=view       the three views of a note, and find in the note
 //   KONAI_NOTE_STEP=daily      the window's place and title, the width of the list, find in a file that is no note
-//   KONAI_NOTE_STEP=draw       the pictures of drawings, made by a stand-in for konai-draw (KONAI_NOTE_DRAW), and in a note
+//   KONAI_NOTE_STEP=draw       the pictures of drawings, made by a stand-in for konai-draw (KONAI_NOTE_DRAW), in a note
+//                              and as the cards of a folder
 //   KONAI_NOTE_STEP=settings   language, theme, size and what else is kept; the `/` menu, tables, undo
 // KONAI_NOTE_SHOTS=<folder> also saves pictures of the window there, to look at.
 // KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
@@ -23,6 +24,7 @@ const { failedSave } = require('./failedSave.cjs');
 const { latePicture, latePictureAtTheEnd } = require('./latePicture.cjs');
 const { daily } = require('./daily.cjs');
 const { inTheBin, ownClipboard, realBin } = require('./desktop.cjs');
+const { cardsFollow, cardsShown } = require('./cards.cjs');
 const { draw, drawing, drawInNote, drawWithout } = require('./draw.cjs');
 const { pictureInPanes } = require('./pictureInPanes.cjs');
 const { windowChecks } = require('./window.cjs');
@@ -2637,6 +2639,19 @@ async function settingsChanged(debug, js, wc, logged) {
   await expectSoon('settings:english:drawings:menu', () => js(`[...document.querySelectorAll('.context-menu .label')].map((e) => e.textContent)`), ['Make the picture again']);
   await allEnglish('drawings:page');
   press(wc, 'Escape');
+  // The same as cards, and one of them by itself.
+  await click(wc, '.tree [data-path="asset"] span:last-child');
+  const CARDS = `[document.querySelector('.cards')?.getAttribute('aria-label') ?? null, ...[...document.querySelectorAll('.card')].map((e) => e.getAttribute('aria-label'))]`;
+  await expectSoon('settings:english:cards', () => js(CARDS),
+    ['Pictures', 'broken.png — drawing — The drawing cannot be read', 'empty.png — drawing — Not drawn yet', 'late.png — drawing — There is no picture yet']);
+  await allEnglish('cards');
+  await back();
+  await expectSoon('settings:japanese:cards', () => js(CARDS), ['画像の一覧', 'broken.png — 図 — 図を読めません', 'empty.png — 図 — まだ描かれていません', 'late.png — 図 — 絵がまだありません']);
+  await click(wc, '.card');
+  await expectSoon('settings:japanese:card', () => js(`[document.querySelector('.back').textContent, ${NOTICE}]`), ['← 一覧へ', '図を読めません']);
+  await toEnglish();
+  await expectSoon('settings:english:card', () => js(`[document.querySelector('.back').textContent, ${NOTICE}]`), ['← All pictures', 'The drawing cannot be read']);
+  await allEnglish('card');
   await back();
   await debug('open', 'bin.dat');
   await expectSoon('settings:notice:japanese', () => js(NOTICE), '表示できません');
@@ -2760,6 +2775,15 @@ async function settingsChanged(debug, js, wc, logged) {
     const ink = await lightness(js, part, 'color');
     check(`settings:dark:${part}:letters`, ink > 0.5, String(ink));
   }
+  await click(wc, '.tree [data-path="asset"] span:last-child');
+  await until(() => js(`!!document.querySelector('.card')`), Boolean);
+  for (const [part, property, isLight] of [['.pictures', 'backgroundColor', false], ['.card-picture', 'backgroundColor', false], ['.card-name', 'color', true], ['.card-said', 'color', true]]) {
+    const got = await lightness(js, part, property);
+    check(`settings:dark:${part}:${property}`, isLight ? got > 0.5 : got < 0.3, String(got));
+  }
+  await debug('open', 'README.md');
+  await toCode();
+  await js(`document.querySelector('.content .ProseMirror img[src^="data:"]').scrollIntoView({ block: 'center' })`);
   const darkPicture = await inPicture();
   check('settings:dark:picture', lightPicture > 0.9 && darkPicture < 0.3, `${lightPicture}, ${darkPicture}`);
   await click(wc, '.settings-bar .theme');
@@ -3437,6 +3461,8 @@ const steps = {
     draw({ check, dialog, expectSoon, menuItem, until, windowGone }),
     drawInNote({ answers, check, click, expectSoon, menuItem, noteTools, pictures, press, shot, sleep, typingTools, until, windowGone }),
     drawWithout({ check, click, expectSoon, noteTools, sleep, until }),
+    cardsShown({ answers, check, click, dialog, expectSoon, menuItem, noteTools, pictures, press, shot, sleep, until, windows: BrowserWindow.getAllWindows }),
+    cardsFollow({ answers, check, click, expectSoon, noteTools, pictures, press, shot, sleep, until }),
   ],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };

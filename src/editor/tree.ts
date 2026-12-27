@@ -26,6 +26,8 @@ export interface Tree {
 /** What the list asks for. A change gives why it was not done, or null; it does not reject. */
 export interface TreeRequests extends OsRequests {
   open(path: string): Promise<void>;
+  /** The name of a folder was pressed: its pictures are to be shown, if it has any. */
+  openPictures(dir: string): Promise<void>;
   /** Opens a note that was just made, ready to type in. */
   openNew(path: string): Promise<void>;
   create(path: string, dir: boolean): Promise<Key | null>;
@@ -113,6 +115,11 @@ export function createTree(host: HTMLElement, say: (key: Key) => string, on: Tre
     if (entry.name === 'node_modules' || entry.name.startsWith('.')) element.classList.add('faint');
     const name = document.createElement('span');
     name.textContent = entry.name;
+    if (entry.dir) {
+      const mark = document.createElement('span');
+      mark.className = 'mark';
+      element.append(mark);
+    }
     element.append(name);
     return element;
   }
@@ -178,11 +185,16 @@ export function createTree(host: HTMLElement, say: (key: Key) => string, on: Tre
     render();
   }
 
-  function activate(entry: Entry): void {
-    moveTo(entry.path);
-    if (!entry.dir) void on.open(entry.path);
-    else if (open.has(entry.path)) closeDir(entry.path);
-    else openDir(entry.path);
+  function toggleDir(dir: string): void {
+    moveTo(dir);
+    if (open.has(dir)) closeDir(dir);
+    else openDir(dir);
+  }
+
+  function activate({ path, dir }: Entry): void {
+    if (dir) toggleDir(path);
+    else moveTo(path);
+    void (dir ? on.openPictures(path) : on.open(path));
   }
 
   // --- New, rename, delete ---
@@ -325,7 +337,10 @@ export function createTree(host: HTMLElement, say: (key: Key) => string, on: Tre
 
   host.addEventListener('click', (e) => {
     const row = rowAt(e);
-    if (row) activate(row.entry);
+    if (!row) return;
+    // The mark of a folder only opens and closes it.
+    if (e.target instanceof Element && e.target.closest('.mark')) toggleDir(row.entry.path);
+    else activate(row.entry);
   });
 
   host.addEventListener('contextmenu', (e) => {
