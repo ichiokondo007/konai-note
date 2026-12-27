@@ -143,6 +143,25 @@ function difference(expected, actual) {
   return `line ${line}: expected ${JSON.stringify(expected.slice(at, at + 200))}, got ${JSON.stringify(actual.slice(at, at + 200))}`;
 }
 
+/** A body, where an X is typed, and what the body is then. */
+const EMPTY = {
+  'line': ['a\n\n<br />\n\nb\n\n<br>\n\nc\\-d\n', 'a', 'aX\n\n<br />\n\nb\n\n<br>\n\nc\\-d\n'],
+  'line:before': ['a\n\n<br />\n\nb\n', 'b', 'a\n\n<br />\n\nbX\n'],
+  'line:first': ['<br />\n\na\n\nb\\-c\n', 'a', '<br />\n\naX\n\nb\\-c\n'],
+  'line:last': ['a\n\nb\\-c\n\n<br />\n', 'a', 'aX\n\nb\\-c\n\n<br />\n'],
+  'space': ['a\n\n&#x20;\n\nb\\-c\n', 'a', 'aX\n\n&#x20;\n\nb\\-c\n'],
+  'space:no-break': ['a\n\n&nbsp;\n\nb\\-c\n', 'a', 'aX\n\n&nbsp;\n\nb\\-c\n'],
+  'space:full-width': ['a\n\n\u3000\n\nb\\-c\n', 'a', 'aX\n\n\u3000\n\nb\\-c\n'],
+  'space:bold': ['a\n\n*&#x20;*\n\n[&#x20;](x)\n\n` `\n\nb\\-c\n', 'a', 'aX\n\n*&#x20;*\n\n[&#x20;](x)\n\n` `\n\nb\\-c\n'],
+  'item': ['- one\n-\n- two\n', 'one', '- oneX\n- <br />\n- two\n'],
+  'item:only': ['-\n\nb\n', 'b', '-\n\nbX\n'],
+  'item:task': ['- [ ] one\n- [ ] <br />\n', 'one', '- [ ] oneX\n- [ ] <br />\n'],
+  'item:rule': ['- one\n- ***\n', 'one', '- oneX\n- ***\n'],
+  'item:line': ['- one\n\n  <br />\n\n  more\n', 'one', '- oneX\n\n  <br />\n\n  more\n'],
+  'cell': ['| a | b |\n| - | - |\n| x |   |\n', 'x', '| a  | b |\n| -- | - |\n| xX |   |\n'],
+  'quote': ['> one\n>\n> <br />\n>\n> two\n', 'one', '> oneX\n>\n> <br />\n>\n> two\n'],
+};
+
 async function roundtrip(debug) {
   const dir = path.join(root, 'tests', 'fixtures', 'roundtrip');
   const names = fs.readdirSync(dir).map((file) => path.basename(file, '.md')).sort();
@@ -162,6 +181,11 @@ async function roundtrip(debug) {
       reasons.push(`after ${anchor}: ${r === body ? 'nothing changed' : difference(body.replace(anchor, `${anchor}X`), r)}`);
     }
     check(`roundtrip:${name}:block`, reasons.length === 0, reasons.join(' / '));
+  }
+  // Paragraphs with nothing in them that are in the file, and the empty ones of lists, tables and quotes.
+  for (const [name, [body, anchor, wanted]] of Object.entries(EMPTY)) {
+    const [same, r] = [await debug('roundTrip', body), await debug('typeAfter', body, anchor, 'X')];
+    check(`roundtrip:empty:${name}`, same === body && r === wanted, JSON.stringify([same, r]));
   }
 }
 
@@ -1602,6 +1626,23 @@ async function dropFiles(wc, paths) {
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const pastePicture = (js, name) => js(`__konaiNoteDebug.paste(Uint8Array.from(${JSON.stringify([...PIXEL])}), ${JSON.stringify(name)})`);
 
+/** To type in the preview as a person does. */
+function typingTools(js, wc) {
+  /** Selects text in a block of the preview; at its end when from is not given. */
+  const select = async (selector, from, to = from) => {
+    const range = `const text = document.createTreeWalker(document.querySelector('.content .ProseMirror ${selector}'), NodeFilter.SHOW_TEXT).nextNode(); const [from, to] = [${from ?? 'text.length'}, ${to ?? 'text.length'}]; const chosen = getSelection();`;
+    // A note that has just been opened may still put its own cursor back.
+    await until(async () => {
+      await js(`(() => { ${range} document.querySelector('.content .ProseMirror').focus(); chosen.setBaseAndExtent(text, from, text, to); })()`);
+      await sleep(200);
+      return js(`(() => { ${range} return chosen.anchorNode === text && chosen.anchorOffset === from && chosen.focusOffset === to; })()`);
+    }, Boolean, 10);
+  };
+  const typeKeys = async (keys) => { for (const keyCode of keys) { for (const kind of ['keyDown', 'char', 'keyUp']) wc.sendInputEvent({ type: kind, keyCode }); await sleep(30); } };
+  const paragraphs = () => js(`[...document.querySelectorAll('.content .ProseMirror > p')].map((p) => p.textContent)`);
+  return { select, typeKeys, paragraphs };
+}
+
 async function images(debug, js, wc, logged) {
   const { dir, disk, put, type, text, dirty, status, message } = noteTools('images', debug, js);
   const elsewhere = (name) => path.join(process.env.KONAI_NOTE_TEMP, 'elsewhere', name);
@@ -1665,17 +1706,7 @@ async function images(debug, js, wc, logged) {
   await expectSoon('images:paste:from-a-page', () => [disk('README.md').includes('](asset/copied.png)'), disk('README.md').includes('https:'), added().includes('copied.png')], [true, false, true]);
 
   // --- Typed on after a paste, with real keys ---
-  /** Selects text in a block of the preview; at its end when from is not given. */
-  const select = async (selector, from, to = from) => {
-    const range = `const text = document.createTreeWalker(document.querySelector('.content .ProseMirror ${selector}'), NodeFilter.SHOW_TEXT).nextNode(); const [from, to] = [${from ?? 'text.length'}, ${to ?? 'text.length'}]; const chosen = getSelection();`;
-    // A note that has just been opened may still put its own cursor back.
-    await until(async () => {
-      await js(`(() => { ${range} document.querySelector('.content .ProseMirror').focus(); chosen.setBaseAndExtent(text, from, text, to); })()`);
-      await sleep(200);
-      return js(`(() => { ${range} return chosen.anchorNode === text && chosen.anchorOffset === from && chosen.focusOffset === to; })()`);
-    }, Boolean, 10);
-  };
-  const typeKeys = async (keys) => { for (const keyCode of keys) { for (const kind of ['keyDown', 'char', 'keyUp']) wc.sendInputEvent({ type: kind, keyCode }); await sleep(30); } };
+  const { select, typeKeys, paragraphs } = typingTools(js, wc);
   await debug('open', 'end.md');
   await select('p');
   await pastePicture(js, 'one.png');
@@ -1691,7 +1722,6 @@ async function images(debug, js, wc, logged) {
   await typeKeys('xyz');
   await expectSoon('images:type-after:heading', () => disk('heading.md'), '# H\n\n![h.png](asset/h.png)\n\nxyz\n');
   // Whatever follows, what is typed gets a paragraph of its own; until then nothing of that is in the file.
-  const paragraphs = () => js(`[...document.querySelectorAll('.content .ProseMirror > p')].map((p) => p.textContent)`);
   for (const file of fs.readdirSync(path.join(dir, 'follow'))) {
     const name = path.basename(file, '.md');
     const old = disk(`follow/${file}`);
@@ -1701,10 +1731,9 @@ async function images(debug, js, wc, logged) {
     await select('p');
     await pastePicture(js, `f-${name}.png`);
     await expectSoon(`images:follow:${name}`, async () => [disk(`follow/${file}`), await dirty()], [pasted + tail, false]);
-    // Left unused, it goes; undone and done again, it is not in the file either.
-    const there = await paragraphs();
+    // Left unused, it stays on the screen, and is not in the file; undone and done again neither.
     await select('p');
-    await expectSoon(`images:follow:${name}:left`, async () => [there.includes(''), (await paragraphs()).includes(''), await text()], [true, false, pasted + tail]);
+    await expectSoon(`images:follow:${name}:left`, async () => [(await paragraphs()).includes(''), await text()], [true, pasted + tail]);
     menuItem(wc, '編集', '元に戻す');
     await expectSoon(`images:follow:${name}:undo`, text, old);
     menuItem(wc, '編集', 'やり直す');
@@ -1957,6 +1986,140 @@ async function images(debug, js, wc, logged) {
   server.close();
 }
 
+/** Empty paragraphs are not in the file, however they come to be. With real keys and the menu's undo. */
+async function emptyParagraphs(debug, js, wc) {
+  const { disk, put, text, dirty } = noteTools('empty', debug, js);
+  const { select, typeKeys, paragraphs } = typingTools(js, wc);
+  const enter = async () => { wc.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' }); wc.sendInputEvent({ type: 'char', keyCode: '\r' }); wc.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' }); await sleep(50); };
+  const undo = async () => { menuItem(wc, '編集', '元に戻す'); await sleep(150); };
+  const redo = async () => { menuItem(wc, '編集', 'やり直す'); await sleep(150); };
+  /** The kind of the block of the note the cursor is in, and the text of that. */
+  const cursorIn = () => js(`(() => { const at = getSelection().anchorNode; const block = [...document.querySelector('.content .ProseMirror').children].find((e) => e.contains(at)); return block ? [block.tagName, block.textContent] : null; })()`);
+  /** Longer than a save takes, and than what is typed before and after is undone together. */
+  const PAUSE = 1000;
+  /** Opens a new note with this in it. */
+  const start = async (name, body) => { put(`${name}.md`, body); await debug('open', `${name}.md`); };
+  const link = (name) => `![${name}.png](asset/${name}.png)`;
+  /** Types in the first paragraph, and expects this of the file. */
+  const typeFirst = async (name, wanted) => {
+    await select('p');
+    await typeKeys('q');
+    await expectSoon(`empty:${name}:type-elsewhere`, async () => [disk(`${name}.md`), await dirty()], [wanted, false]);
+    await debug('open', 'README.md');
+    await debug('open', `${name}.md`);
+    await expectSoon(`empty:${name}:opened-again`, text, wanted);
+  };
+
+  await start('undone', 'a\n\nb\n');
+  await select('p');
+  await pastePicture(js, 'u1.png');
+  await until(text, (t) => t.includes('u1'));
+  await sleep(PAUSE);
+  await typeKeys('xyz');
+  await sleep(PAUSE);
+  await expectSoon('empty:undone:typed', () => disk('undone.md'), `a\n\n${link('u1')}\n\nxyz\n\nb\n`);
+  await select('p');
+  await undo();
+  await expectSoon('empty:undone', () => disk('undone.md'), `a\n\n${link('u1')}\n\nb\n`);
+  await typeFirst('undone', `aq\n\n${link('u1')}\n\nb\n`);
+
+  await start('redone', 'a\n\nb\n');
+  await select('p');
+  await pastePicture(js, 'u2.png');
+  await until(text, (t) => t.includes('u2'));
+  await sleep(PAUSE);
+  await typeKeys('xyz');
+  await sleep(PAUSE);
+  await select('p');
+  await undo();
+  await undo();
+  await expectSoon('empty:undone:twice', () => disk('redone.md'), 'a\n\nb\n');
+  await redo();
+  await expectSoon('empty:redone', () => disk('redone.md'), `a\n\n${link('u2')}\n\nb\n`);
+  await typeFirst('redone', `aq\n\n${link('u2')}\n\nb\n`);
+
+  await start('entered', 'a\n\nb\n');
+  await select('p');
+  await pastePicture(js, 'u3.png');
+  await until(text, (t) => t.includes('u3'));
+  await sleep(PAUSE);
+  await enter();
+  await expectSoon('empty:entered:shown', async () => (await paragraphs()).filter((t) => t === '').length, 2);
+  await typeFirst('entered', `aq\n\n${link('u3')}\n\nb\n`);
+
+  await start('enter-paste', 'a\n\nb\n');
+  await select('p');
+  await enter();
+  await pastePicture(js, 'u4.png');
+  await until(text, (t) => t.includes('u4'));
+  await select('p:last-of-type');
+  await expectSoon('empty:enter-paste', async () => [disk('enter-paste.md'), await dirty()], [`a\n\n${link('u4')}\n\nb\n`, false]);
+  await typeFirst('enter-paste', `aq\n\n${link('u4')}\n\nb\n`);
+
+  // Without a picture. What is round it stays as it was written, and it is not said that there is something to save.
+  /** Notes what the state of the save says from now on. */
+  const watchState = () => js(`(() => { window.said = []; window.watching?.disconnect(); window.watching = new MutationObserver(() => window.said.push(document.querySelector('.save-state').textContent)); window.watching.observe(document.querySelector('.save-state'), { childList: true, characterData: true, subtree: true }); })()`);
+  const saidUnsaved = () => js(`window.said.includes('未保存')`);
+  for (const [name, body, act, wanted] of [
+    ['enter', 'a\n\nb\n', enter, 'aq\n\nb\n'],
+    ['enter:twice', 'a\n\nb\n', async () => { await enter(); await enter(); }, 'aq\n\nb\n'],
+    ['enter:odd', 'a\n\n\nb\\-c\n* * *\n~~~\nd\n~~~\n', async () => { await enter(); await enter(); }, 'aq\n\nb\\-c\n* * *\n~~~\nd\n~~~\n'],
+    ['spaces', 'a\n\nb\n', async () => { await enter(); await typeKeys('  '); }, 'aq\n\nb\n'],
+    ['line', 'a\n\n<br />\n\nb\n\n<br>\n\nc\\-d\n', enter, 'aq\n\n<br />\n\nb\n\n<br>\n\nc\\-d\n'],
+    ['end', 'a\n\nb\n', async () => { await select('p:last-of-type'); await enter(); await enter(); }, 'aq\n\nb\n'],
+    ['quote', '> a\n\nb\n', enter, '> aq\n\nb\n'],
+  ]) {
+    const file = name.replace(':', '-');
+    await start(file, body);
+    await select('p');
+    const before = (await js(`document.querySelectorAll('.content .ProseMirror p').length`));
+    await watchState();
+    await act();
+    await sleep(PAUSE);
+    await expectSoon(`empty:${name}`, async () => [disk(`${file}.md`), await text() === body, await dirty(), await saidUnsaved(), await js(`document.querySelectorAll('.content .ProseMirror p').length`) > before], [body, true, false, false, true]);
+    await typeFirst(file, wanted);
+  }
+  // An empty item is one of the list, and is written as before.
+  await start('item', '- one\n- two\n');
+  await select('li p');
+  await enter();
+  await expectSoon('empty:item', () => disk('item.md'), '- one\n- <br />\n- two\n');
+
+  // The cursor is never in the picture or in what follows, wherever undo and redo leave it.
+  for (const [kind, after] of [['code', '```\ncode\n```\n'], ['picture', '![p](asset/p.png)\n\nlast\n']]) for (const [name, steps] of Object.entries({
+    'paste': [], 'undo': [undo], 'redo': [undo, redo], 'redo:undo': [undo, redo, undo], 'two': ['c2'],
+    'two:undo': ['c2', undo], 'two:undo:redo': ['c2', undo, redo], 'two:undo:undo': ['c2', undo, undo], 'two:undo:undo:redo': ['c2', undo, undo, redo], 'two:undo:undo:redo:redo': ['c2', undo, undo, redo, redo],
+  })) {
+    const file = `cursor-${kind}-${name.replaceAll(':', '-')}`;
+    await start(file, `a\n\n${after}`);
+    await select('p');
+    for (const step of ['c1', ...steps]) {
+      if (typeof step !== 'string') await step();
+      else {
+        await pastePicture(js, `${step}.png`);
+        await until(text, (t) => t.includes(step));
+        await sleep(PAUSE);
+      }
+    }
+    const at = await cursorIn();
+    const pictures = (await text()).split('.png](').length;
+    await typeKeys('xyz');
+    await sleep(PAUSE);
+    const body = disk(`${file}.md`);
+    check(`empty:cursor:${kind}:${name}`, at?.[0] === 'P' && body.endsWith(`\n\n${after}`) && body.includes('xyz') && body.split('.png](').length === pictures, JSON.stringify([at, body]));
+  }  // What is undone in the code or on a picture itself leaves the cursor there.
+  await start('in-code', 'a\n\n```\ncode\n```\n');
+  await until(() => js(`!!document.querySelector('.content .cm-line')`), Boolean);
+  await js(`(() => { document.querySelector('.content .cm-content').focus(); getSelection().collapse(document.querySelector('.content .cm-line').firstChild, 4); })()`);
+  await sleep(200);
+  await typeKeys('xyz');
+  await sleep(PAUSE);
+  const inCode = disk('in-code.md');
+  await undo();
+  await typeKeys('k');
+  await expectSoon('empty:cursor:in-code', () => [inCode, disk('in-code.md')], ['a\n\n```\ncodexyz\n```\n', 'a\n\n```\ncodek\n```\n']);
+}
+
 /** Where asset/ cannot be made. */
 async function imagesBlocked(debug, js) {
   const { disk, dirty, message } = noteTools('blocked', debug, js);
@@ -1980,7 +2143,7 @@ const steps = {
     leavingFrozen,
   ],
   outside: [outside],
-  images: [images, imagesBlocked],
+  images: [images, imagesBlocked, emptyParagraphs],
   view: [view],
 };
 

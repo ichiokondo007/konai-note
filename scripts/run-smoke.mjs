@@ -64,7 +64,7 @@ function imageFiles() {
   } catch {
     // Windows without the right: the picture is missing, and is shown as that all the same.
   }
-  return { dir, blocked: project('blocked', { 'asset': 'a file', 'note.md': '# N\n' }) };
+  return { dir, blocked: project('blocked', { 'asset': 'a file', 'note.md': '# N\n' }), empty: project('empty', { 'README.md': '# Empty\n' }) };
 }
 
 /** A note with a bit of everything, to look at in the pictures. */
@@ -133,8 +133,8 @@ const STEPS = {
     return [[project('outside', { 'docs/api.md': '# API\n', 'README.md': NOTE, 'long.md': `${lines}\n`, 'gone/a.md': '# G\n' })]];
   },
   images: () => {
-    const { dir, blocked } = imageFiles();
-    return [[dir], [blocked]];
+    const { dir, blocked, empty } = imageFiles();
+    return [[dir], [blocked], [empty]];
   },
   view: () => {
     const fixtures = 'tests/fixtures/roundtrip';

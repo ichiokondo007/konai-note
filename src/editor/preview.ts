@@ -5,13 +5,15 @@ import { redo, undo } from '@milkdown/kit/prose/history';
 import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import type { CrepeLabels } from '../core/labels.ts';
+import { emptyParagraphs, sameInFile } from './emptyParagraphs.ts';
 import { keepDefinitions } from './keepDefinitions.ts';
-import { markdownOf, takeFilesWith, type TakeFiles } from './previewFiles.ts';
+import { takeFilesWith, type TakeFiles } from './previewFiles.ts';
+import { undoCursor } from './undoCursor.ts';
 
 export interface EditorPane {
   getMarkdown(): string;
   setReadonly(value: boolean): void;
-  /** Called at once at every change of the document, also one the editor makes itself: compare getMarkdown(). */
+  /** Called at once at every change of what is written, also one the editor makes itself: compare getMarkdown(). */
   onChange(cb: () => void): void;
   undo(): void;
   redo(): void;
@@ -73,7 +75,7 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
     },
   });
   if (options.takeFiles) takeFilesWith(crepe, options.takeFiles);
-  crepe.editor.use(keepDefinitions);
+  crepe.editor.use(keepDefinitions).use(emptyParagraphs).use(undoCursor);
   try {
     await crepe.create();
   } catch (error) {
@@ -83,10 +85,10 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
   const view = crepe.editor.action((ctx) => ctx.get(editorViewCtx));
   const pane: EditorPane = {
     root,
-    getMarkdown: () => markdownOf(crepe),
+    getMarkdown: () => crepe.getMarkdown(),
     setReadonly: (value) => { crepe.setReadonly(value); },
     onChange: (cb) => {
-      crepe.on((listener) => listener.stateUpdated((_ctx, state, before) => { if (!state.doc.eq(before.doc)) cb(); }));
+      crepe.on((listener) => listener.stateUpdated((_ctx, state, before) => { if (!sameInFile(state.doc, before.doc)) cb(); }));
     },
     undo: () => { undo(view.state, view.dispatch); },
     redo: () => { redo(view.state, view.dispatch); },
