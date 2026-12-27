@@ -7,6 +7,7 @@ import { nextView } from '../core/view.ts';
 import { dropFiles, findIn, installDebug, pasteFile, selectedIn, typeAtEnd } from './debug.ts';
 import { element } from './dom.ts';
 import { createFrame } from './frame.ts';
+import { createGoOn } from './goOn.ts';
 import { keepingFocus } from './keepFocus.ts';
 import { listenToKeys } from './keys.ts';
 import { createLanguage } from './language.ts';
@@ -15,6 +16,7 @@ import { openNote, type Note, type ViewState } from './note.ts';
 import { osActions } from './osActions.ts';
 import { painted } from './painted.ts';
 import { createTextViewer, type TextViewer } from './textViewer.ts';
+import { createTurns } from './turns.ts';
 import { createTree, type Tree } from './tree.ts';
 import { whyNot } from './viewButtons.ts';
 import { noticeView, pictureView } from './viewers.ts';
@@ -44,6 +46,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
     onWatchAgain: () => void followFolder(),
   });
   const { content, message, settings } = frame;
+  const { enqueue, inTurn } = createTurns(message);
+  const goOn = createGoOn();
   const hint = createNewNoteHint(content, say, () => void newNote());
   let seesNote = true;
   // Not while a file is on its way.
@@ -63,52 +67,23 @@ export async function startShell(app: HTMLElement): Promise<void> {
   }
 
   // --- What is on the right ---
-  // One change at a time: what was there is closed (and saved) before the next one is made.
-  let queue: Promise<void> = Promise.resolve();
-  /** Rejects when work does; what comes after it goes on. */
-  function enqueue<T>(work: () => Promise<T>): Promise<T> {
-    const done = queue.then(work);
-    queue = done.then(() => undefined, () => undefined);
-    return done;
-  }
-
-  /** Never rejects: when work does, the person is told `failure`. */
-  function inTurn(failure: Key, work: () => Promise<void>): Promise<void> {
-    return enqueue(work).catch((cause: unknown) => message.tell(failure, cause));
-  }
-
   /** The file asked for last: one that was asked for before it and is still waiting is not opened. */
   let wanted: string | null = null;
-  /**
-   * What the person wanted when the note could not be saved and left. It goes on when they have found a way out (another
-   * name, trying again or giving up), unless they have typed or done something else since. path: the file it is about.
-   */
-  let goOn: { path: string | null; run(): Promise<void> } | null = null;
-  /** Once: two presses on a button must not do it twice. Gives whether there was something. */
-  function proceed(): boolean {
-    const next = goOn;
-    goOn = null;
-    void next?.run();
-    return next !== null;
-  }
   /** Saves the person has asked for that are on their way. */
   let trying = 0;
   function open(path: string): Promise<void> {
     wanted = path;
-    goOn = null;
+    goOn.forget();
     return inTurn('failed', async () => {
       if (wanted !== path) return;
       message.clear();
       await show(path);
       if (shown.file === path || shown.note?.bar !== 'failed') return;
-      goOn = {
-        path,
-        run: async () => {
-          await open(path);
-          // From the bar that is gone, back to where it was asked for.
-          if (document.activeElement === document.body) frame.list.focus({ preventScroll: true });
-        },
-      };
+      goOn.later(path, async () => {
+        await open(path);
+        // From the bar that is gone, back to where it was asked for.
+        if (document.activeElement === document.body) frame.list.focus({ preventScroll: true });
+      });
     });
   }
 
@@ -268,7 +243,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
         // What the person was told of the note is over.
         if (state === 'saved') message.clear(NOTE_MESSAGES);
         // Saved by itself: the person may be busy with something else by now.
-        if (state === 'unsaved' || (state === 'saved' && trying === 0)) goOn = null;
+        if (state === 'unsaved' || (state === 'saved' && trying === 0)) goOn.forget();
       },
       onView: showViews,
       onFrontMatter: () => void showFrontMatter(),
@@ -282,7 +257,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
         shown = { ...shown, file: to };
         frame.showPath(to);
         tree?.select(to, 'stays');
-        proceed();
+        goOn.now();
       },
       onRetry: () => void save(note),
       onCopy: () => {
@@ -303,7 +278,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     trying++;
     await note.save();
     trying--;
-    if (shown.note === note && note.bar === null) proceed();
+    if (shown.note === note && note.bar === null) goOn.now();
   }
 
   /** After asking: what cannot be saved is dropped, and the file is shown as it is, or what the person wanted before. */
@@ -314,7 +289,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
       const ask = (gone: boolean): Promise<boolean> => api.confirm(say(gone ? 'discardAll' : 'discardConfirm', { name: basename(path) }), say('discardChanges'));
       if (!await note.giveUp(ask)) return;
       empty();
-      if (proceed()) return;
+      if (goOn.now()) return;
       await show(path, 'stays');
       shown.note?.focus();
     });
@@ -362,7 +337,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
       content.inert = false;
     }
     // It is not there any more.
-    if (goOn?.path && isWithin(goOn.path, path)) goOn = null;
+    goOn.forget((other) => isWithin(other, path));
     if (file !== null && movedTo !== null) await show(movedTo + file.slice(path.length));
     return null;
   }
@@ -406,7 +381,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   function pickFolder(): Promise<void> {
     return inTurn('folderFailed', async () => {
       message.clear();
-      goOn = null;
+      goOn.forget();
       if (await api.pickFolder()) await openPicked();
     });
   }
@@ -414,7 +389,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   async function openPicked(): Promise<void> {
     // Before the main process changes folders: what is written later would go into the new one.
     if (await close()) {
-      if (shown.note?.bar === 'failed') goOn = { path: null, run: () => inTurn('folderFailed', openPicked) };
+      if (shown.note?.bar === 'failed') goOn.later(null, () => inTurn('folderFailed', openPicked));
       return;
     }
     await showProject(await api.openPicked());
