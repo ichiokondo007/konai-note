@@ -1670,7 +1670,7 @@ async function view(debug, js, wc, logged) {
     await sleep(300);
     return ratio('.note-scroll');
   }, (r) => r === 0, 10);
-  check('view:split:scroll:one-way', await place() === left && await ratio('.note-scroll') === 0, `${left}, ${await place()}, ${await ratio('.note-scroll')}`);
+  check('view:split:scroll:one-way', typeof left === 'number' && await place() === left && await ratio('.note-scroll') === 0, `${left}, ${await place()}, ${await ratio('.note-scroll')}`);
 
   // --- In another view, the same place is on the screen, and what is typed goes in there ---
   await debug('setView', 'source');
@@ -1908,11 +1908,12 @@ function typingTools(js, wc) {
   const select = async (selector, from, to = from) => {
     const range = `const block = document.querySelector('.content .ProseMirror ${selector}'); const text = block && document.createTreeWalker(block, NodeFilter.SHOW_TEXT).nextNode(); if (!text) return false; const [from, to] = [${from ?? 'text.length'}, ${to ?? 'text.length'}]; const chosen = getSelection();`;
     // A note that has just been opened may still put its own cursor back.
-    await until(async () => {
+    const selected = await until(async () => {
       await js(`(() => { ${range} document.querySelector('.content .ProseMirror').focus(); chosen.setBaseAndExtent(text, from, text, to); })()`);
       await sleep(200);
       return js(`(() => { ${range} return chosen.anchorNode === text && chosen.anchorOffset === from && chosen.focusOffset === to; })()`);
     }, Boolean, 10);
+    if (selected !== true) throw new Error(`nothing could be selected in ${selector}`);
   };
   const typeKeys = async (keys) => { for (const keyCode of keys) { for (const kind of ['keyDown', 'char', 'keyUp']) wc.sendInputEvent({ type: kind, keyCode }); await sleep(30); } };
   const paragraphs = () => js(`[...document.querySelectorAll('.content .ProseMirror > p')].map((p) => p.textContent)`);
@@ -2636,6 +2637,7 @@ async function settingsChanged(debug, js, wc, logged) {
   const percent = () => js(`document.querySelector('.settings-bar .text-size').textContent`);
   const [, ROW, STATUS] = await sizes();
   await expectSoon('settings:size:first', sizes, [15, ROW, STATUS]);
+  check('settings:size:frame', ROW > 0 && STATUS > 0, `${ROW}, ${STATUS}`);
   await js(`document.querySelector('.content .ProseMirror').focus()`);
   press(wc, '=', ['control']);
   await expectSoon('settings:size:ctrl-=', async () => [await sizes(), await percent()], [[16, ROW, STATUS], '107%']);
