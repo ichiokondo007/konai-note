@@ -26,8 +26,8 @@ export interface SinglePictureHost {
 export function createSinglePicture(back: HTMLButtonElement, turns: Turns, drawings: Drawings, on: SinglePictureHost): SinglePicture {
   let backFrom: string | null = null;
   back.addEventListener('click', () => { if (backFrom !== null) on.onBack(backFrom); });
-  // Held down from the press on the card, it would lead back at once.
-  back.addEventListener('keydown', (e) => { if (e.repeat && e.key === 'Enter') e.preventDefault(); });
+  // Held down from the press on the card, it would lead back at once; Space when it is let go, unless that is prevented here.
+  back.addEventListener('keydown', (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); });
 
   /** It is to be shown anew, and that waits for its turn. */
   let isWaiting = false;

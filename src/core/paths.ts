@@ -3,9 +3,20 @@
 
 export type FileKind = 'markdown' | 'image' | 'konai' | 'other';
 
+/** What the app calls a picture: by the ending of its name, and the type it is given to the page with. */
+const PICTURE_TYPES = new Map([
+  ['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['gif', 'image/gif'], ['webp', 'image/webp'],
+  ['svg', 'image/svg+xml'], ['bmp', 'image/bmp'], ['avif', 'image/avif'],
+]);
+
+/** The type of a picture by its name; null when it is none. */
+export function pictureType(name: string): string | null {
+  return PICTURE_TYPES.get(/\.([^.]+)$/.exec(name)?.[1]!.toLowerCase() ?? '') ?? null;
+}
+
 export function fileKind(name: string): FileKind {
   if (/\.(md|markdown)$/i.test(name)) return 'markdown';
-  if (/\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(name)) return 'image';
+  if (pictureType(name) !== null) return 'image';
   return /\.konai$/i.test(name) ? 'konai' : 'other';
 }
 

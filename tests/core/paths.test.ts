@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { basename, compareEntries, dirname, fileKind, isExternal, isWithin, join, noteName, relativeLink, resolveLink, sameEnding, uniqueName, validName } from '../../src/core/paths.ts';
+import { basename, compareEntries, dirname, fileKind, isExternal, isWithin, join, noteName, pictureType, relativeLink, resolveLink, sameEnding, uniqueName, validName } from '../../src/core/paths.ts';
 
 test('relativeLink', () => {
   assert.equal(relativeLink('docs/api.md', 'asset/hoge.png'), '../asset/hoge.png');
@@ -38,6 +38,11 @@ test('uniqueName', () => {
   assert.equal(uniqueName('メモ', new Set(['メモ'])), 'メモ-2');
 });
 test('fileKind', () => { assert.equal(fileKind('A.MD'), 'markdown'); assert.equal(fileKind('x.PNG'), 'image'); assert.equal(fileKind('x.konai'), 'konai'); assert.equal(fileKind('x.ts'), 'other'); });
+test('what the app calls a picture has a type', () => {
+  const types = { 'a.png': 'png', 'A.JPG': 'jpeg', 'a.jpeg': 'jpeg', 'a.gif': 'gif', 'a.webp': 'webp', 'a.svg': 'svg+xml', 'a.bmp': 'bmp', 'a.b.avif': 'avif' };
+  for (const [name, type] of Object.entries(types)) assert.deepEqual([pictureType(name), fileKind(name)], [`image/${type}`, 'image']);
+  for (const name of ['a.md', 'png', 'a.png.txt', 'a.constructor', 'a.']) assert.equal(pictureType(name), null);
+});
 test('compareEntries', () => {
   const names = [{ name: 'b.md', dir: false }, { name: 'docs', dir: true }, { name: 'a10.md', dir: false }, { name: 'a2.md', dir: false }].sort(compareEntries).map((e) => e.name);
   assert.deepEqual(names, ['docs', 'a2.md', 'a10.md', 'b.md']);

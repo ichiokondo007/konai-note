@@ -140,6 +140,21 @@ exports.cardsShown = (tools) => async (debug, js, wc, logged) => {
   await sleep(300);
   check('cards:held:once', String(await right()) === 'pics/b.png,image', String(await right()));
   wc.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+  // The same with Space, which a button takes when it is let go.
+  await click(wc, '.back');
+  await expectSoon('cards:held:space:from', focused, 'pics/b.png');
+  const space = (type, ...modifiers) => wc.sendInputEvent({ type, keyCode: 'Space', modifiers });
+  space('keyDown');
+  await expectSoon('cards:held:space', async () => [await right(), await focused()], [['pics/b.png', 'image'], 'back']);
+  for (let i = 0; i < 3; i++) space('keyDown', 'isautorepeat');
+  space('keyUp');
+  await sleep(300);
+  check('cards:held:space:once', String(await right()) === 'pics/b.png,image', String(await right()));
+  space('keyDown');
+  space('keyUp');
+  await expectSoon('cards:space:back', async () => [await right(), await focused()], [['pics', 'pictures'], 'pics/b.png']);
+  await click(wc, card('pics/b.png'));
+  await until(right, ([, kind]) => kind === 'image');
   // One that cannot be shown says so, and leads back too.
   await click(wc, '.back');
   await until(names, (all) => all.length === PICS.length);
@@ -218,6 +233,22 @@ exports.cardsShown = (tools) => async (debug, js, wc, logged) => {
   await pressFolder('docs');
   await go();
   await expectSoon('cards:late:none', right, ['few', 'pictures']);
+  // Deleted or renamed in the list while its cards are on their way: they do not come any more.
+  for (const [folder, action] of [['going', 'delete'], ['moving', 'rename']]) {
+    await debug('open', 'README.md');
+    holdList(folder);
+    await pressFolder(folder);
+    await until(() => held.length, (count) => count === 2);
+    // Only these two, the list's own and that for the cards: the list reads it again for its new name.
+    answers.list = list;
+    check(`cards:late:${action}:done`, await debug('treeAction', action, folder, 'moved') === null, 'it was not done');
+    await go();
+    check(`cards:late:${action}`, String(await right()) === 'README.md,markdown', String(await right()));
+  }
+  // Each kind that is a picture.
+  await pressFolder('formats');
+  await expectSoon('cards:formats', cards, [['x.avif', 16], ['x.bmp', 3], ['x.gif', 3], ['x.jpeg', 3], ['x.jpg', 3], ['x.png', 1], ['x.svg', 10], ['x.webp', 3]]);
+
   holdList('pics');
   await pressFolder('pics');
   await until(() => held.length, Boolean);
@@ -270,7 +301,7 @@ exports.cardsShown = (tools) => async (debug, js, wc, logged) => {
 };
 
 /** What is changed outside while the cards are there, and how much is loaded. */
-exports.cardsFollow = (tools) => async (debug, js, wc) => {
+exports.cardsFollow = (tools) => async (debug, js, wc, logged) => {
   const { answers, check, click, expectSoon, noteTools, pictures, press, shot, sleep, until } = tools;
   const { dir, put, message } = noteTools('cards-outside', debug, js);
   const { card, cards, names, right, focused, press: pressFolder, notice } = cardTools(tools, debug, js, wc);
@@ -282,6 +313,11 @@ exports.cardsFollow = (tools) => async (debug, js, wc) => {
     return real(request);
   };
   pictures.answer = answer;
+  // A notice may come late, and name only the folder: Windows does so. Then all that is near is loaded again, rightly.
+  await js('window.__notices = []; window.konaiNote.onChanged((paths) => window.__notices.push(...paths)); 0');
+  /** Whether only these were asked for since start, or a notice of the folder came. */
+  const onlyAsked = async (wanted, folder) => asked.every((name) => wanted.includes(name)) || (await js('window.__notices')).some((one) => one === '' || one === folder);
+  const start = async () => { asked = []; await js('window.__notices = []; 0'); };
   const quiet = async () => { for (let before = -1; before !== asked.length;) { before = asked.length; await sleep(1000); } };
   const focus = (p) => js(`document.querySelector('${card(p)}').focus()`);
 
@@ -291,10 +327,12 @@ exports.cardsFollow = (tools) => async (debug, js, wc) => {
   const seen = () => js(`(() => { const box = document.querySelector('.pictures').getBoundingClientRect(); return [...document.querySelectorAll('.card')].filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > box.top && r.top < box.bottom; }).map((e) => [e.querySelector('.card-name').textContent, e.querySelector('img')?.naturalWidth ?? null]); })()`);
   const loaded = () => js(`document.querySelectorAll('.card img').length`);
   await expectSoon('cards:many:seen', async () => (await seen()).every(([, width]) => width === 1), true);
+  // As Windows may tell it, late: those near are loaded once more, and no others.
+  wc.send('changed', ['many']);
   await quiet();
   await shot(wc, 'cards-many');
   const first = await seen();
-  check('cards:many:few-asked', asked.length >= first.length && asked.length <= 3 * first.length + 10 && asked.length < 150 && new Set(asked).size === asked.length, `${asked.length} asked for, ${first.length} seen`);
+  check('cards:many:few-asked', asked.length >= first.length && new Set(asked).size <= 3 * first.length + 10 && new Set(asked).size < 150, `${first.length} seen, asked for: ${asked}`);
   // Through all of them: what is far again is let go.
   for (let i = 1; i <= 10; i++) { await js(`(() => { const e = document.querySelector('.pictures'); e.scrollTop = e.scrollHeight * ${i / 10}; })()`); await sleep(50); }
   await expectSoon('cards:many:end', async () => { const now = await seen(); return [now.at(-1)[0], now.every(([, width]) => width === 1)]; }, ['199.png', true]);
@@ -318,6 +356,14 @@ exports.cardsFollow = (tools) => async (debug, js, wc) => {
   await until(names, (all) => all.length === 200);
   await sleep(300);
   check('cards:many:removed-above', Math.abs(await place() - before) <= height + 20 && await focused() === 'many/120.png', `${before} to ${await place()}, ${await focused()}`);
+  // Back from one that is gone meanwhile: to the one that comes after it, or the last one.
+  for (const [gone, next] of [['120', '121'], ['199', '198']]) {
+    await debug('open', `many/${gone}.png`);
+    remove(`many/${gone}.png`);
+    await until(notice, Boolean);
+    await click(wc, '.back');
+    await expectSoon(`cards:many:back-from-gone:${gone}`, async () => [await focused(), (await seen()).some(([name]) => name === `${next}.png`)], [`many/${next}.png`, true]);
+  }
   // Leaving them lets all go.
   await debug('open', 'README.md');
   await expectSoon('cards:many:left', () => js(`document.querySelectorAll('.card, .content img').length`), 0);
@@ -339,15 +385,15 @@ exports.cardsFollow = (tools) => async (debug, js, wc) => {
   })()`);
   await focus('pics/b.png');
   await quiet();
-  asked = [];
+  await start();
   put('pics/b.png', png(20, 10));
   await expectSoon('cards:changed', cards, [['a.png', 1], ['b.png', 20], ['c.png', 1]]);
   await quiet();
-  check('cards:only-the-changed', asked.length > 0 && asked.every((name) => name === 'b.png'), asked.join());
+  check('cards:only-the-changed', asked.includes('b.png') && await onlyAsked(['b.png'], 'pics'), asked.join());
   put('pics/aa.png', png(12, 10));
   await expectSoon('cards:added', cards, [['a.png', 1], ['aa.png', 12], ['b.png', 20], ['c.png', 1]]);
   await expectSoon('cards:focus:stays', focused, 'pics/b.png');
-  // The later of two counts, also when the first takes longer to load.
+  // The later of two counts, also when the first is still being loaded.
   const waiting = [];
   pictures.answer = async (request, real) => {
     const response = await real(request);
@@ -358,25 +404,26 @@ exports.cardsFollow = (tools) => async (debug, js, wc) => {
   put('pics/b.png', png(81, 10));
   await until(() => waiting.length, Boolean);
   put('pics/b.png', png(82, 10));
-  await expectSoon('cards:late-load:second', async () => (await cards())[2], ['b.png', 82]);
-  for (const one of waiting) one();
   await sleep(500);
-  check('cards:late-load:first', waiting.length > 0 && (await cards())[2][1] === 82, String(await cards()));
+  check('cards:late-load:stays', (await cards())[2][1] === 20, String(await cards()));
   pictures.answer = answer;
+  for (const one of waiting) one();
+  await expectSoon('cards:late-load', async () => (await cards())[2], ['b.png', 82]);
   // Windows may tell only the folder, or nothing: all that is seen is looked at again, and nothing flickers.
   await quiet();
   for (const paths of [['pics'], [''], []]) {
     asked = [];
     await js(`document.querySelectorAll('.card').forEach((e, i) => { e.id = 'card-' + i; })`);
     wc.send('changed', paths);
-    await expectSoon(`cards:notice:${JSON.stringify(paths)}`, () => [...asked].sort(), ['a.png', 'aa.png', 'b.png', 'c.png']);
+    await expectSoon(`cards:notice:${JSON.stringify(paths)}`, () => [...new Set(asked)].sort(), ['a.png', 'aa.png', 'b.png', 'c.png']);
     check(`cards:notice:${JSON.stringify(paths)}:same`, await js(`document.querySelectorAll('.card[id]').length`) === 4, 'the cards are others');
   }
   // One beside or below it does not concern it.
-  asked = [];
+  await quiet();
+  await start();
   wc.send('changed', ['README.md', 'picsnot/a.png', 'pics/sub/a.png']);
   await sleep(500);
-  check('cards:notice:others', asked.length === 0, asked.join());
+  check('cards:notice:others', await onlyAsked([], 'pics'), asked.join());
   // The one with the focus goes: the next one has it, or the one before.
   remove('pics/b.png');
   await expectSoon('cards:focused-goes', async () => [await names(), await focused()], [['a.png', 'aa.png', 'c.png'], 'pics/c.png']);
@@ -390,6 +437,51 @@ exports.cardsFollow = (tools) => async (debug, js, wc) => {
   await expectSoon('cards:whole-again', async () => (await cards())[0], ['a.png', 14]);
   const gaps = (await js('window.__gaps')).filter((p) => p !== 'pics/a.png');
   check('cards:no-gap', gaps.length === 0, `not there for a moment: ${gaps}`);
+
+  // --- Much changes, and loading takes longer than from one notice to the next: the cards are there all the same ---
+  const slow = async (request, real) => { const response = await real(request); await sleep(400); return response; };
+  /** Does work again and again until stopped. */
+  const keepOn = (work) => {
+    let isOn = true;
+    const over = (async () => { while (isOn) { work(); await sleep(200); } })();
+    return async () => { isOn = false; await over; };
+  };
+  await debug('open', 'README.md');
+  pictures.answer = slow;
+  let stop = keepOn(() => wc.send('changed', ['pics']));
+  await pressFolder('pics');
+  await expectSoon('cards:busy:folder', cards, [['a.png', 14], ['aa.png', 12]]);
+  await stop();
+  let width = 30;
+  stop = keepOn(() => put('pics/a.png', png(++width, 10)));
+  await until(async () => (await cards())[0][1], (now) => now > 30);
+  await expectSoon('cards:busy:one', async () => (await cards())[0][1] > 30, true);
+  await stop();
+  await expectSoon('cards:busy:last', async () => (await cards())[0][1] === width, true);
+  pictures.answer = answer;
+
+  // --- The folder cannot be read for a while: that is not told as empty, and it is read again by itself ---
+  const { list } = answers;
+  const unreadable = (dir) => { answers.list = async (e, asked) => { if (asked === dir) throw new Error('list on purpose'); return list(e, asked); }; };
+  await focus('pics/aa.png');
+  unreadable('pics');
+  put('pics/z.png', png(9, 9));
+  wc.send('changed', ['pics']);
+  await sleep(1500);
+  await expectSoon('cards:unreadable:stay', async () => [await cards(), await notice(), await focused()], [[['a.png', width], ['aa.png', 12]], null, 'pics/aa.png']);
+  await logged('cards:unreadable:logged', /list on purpose/);
+  answers.list = list;
+  await expectSoon('cards:unreadable:again', cards, [['a.png', width], ['aa.png', 12], ['z.png', 9]], 100);
+  // Before anything was read.
+  await debug('open', 'pics/aa.png');
+  unreadable('pics');
+  await click(wc, '.back');
+  await expectSoon('cards:unreadable:none-yet', async () => [await right(), await notice(), await focused()], [['pics', 'pictures'], '読めませんでした', 'pictures']);
+  await logged('cards:unreadable:none-yet:logged', /list on purpose/);
+  answers.list = list;
+  await expectSoon('cards:unreadable:none-yet:again', async () => [await names(), await notice(), await focused()], [['a.png', 'aa.png', 'z.png'], null, 'pics/aa.png'], 100);
+  remove('pics/z.png');
+  await until(names, (all) => all.length === 2);
 
   // --- The last one goes, and one comes again; then the whole folder ---
   for (const name of ['a.png', 'aa.png']) remove(`pics/${name}`);
@@ -428,6 +520,29 @@ exports.cardsFollow = (tools) => async (debug, js, wc) => {
   await expectSoon('cards:drawing:one:drawn', alone, 30, TRIES);
   await click(wc, '.back');
   await expectSoon('cards:drawing:back', async () => [(await cards())[1], await focused()], [['empty.png', 30], 'asset/empty.png']);
+  // From the text that it is being made straight to the picture, on its card and by itself.
+  const saidOf = (selector) => js(`(() => {
+    window.__said = [];
+    const look = () => { const text = document.querySelector('${selector}')?.textContent ?? null; if (window.__said.at(-1) !== text) window.__said.push(text); };
+    window.__saying?.disconnect();
+    window.__saying = new MutationObserver(look);
+    window.__saying.observe(document.querySelector('.content'), { childList: true, subtree: true });
+  })()`);
+  await saidOf(`${card('asset/made.png')} .card-said`);
+  put('asset/konai/made.konai', drawing(4));
+  await expectSoon('cards:drawing:made', async () => (await cards()).find(([name]) => name === 'made.png'), ['made.png', 40], TRIES);
+  const said = () => js('window.__said.filter((text) => text !== null)');
+  check('cards:drawing:made:said', String(await said()) === '絵を作っています…', String(await said()));
+  await debug('open', 'asset/soon.png');
+  await expectSoon('cards:drawing:alone:not-there', alone, 'ファイルが見つかりません');
+  await saidOf('.content .notice p');
+  put('asset/konai/soon.konai', drawing(5));
+  await expectSoon('cards:drawing:alone:made', alone, 50, TRIES);
+  check('cards:drawing:alone:made:said', !(await said()).includes('絵がまだありません'), String(await said()));
+  await js('window.__saying.disconnect()');
+  for (const name of ['made', 'soon']) for (const rel of [`asset/konai/${name}.konai`, `asset/${name}.png`]) remove(rel);
+  await click(wc, '.back');
+  await until(names, (all) => all.length === 4, TRIES);
   process.env.FAKE_DRAW = 'renderFails';
   put('asset/konai/new.konai', drawing(1));
   await expectSoon('cards:drawing:new', async () => [(await cards())[2], await message()], [['new.png', '絵がまだありません'], FAILED], TRIES);

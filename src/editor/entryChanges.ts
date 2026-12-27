@@ -53,7 +53,9 @@ export function createEntryChanges(
       content.inert = false;
     }
     // It is not there any more.
-    goOn.forget((other) => isWithin(other, path));
+    const isGone = (other: string): boolean => isWithin(other, path);
+    goOn.forget(isGone);
+    right.dropWaiting(isGone);
     if (file === null || movedTo === null) return null;
     const to = movedTo + file.slice(path.length);
     await (wereCards ? right.showPictures(to) : right.show(to));

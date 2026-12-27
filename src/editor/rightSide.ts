@@ -36,8 +36,8 @@ export interface RightSide {
   openPictures(dir: string): Promise<void>;
   /** Opens a note that was just made, ready to type in. */
   openNew(path: string): Promise<void>;
-  /** The files that are still waiting for their turn are not opened. */
-  dropWaiting(): void;
+  /** What was asked for and is still waiting is not opened: all of it, or only where isGone says so of the path. */
+  dropWaiting(isGone?: (path: string) => boolean): void;
   /** Saves the note, as the person asked: when that was the way out, what they wanted before goes on. */
   save(): Promise<void>;
   /**
@@ -101,6 +101,8 @@ export function createRightSide(
   let asks = 0;
   /** Which of these was the last thing to be opened: one that was asked for before it and is still waiting is not. */
   let wanted = 0;
+  /** Those that are still waiting, and the path each one is about. */
+  const waiting = new Map<number, string>();
   /** Saves the person has asked for that are on their way. */
   let trying = 0;
   /** Goes up each time the person is told of files that did not become pictures. */
@@ -111,9 +113,10 @@ export function createRightSide(
   /** Has work show path in its turn. ask: which of the asks it is. */
   function openWith(path: string, work: () => Promise<void>, ask = ++asks): Promise<void> {
     wanted = ask;
+    waiting.set(ask, path);
     goOn.forget();
     return inTurn('failed', async () => {
-      if (wanted !== ask) return;
+      if (!waiting.delete(ask) || wanted !== ask) return;
       message.clear();
       await work();
       if (shown.file === path || shown.note?.bar !== 'failed') return;
@@ -128,9 +131,11 @@ export function createRightSide(
 
   async function openPictures(dir: string): Promise<void> {
     const ask = ++asks;
+    waiting.set(ask, dir);
     // One that cannot be read says so in the list.
     const entries = await window.konaiNote.list(dir).catch(() => []);
-    if (picturesIn(dir, entries, drawings.all, navigator.platform).length === 0 || wanted > ask) return;
+    const isWanted = waiting.delete(ask) && wanted < ask;
+    if (!isWanted || picturesIn(dir, entries, drawings.all, navigator.platform).length === 0) return;
     await openWith(dir, () => showPictures(dir), ask);
   }
 
@@ -331,7 +336,7 @@ export function createRightSide(
     open,
     openPictures,
     openNew,
-    dropWaiting: () => { wanted = ++asks; },
+    dropWaiting: (isGone = () => true) => { for (const [ask, path] of waiting) if (isGone(path)) waiting.delete(ask); },
     save,
     saveLast: async () => {
       const before = refusals;

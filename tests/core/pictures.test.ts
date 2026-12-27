@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Drawing, Entry } from '../../src/core/api.ts';
-import { cardAfter, picturesIn } from '../../src/core/pictures.ts';
+import { cardAfter, nextTo, picturesIn } from '../../src/core/pictures.ts';
 
 const entry = (path: string, dir = false): Entry => ({ name: path.slice(path.lastIndexOf('/') + 1), path, dir });
 /** What is there of each: the path, whether there is a file of it, and its drawing. */
@@ -27,6 +27,12 @@ test('on Windows a picture is that of its drawing also in other capitals', () =>
   const entries = [entry('Asset/A.PNG')];
   assert.deepEqual(given('Asset', entries, [drawn('a'), drawn('b')], 'Win32'), [['Asset/A.PNG', true, 'asset/konai/a.konai'], ['asset/b.png', false, 'asset/konai/b.konai']]);
   assert.deepEqual(given('Asset', entries, [drawn('a')], 'Linux x86_64'), [['Asset/A.PNG', true, null]]);
+});
+
+test('from one that is gone, it goes on with the one after it, or the last one', () => {
+  const order = ['p/2.png', 'p/10.png', 'p/図.png'];
+  assert.deepEqual(['p/1.png', 'p/9.png', 'p/11.png', 'p/図 2.png'].map((gone) => nextTo(gone, order)), ['p/2.png', 'p/10.png', 'p/図.png', 'p/図.png']);
+  assert.equal(nextTo('p/1.png', []), null);
 });
 
 test('the keys go from card to card, and stay at the ends', () => {

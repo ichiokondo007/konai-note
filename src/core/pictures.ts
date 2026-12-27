@@ -2,6 +2,8 @@
 import type { Drawing, Entry } from './api.ts';
 import { basename, compareEntries, dirname, fileKind } from './paths.ts';
 
+const named = (path: string): { name: string; dir: boolean } => ({ name: basename(path), dir: false });
+
 /** isThere: there is a file of it. drawing: what it is made from; it has its place before its picture is made. */
 export interface Picture { path: string; isThere: boolean; drawing: Drawing | undefined }
 
@@ -19,8 +21,12 @@ export function picturesIn(dir: string, entries: Entry[], drawings: Drawing[], p
   });
   if (notMade.size === 0) return pictures;
   for (const drawing of notMade.values()) pictures.push({ path: drawing.picture, isThere: false, drawing });
-  const named = ({ path }: Picture): { name: string; dir: boolean } => ({ name: basename(path), dir: false });
-  return pictures.sort((a, b) => compareEntries(named(a), named(b)));
+  return pictures.sort((a, b) => compareEntries(named(a.path), named(b.path)));
+}
+
+/** Where to go on from a picture that is gone: the one after it in order, or else the last one; null: there is none. */
+export function nextTo(gone: string, order: string[]): string | null {
+  return order.find((path) => compareEntries(named(path), named(gone)) > 0) ?? order.at(-1) ?? null;
 }
 
 /** The card that a key goes to from the one at `at`; null: the key is not one of these. columns: the cards in a row. */

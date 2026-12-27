@@ -1,6 +1,7 @@
 // The pictures of the opened folder, for <img>: konai-asset://p/<path>, each part of the path percent-encoded.
-import { net, protocol } from 'electron';
-import { pathToFileURL } from 'node:url';
+import { protocol } from 'electron';
+import fs from 'node:fs/promises';
+import { pictureType } from '../core/paths.ts';
 import { pictureFile } from './projectFs.ts';
 
 const SCHEME = 'konai-asset';
@@ -17,10 +18,10 @@ async function answer(request: Request, root: () => string): Promise<Response> {
     const file = url.host === 'p' ? await pictureFile(root(), decodeURIComponent(url.pathname.slice(1))) : 'missing';
     if (file === 'missing') return notFound();
     if (file === 'notPicture') return new Response(null, { status: 403 });
-    const read = await net.fetch(pathToFileURL(file).href);
-    // Read here, not handed on as it comes: Electron keeps some MB of each answer until this process next tidies up its
-    // memory, and does not count them, so that hundreds of cards would come to gigabytes.
-    return new Response(await read.arrayBuffer(), { status: read.status, headers: read.headers });
+    // Read whole, and not by net.fetch: handed on as a stream, Electron keeps some MB of each answer until this process
+    // next tidies up its memory, and does not count them, so that hundreds of cards would come to gigabytes.
+    const [bytes, { mtime }] = await Promise.all([fs.readFile(file), fs.stat(file)]);
+    return new Response(bytes, { headers: { 'content-type': pictureType(file)!, 'last-modified': mtime.toUTCString() } });
   } catch {
     // No folder is open, a broken %xx, or a file that cannot be read.
     return notFound();

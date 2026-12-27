@@ -1,11 +1,11 @@
 // The cards of a folder with pictures: one for each, with its name. A drawing of konai-draw is marked, and has a card
 // before its picture is made. Only the pictures near what is seen are loaded, and those that are far again are let go: a
 // folder may have thousands. Not loading="lazy": that says neither how far ahead it loads, nor lets anything go.
-import type { Drawing, Entry } from '../core/api.ts';
+import type { Entry } from '../core/api.ts';
 import { saidInstead } from '../core/drawings.ts';
 import type { Key } from '../core/i18n.ts';
 import { basename, dirname, isWithin } from '../core/paths.ts';
-import { cardAfter, picturesIn, type Picture } from '../core/pictures.ts';
+import { cardAfter, nextTo, picturesIn, type Picture } from '../core/pictures.ts';
 import { showContextMenu } from './contextMenu.ts';
 import { element } from './dom.ts';
 import type { Drawings } from './drawings.ts';
@@ -28,14 +28,21 @@ export interface PictureGridHost {
   onOpen(path: string): void;
 }
 
+/** How long after a read of the folder that failed it is tried again, and twice as long each time after that, up to the second. */
+const AGAIN_MS = 1000;
+const AGAIN_AT_MOST_MS = 60_000;
+
 interface Card {
   readonly element: HTMLElement;
-  readonly drawing: Drawing | undefined;
+  readonly picture: Picture;
   /** What is known of the picture now. */
   show(now: Picture): void;
   /** Near what is seen, or far from it. */
   near(isSo: boolean): void;
-  /** Loads the picture again, if it is near. The old one stays until the new one is there. */
+  /**
+   * Loads the picture again, if it is near. The old one stays until the new one is there; and one that is on its way is
+   * not broken off: where much changes, none would ever come to its end.
+   */
   renew(): void;
   relabel(): void;
   close(): void;
@@ -56,8 +63,10 @@ function createCard(picture: Picture, say: (key: Key) => string): Card {
 
   let isNear = false;
   let img: HTMLImageElement | null = null;
-  /** The one that is being loaded: one that was asked for before it does not count any more. */
+  /** The one that is being loaded. */
   let coming: HTMLImageElement | null = null;
+  /** The file was changed since that was begun. */
+  let isDue = false;
   /** What stands in the place of the picture. */
   let said: Key | null = null;
 
@@ -86,6 +95,7 @@ function createCard(picture: Picture, say: (key: Key) => string): Card {
   function stopLoading(): void {
     coming?.removeAttribute('src');
     coming = null;
+    isDue = false;
   }
 
   function load(): void {
@@ -104,11 +114,19 @@ function createCard(picture: Picture, say: (key: Key) => string): Card {
       coming = null;
       const key = textFor(isThere);
       if (key === null) put(next);
-      else if (key !== said) put(key);
+      // It may be half written: the old one stays when it is loaded again at once.
+      else if (key !== said && !(isDue && img)) put(key);
+      if (isDue) load();
     };
     next.addEventListener('load', () => loaded(true));
     next.addEventListener('error', () => loaded(false));
     next.src = newAssetUrl(picture.path);
+  }
+
+  function renew(): void {
+    if (!isNear) return;
+    if (coming && textFor(picture.isThere) === null) isDue = true;
+    else load();
   }
 
   function show(now: Picture): void {
@@ -117,13 +135,14 @@ function createCard(picture: Picture, say: (key: Key) => string): Card {
     if (!now.drawing) mark.remove();
     else if (!mark.isConnected) card.append(mark);
     label();
-    if (isNear && (now.isThere !== wasThere || textFor(img !== null || coming !== null) !== said)) load();
+    // What is on its way goes by what is known when it is there.
+    if (now.isThere !== wasThere || textFor(now.isThere) !== null || (!coming && textFor(img !== null) !== said)) renew();
   }
   show(picture);
 
   return {
     element: card,
-    get drawing() { return picture.drawing; },
+    get picture() { return picture; },
     show,
     near: (isSo) => {
       if (isSo === isNear) return;
@@ -132,7 +151,7 @@ function createCard(picture: Picture, say: (key: Key) => string): Card {
       stopLoading();
       if (img) put(null);
     },
-    renew: () => { if (isNear) load(); },
+    renew,
     relabel: () => (said ? put(said) : label()),
     close: () => {
       stopLoading();
@@ -155,7 +174,7 @@ export function createPictureGrid(dir: string, from: string | null, { drawings, 
   /** Their paths, as they are on the page. */
   let order: string[] = [];
   /** The card that Tab goes to: only one, and the arrow keys go on from there. */
-  let current: string | null = null;
+  let current = from;
   /** What was read of dir; null: nothing yet. */
   let entries: Entry[] | null = null;
   let closed = false;
@@ -175,21 +194,14 @@ export function createPictureGrid(dir: string, from: string | null, { drawings, 
   }
 
   function focusCurrent(options?: FocusOptions): void {
-    (current === null ? scroller : cards.get(current)!.element).focus(options);
-  }
-
-  /** The one to go on from when the current one is gone: the next one that was after it, or else before it. */
-  function neighbour(before: string[]): string | null {
-    const at = before.indexOf(current!);
-    return [...before.slice(at + 1), ...before.slice(0, at).reverse()].find((path) => cards.has(path)) ?? order[0] ?? null;
+    ((current === null ? undefined : cards.get(current)?.element) ?? scroller).focus(options);
   }
 
   /** Puts the cards on the page that there are to be now. Those that stay are not touched: they keep focus and place. */
   function put(): void {
     if (closed || !entries) return;
-    const before = order;
     const wasOnCard = list.contains(document.activeElement);
-    const wasAtNothing = document.activeElement === scroller && before.length === 0;
+    const wasAtNothing = document.activeElement === scroller && order.length === 0;
     const pictures = picturesIn(dir, entries, drawings.all, navigator.platform);
     order = pictures.map(({ path }) => path);
     const kept = new Set(order);
@@ -212,36 +224,88 @@ export function createPictureGrid(dir: string, from: string | null, { drawings, 
       if (card.element === next) next = next.nextElementSibling;
       else list.insertBefore(card.element, next);
     }
-    if (current === null || !cards.has(current)) setCurrent(neighbour(before));
+    setCurrent(current === null ? order[0] ?? null : cards.has(current) ? current : nextTo(current, order));
     showNone();
     if ((wasOnCard && !list.contains(document.activeElement)) || wasAtNothing) focusCurrent({ preventScroll: true });
   }
 
-  /** Says that there is no picture, when it is so. */
+  /** Says that there is no picture, or that it is not known, when it is so. */
   function showNone(): void {
-    if (order.length === 0) scroller.replaceChildren(noticeView(say('noPictures')));
+    if (order.length === 0) scroller.replaceChildren(noticeView(say(entries ? 'noPictures' : 'folderUnreadable')));
     else if (!list.isConnected) scroller.replaceChildren(list);
   }
 
+  /** What the notices were about since dir was last read. */
+  let changes = new Set<string>();
+  let isWaiting = false;
+  /** The next try, when it could not be read, and how long that waits. */
+  let again = 0;
+  let wait = AGAIN_MS;
   const inOrder = createQueue();
-  /** Reads dir again, after what was asked for before. */
-  function read(): Promise<void> {
-    return inOrder(async () => {
+  /** Reads dir, after what is being read; asked for several times until then, once. */
+  function read(): void {
+    if (isWaiting) return;
+    isWaiting = true;
+    clearTimeout(again);
+    void inOrder(async () => {
+      isWaiting = false;
       if (closed) return;
-      // The folder is gone, or cannot be read: there is no picture to be had from it.
-      const now = await window.konaiNote.list(dir).catch(() => []);
+      const about = changes;
+      changes = new Set();
       const isFirst = entries === null;
-      entries = now;
-      put();
-      if (closed || !isFirst || from === null) return;
-      if (cards.has(from)) setCurrent(from);
-      // The person may have gone on to somewhere else meanwhile.
-      if (document.activeElement === document.body) focusCurrent({ preventScroll: true });
-      if (current !== null) cards.get(current)!.element.scrollIntoView({ block: 'center' });
+      try {
+        entries = await entriesOf();
+        if (closed) return;
+        put();
+        renew(about);
+      } catch (cause) {
+        if (closed) return;
+        console.error(cause);
+        // The cards that are there stay as they are. No one tells when it can be read again.
+        for (const path of about) changes.add(path);
+        again = window.setTimeout(() => {
+          wait = Math.min(wait * 2, AGAIN_AT_MOST_MS);
+          read();
+        }, wait);
+        if (entries) put();
+        else showNone();
+      }
+      if (isFirst && from !== null) comeBack();
     });
   }
-  void read();
-  const stopDrawings = drawings.onChange(put);
+
+  /** What is in dir: nothing when it is gone. Rejects when that cannot be told now. */
+  async function entriesOf(): Promise<Entry[]> {
+    try {
+      return await window.konaiNote.list(dir);
+    } catch (cause) {
+      // A folder cannot be read as a file: what can, or is missing, is none.
+      if (await window.konaiNote.read(dir).then(() => true, () => false)) return [];
+      throw cause;
+    }
+  }
+
+  /** The person comes from the picture that was seen by itself. */
+  function comeBack(): void {
+    // They may have gone on to somewhere else meanwhile.
+    if ([document.body, scroller].includes(document.activeElement as HTMLElement)) focusCurrent({ preventScroll: true });
+    if (current !== null) cards.get(current)?.element.scrollIntoView({ block: 'center' });
+  }
+
+  /** Whether a path, in small letters, is dir or a folder that dir is in. */
+  const isAll = (path: string): boolean => isWithin(dir.toLowerCase(), path);
+  /** Loads those again that the paths are about. */
+  function renew(about: Set<string>): void {
+    const all = [...about].some(isAll);
+    for (const [path, card] of cards) if (all || about.has(path.toLowerCase())) card.renew();
+  }
+
+  read();
+  const stopDrawings = drawings.onChange(() => {
+    // That a picture was made is told before its file is: not to say meanwhile that there is none, it is looked for.
+    if ([...cards.values()].some(({ picture }) => picture.drawing?.making && !picture.isThere)) read();
+    else put();
+  });
 
   // --- The mouse and the keys ---
   const pathAt = (e: Event): string | null => (e.target instanceof Element ? e.target.closest<HTMLElement>('.card')?.dataset.path ?? null : null);
@@ -272,8 +336,8 @@ export function createPictureGrid(dir: string, from: string | null, { drawings, 
   list.addEventListener('contextmenu', (e) => {
     const path = pathAt(e);
     const card = path === null ? undefined : cards.get(path);
-    if (!card?.drawing) return;
-    const { drawing } = card;
+    const drawing = card?.picture.drawing;
+    if (!card || !drawing) return;
     e.preventDefault();
     const { left, top } = card.element.getBoundingClientRect();
     showContextMenu(e.button === 2 ? { x: e.clientX, y: e.clientY } : { x: left + 24, y: top + 24 }, [
@@ -285,21 +349,20 @@ export function createPictureGrid(dir: string, from: string | null, { drawings, 
     element: scroller,
     changed: (paths) => {
       // Windows finds a file by its name in other capitals, too; elsewhere, one picture more is loaded again.
-      const lower = new Set(paths.map((path) => path.toLowerCase()));
-      const here = dir.toLowerCase();
-      const isAll = [...lower].some((path) => isWithin(here, path));
-      if (!isAll && ![...lower].some((path) => dirname(path) === here)) return;
-      void read().then(() => {
-        if (!closed) for (const [path, card] of cards) if (isAll || lower.has(path.toLowerCase())) card.renew();
-      });
+      const about = paths.map((path) => path.toLowerCase()).filter((path) => isAll(path) || dirname(path) === dir.toLowerCase());
+      if (about.length === 0) return;
+      for (const path of about) changes.add(path);
+      wait = AGAIN_MS;
+      read();
     },
     relabel: () => {
       nameList();
       for (const card of cards.values()) card.relabel();
-      if (entries) showNone();
+      if (scroller.querySelector('.notice')) showNone();
     },
     close: () => {
       closed = true;
+      clearTimeout(again);
       stopDrawings();
       watcher.disconnect();
       for (const card of cards.values()) card.close();

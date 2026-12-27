@@ -2058,6 +2058,14 @@ async function images(debug, js, wc, logged) {
   await debug('open', 'lost.md');
   await expectSoon('images:lost', shown, [LOST, LOST, LOST, LOST, LOST]);
   await expectSoon('images:lost:not-changed', dirty, false);
+  // Each kind that the app calls a picture.
+  await debug('open', 'formats.md');
+  const KINDS = { avif: [16, 'avif'], bmp: [3, 'bmp'], gif: [3, 'gif'], jpeg: [3, 'jpeg'], jpg: [3, 'jpeg'], png: [1, 'png'], svg: [10, 'svg+xml'], webp: [3, 'webp'] };
+  await expectSoon('images:formats', shown, Object.values(KINDS).map(([width]) => [width, 'konai-asset']));
+  for (const [ending, [, type]] of Object.entries(KINDS)) {
+    const { status: ok, headers } = await net.fetch(`konai-asset://p/formats/x.${ending}`);
+    check(`images:formats:${ending}`, ok === 200 && headers.get('content-type') === `image/${type}` && Date.parse(headers.get('last-modified')) > 0, JSON.stringify([ok, ...headers]));
+  }
   // By the real file, not by the name of the link to it.
   const asset = async (file) => (await net.fetch(`konai-asset://p/asset/${file}`)).status;
   if (START.includes('linked.png')) await expectSoon('images:asset:link', async () => [await asset('linked.png'), await asset('a.png')], [403, 200]);
