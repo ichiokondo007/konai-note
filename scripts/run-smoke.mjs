@@ -228,9 +228,10 @@ const STEPS = {
       'docs/plan.md': '# 計画\n\n![構成](../asset/%E5%9B%B3%201.png)\n\none two three\n\n文 ![構成](/asset/図%201.png) と ![構成](../asset/./図%201.png)\n\n![写真](../pics/photo.png)\n',
       'long.md': `![写真](pics/photo.png)\n\n${Array.from({ length: 80 }, (_, i) => `${i + 1} 行目`).join('\n\n')}\n`,
       'states.md': '![空](asset/empty.png)\n\n![壊](asset/broken.png)\n\n![無](asset/none.png)\n\n![新](asset/late.png)\n',
+      'same.md': 'text\n\n![一](asset/same.png)\n\n![二](asset/same.png)\n\n文 ![三](asset/same.png)\n\n![四](../out.png)\n\n![五](../out.png)\n',
       'slow.md': '![遅](asset/slow.png)\n',
       'pics/photo.png': PIXEL,
-      'asset/konai/図 1.konai': drawing(1), 'asset/konai/empty.konai': drawing(0), 'asset/konai/broken.konai': '{}',
+      'asset/konai/図 1.konai': drawing(1), 'asset/konai/empty.konai': drawing(0), 'asset/konai/broken.konai': '{}', 'asset/konai/same.konai': drawing(0),
     });
     const without = project('draw-without', { 'README.md': '![図](asset/a.png)\n', 'other.md': '# O\n', 'asset/konai/there.konai': drawing(0) });
     return [[dir], [note], [without]];

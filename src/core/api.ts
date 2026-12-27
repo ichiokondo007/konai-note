@@ -138,7 +138,7 @@ export interface KonaiNoteApi<OsFile> {
   redraw(drawing: string): Promise<Redrawn>;
   /**
    * A picture could not be made by itself. Told once for each reason, and again after one was made. null: what was told of
-   * that, here or by redraw, is over: no drawing is left whose picture could not be made. Told once after a failure.
+   * that, here or by redraw, is over: no drawing is left whose picture could not be made, or another folder was opened.
    */
   onDrawFailed(cb: (why: 'none' | 'failed' | null) => void): void;
   onMenu(cb: (action: MenuAction) => void): void;

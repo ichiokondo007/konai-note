@@ -71,6 +71,7 @@ const folder = createOpenedFolder({
     });
     // Those of the folder before are none of this one.
     tell('drawings', []);
+    tell('drawFailed', null);
     showTitle(null);
     if (root !== null) settings.change({ lastRoot: root }).catch((cause: unknown) => console.error(cause));
   },

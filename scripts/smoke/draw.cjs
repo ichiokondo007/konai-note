@@ -79,6 +79,8 @@ exports.draw = ({ check, dialog, expectSoon, menuItem, until, windowGone }) => a
   await js('window.__told = []; 0');
   menuItem(wc, 'ファイル', 'フォルダを開く…');
   await expectSoon('draw:other-folder', () => js('window.__told'), [[], [about('o', 'drawn', true)]], TRIES);
+  // What was said of the pictures of the old one is over.
+  await expectSoon('draw:other-folder:failure-over', () => js('window.__failed'), ['failed', null]);
   await until(() => drawn('draw-other').length, Boolean, TRIES);
   await expectSoon('draw:other-folder:pictures', () => ['b.png', 'c.png'].filter((name) => fs.existsSync(path.join(dir, 'asset', name))), []);
 
@@ -118,7 +120,7 @@ function pictureTools({ click, expectSoon, sleep }, js, wc) {
 
 /** What an open note shows of all that. tools: as for draw. */
 exports.drawInNote = (tools) => async (debug, js, wc, logged) => {
-  const { answers, check, expectSoon, noteTools, pictures, press, shot, sleep, typingTools, until, windowGone } = tools;
+  const { answers, check, expectSoon, menuItem, noteTools, pictures, press, shot, sleep, typingTools, until, windowGone } = tools;
   const { dir, disk, put, stamp, text, dirty, status, message } = noteTools('draw-note', debug, js);
   const { IMG, shown, instead, srcs, menuOn, menu, redraw } = pictureTools(tools, js, wc);
   const { select } = typingTools(js, wc);
@@ -311,6 +313,44 @@ exports.drawInNote = (tools) => async (debug, js, wc, logged) => {
   fs.rmSync(path.join(dir, 'asset', 'none.png'));
   await expectSoon('draw:note:goes', shown, [NOT_DRAWN, NOT_DRAWING, LOST, 60]);
   await expectSoon('draw:note:instead:not-changed', async () => [await dirty(), await text() === disk('states.md'), await status()], [false, true, '保存済み']);
+
+  // --- The same link several times: each place follows, however the note came to be shown ---
+  await debug('open', 'same.md');
+  const OUT = ['四', '五'].map((alt) => instead(alt, '画像が見つかりません'));
+  const SAME = [...['一', '二', '三'].map((alt) => instead(alt, 'まだ描かれていません')), ...OUT];
+  const drawnSame = (width) => [width, width, width, ...OUT];
+  const sameText = disk('same.md');
+  let elements = 1;
+  /** All places have the text, and each has the menu; it is drawn, and drawn again; and is empty for the next one. */
+  const follows = async (name) => {
+    await expectSoon(`draw:note:same:${name}`, shown, SAME, TRIES);
+    for (const i of [0, 1, 2]) {
+      await menuOn(i);
+      await expectSoon(`draw:note:same:${name}:menu:${i}`, menu, ['絵を作り直す']);
+      press(wc, 'Escape');
+      await expectSoon(`draw:note:same:${name}:menu:${i}:closed`, menu, []);
+    }
+    for (const again of ['drawn', 'again']) {
+      put('asset/konai/same.konai', drawing(++elements));
+      await expectSoon(`draw:note:same:${name}:${again}`, shown, drawnSame(10 * elements), TRIES);
+    }
+    put('asset/konai/same.konai', drawing(0));
+    await expectSoon(`draw:note:same:${name}:empty`, shown, SAME, TRIES);
+  };
+  await follows('opened');
+  await debug('setView', 'source');
+  await debug('setView', 'preview');
+  await follows('back');
+  await debug('setView', 'split');
+  await follows('split');
+  await debug('setView', 'preview');
+  await select('p', 0);
+  press(wc, 'A', ['control']);
+  press(wc, 'Delete');
+  await expectSoon('draw:note:same:deleted', async () => [await shown(), disk('same.md').includes('same.png')], [[], false]);
+  menuItem(wc, '編集', '元に戻す');
+  await follows('undone');
+  await expectSoon('draw:note:same:not-changed', async () => [disk('same.md') === sameText, await dirty()], [true, false]);
 
   // --- The other views ---
   await debug('open', 'docs/plan.md');

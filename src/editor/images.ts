@@ -86,6 +86,11 @@ ${line(detail ? 47 : 55, 14, 'text', text)}${line(70, 12, 'detail', detail)}</sv
 export interface Images {
   /** The URL that shows the picture a note has written as src. */
   domUrl(src: string): string;
+  /**
+   * To be called before a pane is made: a picture of the project that was not there, and is in no pane now, is looked for
+   * again. It may be there by then, also when no one has told that.
+   */
+  forget(): void;
   /** Loads the outside picture that a note has written as src: gives whether it is there then. null: it is not one to load. */
   press(src: string): Promise<boolean> | null;
   /** What is in pane can be changed, or not any more: Tab goes to the outside pictures only when it cannot. */
@@ -171,8 +176,8 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
     if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url);
   }
 
-  /** Whether it is in a pane. An <img> is there as soon as its URL was asked for: nothing else is done in between. */
-  const isOnPage = ({ url }: Shown): boolean => [...root.querySelectorAll('img')].some((img) => img.getAttribute('src') === url);
+  /** The URLs that the panes show. Not to be asked in domUrl: an <img> is put in there after others were made, too. */
+  const urlsOnPage = (): Set<string | null> => new Set([...root.querySelectorAll('img')].map((img) => img.getAttribute('src')));
 
   /** The picture that an <img> stands for, as it is written in the note. */
   function srcOf(target: EventTarget | null): string | null {
@@ -202,7 +207,8 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
    * not on the page is forgotten: domUrl gives it anew.
    */
   function renew(src: string, path: string): void {
-    if (!isOnPage(shown.get(src)!)) {
+    // It is there by now if it was asked for: a pane makes its pictures and puts them in at one go.
+    if (!urlsOnPage().has(shown.get(src)!.url)) {
       shown.delete(src);
       coming.delete(src);
       return;
@@ -347,12 +353,14 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
   function domUrl(src: string): string {
     // The whole picture is in the note.
     if (/^data:image\//i.test(src)) return src;
-    const known = shown.get(src);
-    // A picture that was not there may be by now, also when no one has told that.
-    const isOver = known && !isExternal(src) && known.key !== null && !isOnPage(known);
-    const now = known && !isOver ? known : firstOf(src);
+    const now = shown.get(src) ?? firstOf(src);
     shown.set(src, now);
     return now.url;
+  }
+
+  function forget(): void {
+    const urls = urlsOnPage();
+    for (const [src, { url, key }] of [...shown]) if (key !== null && !isExternal(src) && !urls.has(url)) shown.delete(src);
   }
 
   function changed(paths: string[]): void {
@@ -363,6 +371,7 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
 
   return {
     domUrl,
+    forget,
     press,
     named: (pane) => { for (const img of pane.querySelectorAll('img')) name(img); },
     changed,

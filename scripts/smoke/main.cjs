@@ -3435,7 +3435,7 @@ const steps = {
   daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }), daily({ answers, check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
   draw: [
     draw({ check, dialog, expectSoon, menuItem, until, windowGone }),
-    drawInNote({ answers, check, click, expectSoon, noteTools, pictures, press, shot, sleep, typingTools, until, windowGone }),
+    drawInNote({ answers, check, click, expectSoon, menuItem, noteTools, pictures, press, shot, sleep, typingTools, until, windowGone }),
     drawWithout({ check, click, expectSoon, noteTools, sleep, until }),
   ],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
