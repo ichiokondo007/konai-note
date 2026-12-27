@@ -4,7 +4,6 @@ import type { WebContents } from 'electron';
 import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import type { KonaiNoteApi, Opened } from '../core/api.ts';
 import { langOf, t, type Key, type Lang } from '../core/i18n.ts';
@@ -15,6 +14,7 @@ import { windowTitle } from '../core/windowTitle.ts';
 import { needsFullPath, target, typedIn } from './args.ts';
 import type { Target } from './args.ts';
 import { askThrough } from './ask.ts';
+import { saveBeforeClosing } from './closing.ts';
 import { createDialogs } from './dialogs.ts';
 import { fetchImage } from './fetchImage.ts';
 import { createIpc } from './ipc.ts';
@@ -34,11 +34,6 @@ import { writableDir } from './writableDir.ts';
 import { orWhyNot } from './writeFailure.ts';
 
 const APP_NAME = 'konai-note';
-/** How long the page may take to save before the window closes; the person is asked then, */
-const ANSWER_MS = 3000;
-/** and again after this, when they go on waiting. */
-const ANSWER_AGAIN_MS = 5000;
-
 /** From when the app is ready: before that, the language of the OS is not known. */
 let settings: SettingsFile;
 const page = pathToFileURL(path.join(__dirname, '..', 'src', 'index.html')).href;
@@ -246,61 +241,6 @@ async function asset(request: Request): Promise<Response> {
   }
 }
 
-let flushes = 0;
-/** Has the page save what is not saved, and gives whether it could. Takes as long as the page does; stop: no longer. */
-function flush(contents: WebContents): { answer: Promise<boolean>; stop(): void } {
-  const id = ++flushes;
-  let stop = (): void => {};
-  const answer = new Promise<boolean>((resolve) => {
-    // The answer to an earlier question, come too late, is not about what was typed since.
-    stop = ipc.on('flushed', (answered, saved) => { if (answered === id) resolve(saved === true); });
-  });
-  contents.send('flush', id);
-  return { answer, stop };
-}
-
-/** Whether win may close: all is saved, or the person gives up what is not. */
-async function mayClose(win: BrowserWindow): Promise<boolean> {
-  // One that was just changed.
-  await Promise.race([settings.settled(), sleep(ANSWER_MS)]);
-  const { answer, stop } = flush(win.webContents);
-  try {
-    for (let wait = ANSWER_MS; ; wait = ANSWER_AGAIN_MS) {
-      // What the page has not said is not known: it may be busy, with all saved or not.
-      const saved = await Promise.race([answer, sleep(wait, null)]);
-      if (saved !== null) return saved || await dialogs.confirm(say('discardQuestion'), say('discardOk'));
-      // It will never answer.
-      if (win.isDestroyed() || win.webContents.isCrashed()) return true;
-      if (await dialogs.closeWithoutAnswer(answer)) return true;
-    }
-  } finally {
-    stop();
-  }
-}
-
-/** Saves before win closes, also when the app quits: that closes the window, and the app ends with its last one. */
-function saveBeforeClosing(win: BrowserWindow): void {
-  let state: 'open' | 'saving' | 'closing' = 'open';
-  win.on('close', (e) => {
-    if (state === 'closing' || win.webContents.isDestroyed() || win.webContents.isCrashed()) return;
-    e.preventDefault();
-    if (state === 'saving') return;
-    state = 'saving';
-    void (async () => {
-      let go = false;
-      try {
-        go = await mayClose(win);
-      } catch (cause) {
-        console.error(cause);
-      } finally {
-        // Whatever went wrong, the next press on the close button is heard.
-        state = go ? 'closing' : 'open';
-      }
-      if (go && !win.isDestroyed()) win.close();
-    })();
-  });
-}
-
 /** The background of the note in both themes (editor/theme.css): what is seen before the page is there. */
 const backgroundColor = (): string => (nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#ffffff');
 
@@ -331,7 +271,7 @@ function createWindow(): void {
   showTextMenu(win, say);
   // Before saveBeforeClosing: that waits until the settings are written.
   rememberPlace(win, saved, (place) => { settings.change({ window: place }).catch((cause: unknown) => console.error(cause)); });
-  saveBeforeClosing(win);
+  saveBeforeClosing(win, { ipc, dialogs, say, settled: () => settings.settled() });
 }
 
 app.whenReady().then(async () => {
