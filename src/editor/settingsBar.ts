@@ -1,6 +1,7 @@
 // The settings on the page: the buttons for them, on the right of the bottom bar, and what a change of them does.
 import type { Key, Lang } from '../core/i18n.ts';
 import { DEFAULTS, fontPercent, nextTheme, stepFont, type Settings, type Theme } from '../core/settings.ts';
+import { buttonBeside } from './dom.ts';
 import type { Language } from './language.ts';
 import { showFontSize } from './theme.ts';
 
@@ -22,15 +23,6 @@ export interface SettingsHost {
 }
 
 const THEME_NAMES: Record<Theme, Key> = { system: 'themeSystem', light: 'themeLight', dark: 'themeDark' };
-
-function button(className: string, run: () => void): HTMLButtonElement {
-  const b = document.createElement('button');
-  b.className = className;
-  b.addEventListener('click', run);
-  // A press leaves the keyboard in the note.
-  b.addEventListener('mousedown', (e) => e.preventDefault());
-  return b;
-}
 
 export function createSettingsBar(first: Settings, { say, label, set }: Language, on: SettingsHost): SettingsBar {
   let now = first;
@@ -55,13 +47,15 @@ export function createSettingsBar(first: Settings, { say, label, set }: Language
     if (lang !== now.lang) change({ lang });
   }
 
-  const smaller = button('smaller', () => resize(-1));
-  smaller.textContent = '−';
-  const size = button('text-size', () => resize(0));
-  const larger = button('larger', () => resize(1));
-  larger.textContent = '+';
-  const theme = button('theme', () => change({ theme: nextTheme(now.theme) }));
-  const languages = { ja: button('', () => choose('ja')), en: button('', () => choose('en')) };
+  const smaller = buttonBeside('−', () => resize(-1));
+  smaller.className = 'smaller';
+  const size = buttonBeside('', () => resize(0));
+  size.className = 'text-size';
+  const larger = buttonBeside('+', () => resize(1));
+  larger.className = 'larger';
+  const theme = buttonBeside('', () => change({ theme: nextTheme(now.theme) }));
+  theme.className = 'theme';
+  const languages = { ja: buttonBeside('', () => choose('ja')), en: buttonBeside('', () => choose('en')) };
   const lang = document.createElement('span');
   lang.className = 'lang';
   lang.setAttribute('role', 'group');

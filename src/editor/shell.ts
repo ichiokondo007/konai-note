@@ -6,6 +6,7 @@ import { basename, dirname, fileKind, isWithin } from '../core/paths.ts';
 import type { SaveState } from '../core/saving.ts';
 import { nextView } from '../core/view.ts';
 import { dropFiles, findIn, installDebug, pasteFile, selectedIn, typeAtEnd } from './debug.ts';
+import { element } from './dom.ts';
 import { keepingFocus } from './keepFocus.ts';
 import { listenToKeys } from './keys.ts';
 import { createLanguage } from './language.ts';
@@ -31,13 +32,6 @@ const STATE_TEXTS: Record<SaveState, Key> = { saved: 'saved', saving: 'saving', 
 /** What it says when something about the note did not work. */
 const VIEW_MESSAGES: Key[] = ['viewFailed', 'sourceOnly', 'noSplit'];
 const NOTE_MESSAGES: Key[] = ['notSavable', 'noteNotClosed', 'chooseAbove', 'answerFirst', 'textCopied', 'copyFailed', 'outsideFailed', ...VIEW_MESSAGES];
-
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: Node[]): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  e.className = className;
-  e.append(...children);
-  return e;
-}
 
 export async function startShell(app: HTMLElement): Promise<void> {
   const api = window.konaiNote;

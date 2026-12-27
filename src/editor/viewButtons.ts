@@ -2,6 +2,7 @@
 import type { View } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
 import { canShow } from '../core/view.ts';
+import { buttonBeside } from './dom.ts';
 import type { Language } from './language.ts';
 import type { ViewState } from './note.ts';
 
@@ -23,13 +24,7 @@ export function createViewButtons({ say, label }: Language, choose: (view: View)
   let state: ViewState | null = null;
   const notice = document.createElement('span');
   notice.className = 'view-notice';
-  const buttons = VIEWS.map(([view]) => {
-    const button = document.createElement('button');
-    button.addEventListener('click', () => choose(view));
-    // A press leaves the keyboard in the note.
-    button.addEventListener('mousedown', (e) => e.preventDefault());
-    return button;
-  });
+  const buttons = VIEWS.map(([view]) => buttonBeside('', () => choose(view)));
   const element = document.createElement('div');
   element.className = 'views';
   element.setAttribute('role', 'group');

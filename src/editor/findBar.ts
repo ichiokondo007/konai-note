@@ -3,6 +3,7 @@
 import { EditorView } from '@codemirror/view';
 import { findAll } from '../core/find.ts';
 import type { Key } from '../core/i18n.ts';
+import { button } from './dom.ts';
 
 /** What is searched. */
 export interface Searched { readonly root: HTMLElement; focus(): void }
@@ -114,17 +115,15 @@ export function createFindBar(note: HTMLElement, body: HTMLElement, scroller: HT
   count.className = 'count';
   count.setAttribute('role', 'status');
   const buttons: [HTMLButtonElement, Key][] = [];
-  const button = (key: Key, sign: string, run: () => void): HTMLButtonElement => {
-    const b = document.createElement('button');
-    b.textContent = sign;
-    b.addEventListener('click', run);
+  const named = (key: Key, sign: string, run: () => void): HTMLButtonElement => {
+    const b = button(sign, run);
     buttons.push([b, key]);
     return b;
   };
   const bar = document.createElement('div');
   bar.className = 'find-bar';
   bar.setAttribute('role', 'search');
-  bar.append(input, count, button('findPrevious', '↑', () => step(-1)), button('findNext', '↓', () => step(1)), button('findClose', '×', leave));
+  bar.append(input, count, named('findPrevious', '↑', () => step(-1)), named('findNext', '↓', () => step(1)), named('findClose', '×', leave));
 
   function relabel(): void {
     input.placeholder = say('find');

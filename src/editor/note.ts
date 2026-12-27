@@ -314,11 +314,11 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
       discard: on.onDiscard,
       asked: () => { if (asked !== bar) putBar(); },
     }) : null;
-    const button = (key: Key, action: BarAction) => ({ label: on.say(key), run: () => void note.answer(action) });
+    const choice = (key: Key, action: BarAction) => ({ label: on.say(key), run: () => void note.answer(action) });
     barElement = bar === null ? null
       : failedBar ? failedBar.element
-      : bar.kind === 'changed' ? barView(on.say('changedOutside'), [button('reload', 'reload'), button('keepMine', 'keep')])
-      : barView(on.say('missingOutside'), [button('saveAnyway', 'save')]);
+      : bar.kind === 'changed' ? barView(on.say('changedOutside'), [choice('reload', 'reload'), choice('keepMine', 'keep')])
+      : barView(on.say('missingOutside'), [choice('saveAnyway', 'save')]);
     if (barElement) host.prepend(barElement);
     // Where the button was that has done its work. Not onto one of another question: a key held down would answer it.
     if (hadFocus) (failedBar ?? views.pane).focus();

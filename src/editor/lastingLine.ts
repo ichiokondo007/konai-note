@@ -1,5 +1,6 @@
 // A line in the bottom bar that stays for as long as something is so, with a button when something can be done.
 import type { Key } from '../core/i18n.ts';
+import { button } from './dom.ts';
 import type { Language } from './language.ts';
 
 export interface LastingLine {
@@ -21,10 +22,9 @@ export function createLastingLine({ say, label }: Language, name: string, key: K
     text.title = text.textContent;
   });
   if (action) {
-    const button = document.createElement('button');
-    button.addEventListener('click', () => action.run());
-    element.append(button);
-    label(() => { button.textContent = say(action.key); });
+    const act = button('', () => action.run());
+    element.append(act);
+    label(() => { act.textContent = say(action.key); });
   }
   return { element, show: (isSo) => { element.hidden = !isSo; } };
 }

@@ -1,6 +1,7 @@
 // The line over a preview whose note has front matter: it is not in the preview, and the person is to know that. It is
 // beside the panes, not in them: nothing of it can get into the note.
 import type { Key } from '../core/i18n.ts';
+import { button } from './dom.ts';
 
 export interface FrontMatterLine {
   readonly element: HTMLElement;
@@ -16,12 +17,11 @@ export function createFrontMatterLine(say: (key: Key) => string, open: () => voi
   element.setAttribute('role', 'note');
   element.hidden = true;
   const text = document.createElement('span');
-  const button = document.createElement('button');
-  button.addEventListener('click', open);
-  element.append(text, button);
+  const show = button('', open);
+  element.append(text, show);
   function relabel(): void {
     text.textContent = say('frontMatter');
-    button.textContent = say('showFrontMatter');
+    show.textContent = say('showFrontMatter');
   }
   relabel();
   return { element, show: (isThere) => { element.hidden = !isThere; }, relabel };

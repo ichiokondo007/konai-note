@@ -1,4 +1,5 @@
 // What is shown for a file that is not edited here: a picture or a message. Text: textViewer.ts.
+import { button } from './dom.ts';
 
 /** The URL that shows a picture of the project (the main process answers it). */
 export function assetUrl(path: string): string {
@@ -32,11 +33,6 @@ export function noticeView(message: string, action?: { label: string; run(): voi
   const p = document.createElement('p');
   p.textContent = message;
   view.append(p);
-  if (action) {
-    const button = document.createElement('button');
-    button.textContent = action.label;
-    button.addEventListener('click', () => action.run());
-    view.append(button);
-  }
+  if (action) view.append(button(action.label, () => action.run()));
   return view;
 }
