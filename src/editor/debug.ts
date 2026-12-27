@@ -6,7 +6,7 @@ import type { EditorView } from '@milkdown/kit/prose/view';
 import type { View } from '../core/api.ts';
 import type { Bar } from '../core/saving.ts';
 import { crepeLabels } from '../core/i18n.ts';
-import type { BarAction } from './note.ts';
+import type { BarAction } from './noteBar.ts';
 import { createPane, viewOf, type EditorPane } from './preview.ts';
 import type { SourcePane } from './source.ts';
 import type { TreeAction } from './tree.ts';
