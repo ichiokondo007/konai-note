@@ -1666,7 +1666,15 @@ async function images(debug, js, wc, logged) {
 
   // --- Typed on after a paste, with real keys ---
   /** Selects text in a block of the preview; at its end when from is not given. */
-  const select = (selector, from, to = from) => js(`(() => { const text = document.createTreeWalker(document.querySelector('.content .ProseMirror ${selector}'), NodeFilter.SHOW_TEXT).nextNode(); const [from, to] = [${from ?? 'text.length'}, ${to ?? 'text.length'}]; document.querySelector('.content .ProseMirror').focus(); getSelection().setBaseAndExtent(text, from, text, to); })()`).then(() => sleep(150));
+  const select = async (selector, from, to = from) => {
+    const range = `const text = document.createTreeWalker(document.querySelector('.content .ProseMirror ${selector}'), NodeFilter.SHOW_TEXT).nextNode(); const [from, to] = [${from ?? 'text.length'}, ${to ?? 'text.length'}]; const chosen = getSelection();`;
+    // A note that has just been opened may still put its own cursor back.
+    await until(async () => {
+      await js(`(() => { ${range} document.querySelector('.content .ProseMirror').focus(); chosen.setBaseAndExtent(text, from, text, to); })()`);
+      await sleep(200);
+      return js(`(() => { ${range} return chosen.anchorNode === text && chosen.anchorOffset === from && chosen.focusOffset === to; })()`);
+    }, Boolean, 10);
+  };
   const typeKeys = async (keys) => { for (const keyCode of keys) { for (const kind of ['keyDown', 'char', 'keyUp']) wc.sendInputEvent({ type: kind, keyCode }); await sleep(30); } };
   await debug('open', 'end.md');
   await select('p');
@@ -1682,6 +1690,46 @@ async function images(debug, js, wc, logged) {
   await expectSoon('images:type-after:heading:pasted', () => disk('heading.md'), '# H\n\n![h.png](asset/h.png)\n');
   await typeKeys('xyz');
   await expectSoon('images:type-after:heading', () => disk('heading.md'), '# H\n\n![h.png](asset/h.png)\n\nxyz\n');
+  // Whatever follows, what is typed gets a paragraph of its own; until then nothing of that is in the file.
+  const paragraphs = () => js(`[...document.querySelectorAll('.content .ProseMirror > p')].map((p) => p.textContent)`);
+  for (const file of fs.readdirSync(path.join(dir, 'follow'))) {
+    const name = path.basename(file, '.md');
+    const old = disk(`follow/${file}`);
+    const [head, tail] = [old.slice(0, old.indexOf('\n\n') + 2), old.slice(old.indexOf('\n\n') + 2)];
+    const pasted = `${head}![f-${name}.png](../asset/f-${name}.png)\n\n`;
+    await debug('open', `follow/${file}`);
+    await select('p');
+    await pastePicture(js, `f-${name}.png`);
+    await expectSoon(`images:follow:${name}`, async () => [disk(`follow/${file}`), await dirty()], [pasted + tail, false]);
+    // Left unused, it goes; undone and done again, it is not in the file either.
+    const there = await paragraphs();
+    await select('p');
+    await expectSoon(`images:follow:${name}:left`, async () => [there.includes(''), (await paragraphs()).includes(''), await text()], [true, false, pasted + tail]);
+    menuItem(wc, '編集', '元に戻す');
+    await expectSoon(`images:follow:${name}:undo`, text, old);
+    menuItem(wc, '編集', 'やり直す');
+    await expectSoon(`images:follow:${name}:redo`, text, pasted + tail);
+    menuItem(wc, '編集', '元に戻す');
+    await expectSoon(`images:follow:${name}:undo:again`, async () => [disk(`follow/${file}`), await dirty()], [old, false]);
+    await select('p');
+    await pastePicture(js, `g-${name}.png`);
+    await until(text, (t) => t.includes('g-'));
+    menuItem(wc, '編集', '元に戻す');
+    menuItem(wc, '編集', 'やり直す');
+    await expectSoon(`images:follow:${name}:redo:at-once`, text, pasted.replaceAll('f-', 'g-') + tail);
+    await typeKeys('x');
+    press(wc, 'Backspace');
+    await expectSoon(`images:follow:${name}:typed-and-taken-back`, text, pasted.replaceAll('f-', 'g-') + tail);
+    await typeKeys('xyz');
+    await expectSoon(`images:follow:${name}:typed`, () => disk(`follow/${file}`), `${pasted.replaceAll('f-', 'g-')}xyz\n\n${tail}`);
+  }
+  await debug('open', 'item.md');
+  await select('li p');
+  await pastePicture(js, 'item.png');
+  await until(text, (t) => t.includes('item.png'));
+  await expectSoon('images:follow:item', async () => /^- one\n\n? *!\[item\.png\]\(asset\/item\.png\)\n\n?- two\n$/.test(disk('item.md')) || disk('item.md'), true);
+  await typeKeys('xyz');
+  await expectSoon('images:follow:item:typed', () => /item\.png\)\n\n? *xyz\n\n?- two\n$/.test(disk('item.md')) || disk('item.md'), true);
   await debug('open', 'code.md');
   await select('p');
   await pastePicture(js, 'c.png');
@@ -1698,13 +1746,37 @@ async function images(debug, js, wc, logged) {
   await expectSoon('images:at-once:end', () => disk('end.md').split('xyz')[1], '\n\n![m3.png](asset/m3.png)\n\n![m4.png](asset/m4.png)\n');
   // What is selected is replaced; not when the file is refused.
   await debug('open', 'selected.md');
-  await select('p', 3, 8);
+  await select('p', 4, 7);
   await js(`__konaiNoteDebug.paste(new Uint8Array(1), 'no.txt')`);
   await expectSoon('images:selected:refused', async () => [await message(), await text()], ['画像ではないファイルは、ノートに入れられません', 'one two three\n\nnext\n']);
   await pastePicture(js, 'sel.png');
   await expectSoon('images:selected', () => disk('selected.md'), 'one\n\n![sel.png](asset/sel.png)\n\nthree\n\nnext\n');
   await typeKeys('xyz');
-  await expectSoon('images:selected:type-after', () => disk('selected.md'), 'one\n\n![sel.png](asset/sel.png)\n\nxyzthree\n\nnext\n');
+  await expectSoon('images:selected:type-after', () => disk('selected.md'), 'one\n\n![sel.png](asset/sel.png)\n\nxyz\n\nthree\n\nnext\n');
+  // Typed while the picture is being saved: nothing of that is lost.
+  const { createFile: create } = answers;
+  for (const name of ['typed-p', 'typed-s', 'inside-p', 'inside-s']) {
+    const [kind, view] = name.split('-');
+    await debug('setView', view === 's' ? 'source' : 'preview');
+    await debug('open', `${name}.md`);
+    const choose = view === 'p' ? (from, to) => select('p', from, to) : (from, to) => js(`(() => { const text = document.querySelector('.source .cm-line').firstChild; document.querySelector('.source .cm-content').focus(); getSelection().setBaseAndExtent(text, ${from}, text, ${to}); })()`).then(() => sleep(150));
+    answers.createFile = async (...args) => { await sleep(1000); return create(...args); };
+    await choose(4, 7);
+    await pastePicture(js, `${name}.png`);
+    if (kind === 'inside') await choose(5, 5);
+    await typeKeys('xyz');
+    check(`images:${name}:in-time`, !(await text()).includes('.png'), await text());
+    const link = `![${name}.png](asset/${name}.png)`;
+    const word = kind === 'inside' ? 'txyzwo' : 'xyz';
+    await expectSoon(`images:${name}`, () => disk(`${name}.md`), view === 'p' ? `one ${word}\n\n${link}\n\nthree\n\nnext\n` : `one ${word}${link} three\n\nnext\n`);
+    answers.createFile = create;
+  }
+  await debug('setView', 'preview');
+  // In the middle of a sentence, without anything selected.
+  await debug('open', 'middle.md');
+  await select('p', 3);
+  await pastePicture(js, 'middle.png');
+  await expectSoon('images:middle', () => disk('middle.md'), 'one\n\n![middle.png](asset/middle.png)\n\ntwo three\n\nnext\n');
   await debug('open', 'whole.md');
   await select('p', 0, 3);
   await pastePicture(js, 'all.png');
@@ -1924,7 +1996,10 @@ app.whenReady().then(async () => {
   if (!run) throw new Error(`no step ${step}`);
   const wc = BrowserWindow.getAllWindows()[0].webContents;
   const problems = [];
-  wc.on('console-message', (e) => { if (e.level === 'error' || e.level === 'warning') problems.push(`${e.level}: ${e.message}`); });
+  // Chromium says this now and then when a note is opened: Crepe's handle beside a block (floating-ui) moves while the
+  // text gets its size, and is told of that one frame later. Nothing is lost by it.
+  const LATE = 'ResizeObserver loop completed with undelivered notifications.';
+  wc.on('console-message', (e) => { if (e.message !== LATE && (e.level === 'error' || e.level === 'warning')) problems.push(`${e.level}: ${e.message}`); });
   const js = (code) => wc.executeJavaScript(code);
   /** Checks that the page logged this, and takes it from the problems. */
   const logged = async (name, pattern) => {

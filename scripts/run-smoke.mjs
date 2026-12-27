@@ -44,6 +44,13 @@ function imageFiles() {
     'end.md': '# E\n\nlast words\n',
     'heading.md': '# H\n',
     'code.md': 'before\n\n```\ncode\n```\n',
+    // Written in other ways than the editor would: what is not touched must stay so, to the byte.
+    ...Object.fromEntries(Object.entries({
+      code: '~~~\ncode\n~~~\n', picture: '![p](<asset/a.png>)\n', rule: '* * *\n', heading: 'Next\n-\n', paragraph: 'ne\\-xt\n',
+      list: '*   one\n*   two\n', quote: '>q\n', table: '|a|b|\n|-|-|\n|x|y|\n', html: '<div>h</div>\n',
+    }).map(([name, block]) => [`follow/${name}.md`, `be\\-fore\n\n${block}\nla\\-st\n`])),
+    'item.md': '- one\n- two\n',
+    ...Object.fromEntries(['typed-p', 'typed-s', 'inside-p', 'inside-s', 'middle'].map((name) => [`${name}.md`, 'one two three\n\nnext\n'])),
     'order.md': 'first\n\nsecond\n',
     'selected.md': 'one two three\n\nnext\n',
     'whole.md': 'all\n\nnext\n',

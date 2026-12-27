@@ -2,10 +2,11 @@
 // not used: a drop does not reach it (its drop indicator takes that), it asks for all files at once, and it gives a
 // picture no name.
 import type { Crepe } from '@milkdown/crepe';
-import { editorViewOptionsCtx } from '@milkdown/kit/core';
-import { closeHistory } from '@milkdown/kit/prose/history';
+import { documentSerializerCtx, editorViewCtx, editorViewOptionsCtx, markdownSourceKey } from '@milkdown/kit/core';
+import { closeHistory, isHistoryTransaction } from '@milkdown/kit/prose/history';
 import type { Node } from '@milkdown/kit/prose/model';
-import { Plugin, PluginKey, Selection, TextSelection } from '@milkdown/kit/prose/state';
+import { Plugin, PluginKey, TextSelection, type Selection, type Transaction } from '@milkdown/kit/prose/state';
+import type { Mapping } from '@milkdown/kit/prose/transform';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
 import type { NoteImage } from '../core/imageName.ts';
@@ -19,26 +20,85 @@ export type TakeFiles = (files: Iterable<File>) => Promise<NoteImage[]>;
  * round it. caret is where the cursor was, when it is to go on after the pictures.
  */
 interface Place { id: symbol; from: number; to: number; caret: number | null }
-/** put: the steps of the transaction up to the one that puts pictures in; what comes after is a paragraph for the cursor. */
-interface Change { add?: Place; remove?: symbol; put?: number }
-const placesKey = new PluginKey<Place[]>('konaiNoteFiles');
+/**
+ * cursor: before the paragraph that was made after pictures, to type in. It is the app's and not the note's: as long
+ * as it is empty it is not in the Markdown, and it goes when the cursor leaves it.
+ */
+interface Files { places: Place[]; cursor: number | null }
+/** put: these pictures have gone in, and end there. */
+interface Change { add?: Place; remove?: symbol; put?: { place: Place; end: number }; cursor?: number }
+const filesKey = new PluginKey<Files>('konaiNoteFiles');
 
-const places = $prose(() => new Plugin<Place[]>({
-  key: placesKey,
+/** What was selected is replaced only while no one touches it: then only a point is left, after what was typed. */
+function movePlace({ id, from, to, caret }: Place, mapping: Mapping): Place {
+  for (const map of mapping.maps) {
+    let touched = false;
+    map.forEach((start, end) => { touched ||= start <= to && end >= from; });
+    if (from === to || touched) from = to = map.map(to);
+    else [from, to] = [map.map(from), map.map(to, -1)];
+    if (caret !== null) caret = map.map(caret);
+  }
+  return { id, from, to, caret };
+}
+
+/** Every empty paragraph that was one for the cursor. Undo and redo bring back the very same node. */
+const cursorParagraphs = new WeakSet<Node>();
+
+/** Where that paragraph is after tr; null when it has become one of the note, or is gone. */
+function moveCursor(before: number | null, tr: Transaction, change: Change | undefined): number | null {
+  const { doc, mapping, selection } = tr;
+  let at = change?.cursor ?? null;
+  if (at === null && before !== null) {
+    const moved = mapping.mapResult(before);
+    if (!moved.deletedAfter) at = moved.pos;
+  }
+  if (at === null && isHistoryTransaction(tr)) doc.descendants((node, pos) => { if (cursorParagraphs.has(node)) at = pos; });
+  const node = at === null ? null : doc.nodeAt(at);
+  if (at === null || node?.type.name !== 'paragraph') return null;
+  if (node.content.size === 0) cursorParagraphs.add(node);
+  if (isIn(selection, at, node)) return at;
+  // Typed in, it is the note's. The one at the end is always there (Crepe makes it), and is not written.
+  return node.content.size > 0 || at + node.nodeSize === doc.content.size ? null : at;
+}
+
+function isIn({ from, to }: Selection, at: number, node: Node): boolean {
+  return from > at && to < at + node.nodeSize;
+}
+
+const filesPlugin = $prose(() => new Plugin<Files>({
+  key: filesKey,
   state: {
-    init: () => [],
+    init: () => ({ places: [], cursor: null }),
     apply: (tr, before) => {
-      const { add, remove, put = tr.steps.length } = (tr.getMeta(placesKey) ?? {}) as Change;
-      // What goes in at the same place goes after the pictures that are there by now, but before that paragraph.
-      const move = (at: number): number => tr.mapping.slice(put).map(tr.mapping.slice(0, put).map(at), -1);
-      const kept = before.filter(({ id }) => id !== remove).map(({ id, from, to, caret }) => {
-        const moved = move(from);
-        return { id, from: moved, to: Math.max(moved, tr.mapping.map(to, -1)), caret: caret === null ? null : tr.mapping.map(caret) };
+      const change = tr.getMeta(filesKey) as Change | undefined;
+      const put = change?.put;
+      const places = before.places.filter(({ id }) => id !== change?.remove && id !== put?.place.id).map((place) => {
+        // What goes in at the same place goes after the pictures that are there by now.
+        if (put && place.from <= put.place.to && place.to >= put.place.from) return { ...place, from: put.end, to: put.end, caret: null };
+        return movePlace(place, tr.mapping);
       });
-      return add ? [...kept, add] : kept;
+      if (change?.add) places.push(change.add);
+      return { places, cursor: moveCursor(before.cursor, tr, change) };
     },
   },
+  appendTransaction: (_transactions, _before, state) => {
+    const { cursor } = filesKey.getState(state)!;
+    const node = cursor === null ? null : state.doc.nodeAt(cursor);
+    if (!node || isIn(state.selection, cursor!, node)) return null;
+    return state.tr.delete(cursor!, cursor! + node.nodeSize).setMeta('addToHistory', false);
+  },
 }));
+
+/** The Markdown of the note. The paragraph for the cursor is not in it, and what is round it is as it was. */
+export function markdownOf(crepe: Crepe): string {
+  return crepe.editor.action((ctx) => {
+    const { state } = ctx.get(editorViewCtx);
+    const cursor = filesKey.getState(state)?.cursor ?? null;
+    if (cursor === null || state.doc.nodeAt(cursor)!.content.size > 0) return crepe.getMarkdown();
+    // As getMarkdown does it. The other nodes are the same ones, so the text they came from is still known.
+    return ctx.get(documentSerializerCtx)(state.tr.delete(cursor, cursor + 2).doc, markdownSourceKey.getState(state));
+  });
+}
 
 function isInTable(doc: Node, at: number): boolean {
   const place = doc.resolve(at);
@@ -56,43 +116,60 @@ function outOfEdge(doc: Node, at: number, type: Node['type']): number {
   return at;
 }
 
-/** The nearest text after a place, to type in; null when code, a picture or the like comes before it, or nothing. */
-function textAfter(doc: Node, at: number): Selection | null {
-  const found = Selection.findFrom(doc.resolve(at), 1, true);
-  if (!found || found.$from.parent.type.spec.code) return null;
-  let between = false;
-  if (found.from > at) doc.nodesBetween(at, found.from, (node) => { between ||= node.isBlock && (node.isAtom || !!node.type.spec.code); });
-  return between ? null : found;
+/** Takes away the spaces round a place in a text that is to be cut in two there, and gives where it is then. */
+function trimAt(tr: Transaction, at: number): number {
+  const { parent, parentOffset } = tr.doc.resolve(at);
+  if (!parent.isTextblock) return at;
+  const text = (from: number, to: number): string => parent.textBetween(from, to, '', '\ufffc');
+  const before = /[ \t]*$/.exec(text(0, parentOffset))![0].length;
+  const after = /^[ \t]*/.exec(text(parentOffset, parent.content.size))![0].length;
+  if (before + after > 0) tr.delete(at - before, at + after);
+  return at - before;
 }
 
-function putImages(view: EditorView, images: NoteImage[], { id, from, to, caret }: Place): void {
+function putImages(view: EditorView, images: NoteImage[], place: Place): void {
   const { schema, selection, tr } = view.state;
+  const { from, to, caret } = place;
   // Like any paste, in the place of what was selected.
   if (to > from) tr.deleteRange(from, to);
-  const at = tr.mapping.map(from);
+  let at = tr.mapping.map(from);
   // A cell of a table has room for a picture in its text only.
   const inTable = isInTable(tr.doc, at);
   const type = schema.nodes[inTable ? 'image' : 'image-block']!;
-  let start = inTable ? at : outOfEdge(tr.doc, at, type);
-  let end = start;
-  const place = tr.doc.resolve(at);
-  // All of a paragraph was selected: the empty one goes as well.
-  if (to > from && !inTable && place.parent.isTextblock && place.parent.content.size === 0
-    && place.node(-1).canReplaceWith(place.index(-1), place.index(-1) + 1, type)) [start, end] = [place.before(), place.after()];
-  tr.replaceWith(start, end, images.map(({ name, link }) => type.create({ src: link, alt: name })));
-  const put = tr.steps.length;
+  const nodes = images.map(({ name, link }) => type.create({ src: link, alt: name }));
+  if (!inTable) {
+    at = trimAt(tr, at);
+    const { parent, depth } = tr.doc.resolve(at);
+    const outside = outOfEdge(tr.doc, at, type);
+    if (outside !== at) {
+      const start = tr.doc.resolve(at).before();
+      at = outside;
+      // All of a paragraph was selected: the empty one goes as well.
+      if (to > from && parent.content.size === 0 && tr.doc.resolve(start).parent.childCount > 1) {
+        tr.delete(start, start + parent.nodeSize);
+        at = start;
+      }
+    } else if (parent.isTextblock && depth > 0) {
+      tr.split(at);
+      at++;
+    }
+  }
+  tr.insert(at, nodes);
+  const end = at + nodes.reduce((size, node) => size + node.nodeSize, 0);
+  const change: Change = { put: { place, end } };
   // What is typed next goes in after them; not when the person has gone on to somewhere else.
   if (caret === selection.from) {
-    const after = tr.mapping.maps.at(-1)!.map(end);
-    let text = textAfter(tr.doc, after);
-    if (!text) {
-      // Never the picture itself: the next letter would take its place.
-      tr.insert(after, schema.nodes.paragraph!.create());
-      text = TextSelection.create(tr.doc, after + 1);
+    if (!inTable) {
+      // In a paragraph of its own. Never in the picture: the next letter would take its place.
+      const next = tr.doc.nodeAt(end);
+      if (next?.type.name !== 'paragraph' || next.content.size > 0) {
+        tr.insert(end, schema.nodes.paragraph!.create());
+        change.cursor = end;
+      }
     }
-    tr.setSelection(text).scrollIntoView();
+    tr.setSelection(TextSelection.create(tr.doc, inTable ? end : end + 1)).scrollIntoView();
   }
-  tr.setMeta(placesKey, { remove: id, put } satisfies Change);
+  tr.setMeta(filesKey, change);
   // Undone by itself, not together with what was typed before.
   view.dispatch(closeHistory(tr));
 }
@@ -113,11 +190,11 @@ function dropPlace(view: EditorView, { clientX, clientY }: DragEvent): number {
 export function takeFilesWith(crepe: Crepe, takeFiles: TakeFiles): void {
   async function take(view: EditorView, files: File[], place: Omit<Place, 'id'>): Promise<void> {
     const id = Symbol();
-    const change = (what: Change): void => view.dispatch(view.state.tr.setMeta(placesKey, what));
+    const change = (what: Change): void => view.dispatch(view.state.tr.setMeta(filesKey, what));
     change({ add: { id, ...place } });
     const images = await takeFiles(files);
     if (view.isDestroyed) return;
-    if (images.length > 0) putImages(view, images, placesKey.getState(view.state)!.find((p) => p.id === id)!);
+    if (images.length > 0) putImages(view, images, filesKey.getState(view.state)!.places.find((p) => p.id === id)!);
     else change({ remove: id });
   }
 
@@ -128,7 +205,7 @@ export function takeFilesWith(crepe: Crepe, takeFiles: TakeFiles): void {
     return { from, to: from, caret };
   }
 
-  crepe.editor.use(places);
+  crepe.editor.use(filesPlugin);
   crepe.editor.config((ctx) => {
     // The view's own handlers come before those of all plugins.
     ctx.update(editorViewOptionsCtx, (options) => ({

@@ -194,6 +194,8 @@ async function replaceFile(tmp: string, file: string): Promise<void> {
   await fs.rename(tmp, file);
 }
 
+const tmpBeside = (file: string): string => path.join(path.dirname(file), `.konai-note-${randomUUID()}.tmp`);
+
 /** Written beside the file and put in its place: no one sees half a file, and a failure leaves the old one. */
 async function writeAtomic(abs: string, data: string | Uint8Array): Promise<void> {
   // Through a symlink, the file it leads to is written and the link stays.
@@ -202,7 +204,7 @@ async function writeAtomic(abs: string, data: string | Uint8Array): Promise<void
   // The rename would replace a read-only file without asking.
   if (old) await fs.access(file, fs.constants.W_OK);
   const mode = old ? old.mode & 0o777 : 0o666;
-  const tmp = path.join(path.dirname(file), `.konai-note-${randomUUID()}.tmp`);
+  const tmp = tmpBeside(file);
   try {
     await fs.writeFile(tmp, data, { flag: 'wx', flush: true, mode });
     // The umask may have taken some of the old permissions away.
@@ -225,27 +227,29 @@ export async function writeBytes(root: string, rel: string, bytes: Uint8Array): 
   await writeAtomic(abs, bytes);
 }
 
-/** writeBytes for a new file: false, and nothing written, when the name is taken by then. */
+/**
+ * writeBytes for a new file: false, and nothing written, when the name is taken by then. No one sees half a file: it
+ * gets its name when all of it is on the disk.
+ */
 export async function createFile(root: string, rel: string, bytes: Uint8Array): Promise<boolean> {
   const abs = await changeablePath(root, rel);
   await fs.mkdir(path.dirname(abs), { recursive: true });
-  let file;
+  const tmp = tmpBeside(abs);
   try {
-    file = await fs.open(abs, 'wx');
+    await fs.writeFile(tmp, bytes, { flag: 'wx', flush: true });
+    // Not a rename: that would replace what is there.
+    await fs.link(tmp, abs).catch((err: unknown) => {
+      if (codeOf(err) === 'EEXIST') throw err;
+      // No hard links here (FAT, some network drives). Not over another file is worth more than all at once.
+      return fs.copyFile(tmp, abs, fs.constants.COPYFILE_EXCL);
+    });
+    return true;
   } catch (err) {
     if (codeOf(err) === 'EEXIST') return false;
     throw err;
+  } finally {
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
   }
-  try {
-    await file.writeFile(bytes);
-  } catch (err) {
-    await file.close().catch(() => undefined);
-    // Ours, and only half there.
-    await fs.rm(abs, { force: true }).catch(() => undefined);
-    throw err;
-  }
-  await file.close();
-  return true;
 }
 
 /** An empty file or folder; fails when the name is taken. */

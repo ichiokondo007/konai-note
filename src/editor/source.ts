@@ -63,7 +63,10 @@ export function createSource(host: HTMLElement, text: string, { say, takeFiles }
   root.className = 'source';
   host.append(root);
   const changes: (() => void)[] = [];
-  /** Where the files that are being saved will go: in the place of the text from there to there. */
+  /**
+   * Where the files that are being saved will go: in the place of the text from there to there, as long as no one
+   * touches that; then after it.
+   */
   const places = new Set<{ from: number; to: number }>();
   let gone = false;
 
@@ -74,7 +77,13 @@ export function createSource(host: HTMLElement, text: string, { say, takeFiles }
     places.delete(place);
     if (gone || images.length === 0) return;
     const insert = images.map(imageMarkdown).join('\n\n');
-    view.dispatch({ changes: { ...place, insert }, selection: { anchor: place.from + insert.length }, scrollIntoView: true, userEvent: 'input.paste' });
+    const { head } = view.state.selection.main;
+    view.dispatch({
+      changes: { ...place, insert },
+      // Not when the person has gone on to somewhere else.
+      ...(head >= place.from && head <= place.to ? { selection: { anchor: place.from + insert.length }, scrollIntoView: true } : {}),
+      userEvent: 'input.paste',
+    });
   }
   const view = new EditorView({
     parent: root,
@@ -113,8 +122,9 @@ export function createSource(host: HTMLElement, text: string, { say, takeFiles }
         EditorState.phrases.of(Object.fromEntries(Object.entries(PHRASES).map(([theirs, key]) => [theirs, say(key)]))),
         EditorView.updateListener.of(({ docChanged, changes: changed, transactions }) => {
           if (docChanged) for (const place of places) {
-            place.from = changed.mapPos(place.from, 1);
-            place.to = Math.max(place.from, changed.mapPos(place.to, -1));
+            const { from, to } = place;
+            place.to = changed.mapPos(to, 1);
+            place.from = from === to || changed.touchesRange(from, to) ? place.to : changed.mapPos(from, 1);
           }
           if (docChanged && !transactions.some((tr) => tr.annotation(loaded))) for (const cb of changes) cb();
         }),

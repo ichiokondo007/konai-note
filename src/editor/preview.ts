@@ -6,7 +6,7 @@ import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import type { CrepeLabels } from '../core/labels.ts';
 import { keepDefinitions } from './keepDefinitions.ts';
-import { takeFilesWith, type TakeFiles } from './previewFiles.ts';
+import { markdownOf, takeFilesWith, type TakeFiles } from './previewFiles.ts';
 
 export interface EditorPane {
   getMarkdown(): string;
@@ -83,7 +83,7 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
   const view = crepe.editor.action((ctx) => ctx.get(editorViewCtx));
   const pane: EditorPane = {
     root,
-    getMarkdown: () => crepe.getMarkdown(),
+    getMarkdown: () => markdownOf(crepe),
     setReadonly: (value) => { crepe.setReadonly(value); },
     onChange: (cb) => {
       crepe.on((listener) => listener.stateUpdated((_ctx, state, before) => { if (!state.doc.eq(before.doc)) cb(); }));

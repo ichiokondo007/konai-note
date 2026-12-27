@@ -1,4 +1,4 @@
-import { after, beforeEach, test } from 'node:test';
+import { after, beforeEach, mock, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -357,6 +357,27 @@ test('relativePath: only for what is really in the project', async (t) => {
   await fs.symlink(root, other, 'dir');
   assert.equal(await relativePath(other, path.join(root, 'asset', '図 1.png')), 'asset/図 1.png');
   assert.equal(await relativePath(root, path.join(other, 'asset', '図 1.png')), 'asset/図 1.png');
+});
+
+test('createFile: the whole file at once; where there are no hard links, still never over another', async () => {
+  const bytes = new Uint8Array(1000).fill(7);
+  const linked: unknown[] = [];
+  const link = mock.method(fs, 'link', async (from: string, to: string) => {
+    // All of it is there before it has its name.
+    linked.push((await fs.readFile(from)).length, path.basename(to));
+    throw Object.assign(new Error('no links here'), { code: 'EPERM' });
+  });
+  try {
+    assert.equal(await createFile(root, 'asset/a.png', bytes), true);
+    assert.deepEqual(linked, [1000, 'a.png']);
+    await put('asset/b.png', 'theirs');
+    assert.equal(await createFile(root, 'asset/b.png', bytes), false);
+  } finally {
+    link.mock.restore();
+  }
+  assert.equal((await fs.readFile(path.join(root, 'asset/a.png'))).length, 1000);
+  assert.equal(await get('asset/b.png'), 'theirs');
+  assert.deepEqual((await fs.readdir(path.join(root, 'asset'))).sort(), ['a.png', 'b.png']);
 });
 
 test('createFile: never over what is there, and not out of the project', async (t) => {
