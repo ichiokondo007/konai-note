@@ -1,5 +1,5 @@
 // The main process: the window, and what the page may ask for (window.konaiNote, see core/api.ts).
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, shell } from 'electron';
 import type { IpcMainEvent, MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
 import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -7,14 +7,15 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import type { KonaiNoteApi, MenuAction, Opened } from '../core/api.ts';
 import { langOf, t, type Key, type Lang } from '../core/i18n.ts';
-import { mayFetch } from '../core/outsideImage.ts';
 import { checkSettings, DEFAULTS } from '../core/settings.ts';
 import { needsFullPath, target, typedIn } from './args.ts';
 import type { Target } from './args.ts';
-import { ask } from './ask.ts';
+import { askThrough } from './ask.ts';
 import { fetchImage } from './fetchImage.ts';
+import { createGuard } from './network.ts';
 import * as projectFs from './projectFs.ts';
 import { isSandboxed } from './protection.ts';
+import { keepQuiet } from './quiet.ts';
 import { openSettings, type SettingsFile } from './settingsFile.ts';
 import { reportStart } from './startReport.ts';
 import { watch } from './watch.ts';
@@ -30,6 +31,11 @@ const ANSWER_AGAIN_MS = 5000;
 
 /** From when the app is ready: before that, the language of the OS is not known. */
 let settings: SettingsFile;
+const page = pathToFileURL(path.join(__dirname, '..', 'src', 'index.html')).href;
+/** All that may be loaded: the page is made of these files (src/index.html). */
+const guard = createGuard([page, ...['app.css', 'app.js'].map((name) => pathToFileURL(path.join(__dirname, name)).href)]);
+keepQuiet(guard);
+const ask = askThrough(guard);
 const say = (key: Key, vars?: Record<string, string>): string => t(settings.now.lang, key, vars);
 
 const typedAt = typedIn(process.env, process.execPath, process.cwd(), realPath);
@@ -214,16 +220,6 @@ async function asset(request: Request): Promise<Response> {
   }
 }
 
-/**
- * What goes to the network: only the main process asks (fetchImage), never the page, and never an address in the
- * person's own network. fetchImage has checked all this by then; here it holds for whatever else may ask one day.
- */
-function guardNetwork(): void {
-  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, ({ url, webContentsId }, answer) => {
-    answer({ cancel: webContentsId !== undefined || !mayFetch(url) });
-  });
-}
-
 function buildMenu(lang: Lang): Menu {
   const ask = (action: MenuAction) => () => BrowserWindow.getAllWindows()[0]?.webContents.send('menu', action);
   // For keys the page takes itself: here they are only shown.
@@ -367,9 +363,11 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // See quiet.ts.
+      spellcheck: false,
     },
   });
-  win.loadFile(path.join(__dirname, '..', 'src', 'index.html'));
+  win.loadURL(page);
   // This app never navigates away from its own page or opens other windows.
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -379,7 +377,6 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   protocol.handle('konai-asset', asset);
-  guardNetwork();
   settings = openSettings(path.join(app.getPath('userData'), 'settings.json'), { ...DEFAULTS, lang: langOf(app.getLocale()) });
   const { lang, theme, lastRoot } = settings.now;
   // The page has its colours by this as well (prefers-color-scheme): from its first moment, nothing has to tell it.

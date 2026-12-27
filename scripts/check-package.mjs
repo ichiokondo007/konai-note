@@ -2,11 +2,12 @@
 // given on the command line, a folder and a file, from where the command was typed. The app runs headless, with a
 // throwaway profile. `npm run check-package -- <program>` starts another build of it (the AppImage).
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listPackage, statFile } from '@electron/asar';
+import { hostsAsked } from './netLog.mjs';
 
 const windows = process.platform === 'win32';
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
@@ -52,12 +53,19 @@ if (!windows) {
   check('the launcher leaves the sandbox out only without user namespaces', adds.length === 1 && adds[0].includes('! unshare -Ur true'), JSON.stringify(adds));
 }
 
+/** The hosts the app has asked for something, and the dictionaries it got from them. */
+function whoWasAsked(profile, netLog) {
+  const dictionaries = join(profile, 'Dictionaries');
+  return existsSync(netLog) ? [...hostsAsked(netLog), ...(existsSync(dictionaries) ? readdirSync(dictionaries) : [])] : ['there is no log of the network'];
+}
+
 /** Starts the app in cwd as `konai-note <arg>`, and gives the lines it says. */
 function start(name, cwd, arg) {
   const report = join(temp, `${name}.txt`);
   const profile = join(temp, `profile-${name}`);
+  const netLog = join(temp, `${name}.json`);
   return new Promise((done) => {
-    const app = spawn(program, ['--ozone-platform=headless', `--user-data-dir=${profile}`, arg], {
+    const app = spawn(program, ['--ozone-platform=headless', `--user-data-dir=${profile}`, `--log-net-log=${netLog}`, arg], {
       cwd,
       // OWD: as in a terminal that was itself started from an AppImage.
       env: { ...process.env, OWD: temp, KONAI_NOTE_CHECK: '1', KONAI_NOTE_REPORT: report },
@@ -69,7 +77,7 @@ function start(name, cwd, arg) {
     const ended = (why, status = null) => {
       clearTimeout(timer);
       const lines = existsSync(report) ? readFileSync(report, 'utf8').trimEnd().split('\n') : [];
-      done({ lines, status, profiled: existsSync(join(profile, 'settings.json')), why: `${why} ${err.trim().slice(-500)}` });
+      done({ lines, status, profiled: existsSync(join(profile, 'settings.json')), asked: whoWasAsked(profile, netLog), why: `${why} ${err.trim().slice(-500)}` });
     };
     app.on('error', (error) => ended(error.message));
     app.on('close', (status, signal) => ended(signal ?? `exit ${status}`, status));
@@ -79,7 +87,7 @@ function start(name, cwd, arg) {
 try {
   const project = join(temp, 'project');
   // With .git, the folder of a file that is opened is the whole project.
-  for (const [file, text] of Object.entries({ 'a.md': '# A\n', 'docs/x.md': '# X\n', '.git/HEAD': 'ref: refs/heads/main\n' })) {
+  for (const [file, text] of Object.entries({ 'a.md': '# A\n', 'docs/x.md': '# X\n\n[link](https://example.com/) ![picture](https://example.com/e.png)\n', '.git/HEAD': 'ref: refs/heads/main\n' })) {
     mkdirSync(dirname(join(project, file)), { recursive: true });
     writeFileSync(join(project, file), text);
   }
@@ -88,13 +96,15 @@ try {
     ['folder', '.', { file: null, kind: 'none' }],
     ['file', 'docs/x.md', { file: 'docs/x.md', kind: 'markdown' }],
   ]) {
-    const { lines, status, profiled, why } = await start(name, project, arg);
+    const { lines, status, profiled, asked, why } = await start(name, project, arg);
     for (const line of lines) console.log(`  ${line}`);
     check(`konai-note ${arg}: starts`, lines.at(-1) === 'ok packaged' && status === 0, `${lines.at(-1) ?? 'it said nothing'} (${why})`);
     const opened = JSON.parse(lines.find((line) => line.startsWith('opened '))?.slice('opened '.length) ?? '{}');
     check(`konai-note ${arg}: opens it from where it was typed`, opened.root && realpathSync.native(opened.root) === root && opened.file === wanted.file && opened.kind === wanted.kind, JSON.stringify(opened));
     check(`konai-note ${arg}: runs in the sandbox`, opened.sandboxed === true, 'it was started with --no-sandbox');
     check(`konai-note ${arg}: keeps to its own profile`, profiled, 'no settings in the profile it was given');
+    // With the real network, and pictures and links to the web in the note: nothing is asked for by itself.
+    check(`konai-note ${arg}: asks no one on the network for anything`, asked.length === 0, asked.join(', '));
   }
 } finally {
   // The app may still be letting go of its files.

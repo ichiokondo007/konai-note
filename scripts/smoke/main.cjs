@@ -56,19 +56,16 @@ if (step !== 'outside') {
 // it, so that net.fetch and all of the app's own checks are the real ones.
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP pictures.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1');
 app.commandLine.appendSwitch('no-proxy-server');
-/** Every request for something that is not in the app: who asked, and what for. The app's own guard still decides. */
+/** Every request for something that is not in the app: who asked, and what for. The app's own guard still decides. All
+    that went to the network is in the netLog as well (scripts/netLog.mjs), also what does not come through here. */
 const requests = [];
 const isOutside = (url) => /^(https?|wss?|ftp):/.test(url);
-app.whenReady().then(() => {
-  const { webRequest } = session.defaultSession;
+app.on('session-created', ({ webRequest }) => {
   const onBeforeRequest = webRequest.onBeforeRequest.bind(webRequest);
-  const watchWith = (guard) => onBeforeRequest(({ url, webContentsId, ...rest }, answer) => {
-    if (!isOutside(url)) return answer({});
-    requests.push({ url, page: webContentsId !== undefined });
-    guard({ url, webContentsId, ...rest }, answer);
+  webRequest.onBeforeRequest = (guard) => onBeforeRequest((details, answer) => {
+    if (isOutside(details.url)) requests.push({ url: details.url, page: details.webContentsId !== undefined });
+    guard(details, answer);
   });
-  watchWith((_details, answer) => answer({}));
-  webRequest.onBeforeRequest = (_filter, guard) => watchWith(guard);
 });
 if (step === 'open' && process.env.KONAI_NOTE_RUN === '4') {
   // As the portable Windows app is started: in the folder of its program, wherever the command was typed.
@@ -264,6 +261,12 @@ async function openFolder(debug, js, wc, logged) {
   check('open:list:folders-first', (await tree()).slice(0, 5).sort().join() === TOP.slice(0, 5).join(), String(await tree()));
   await expectSoon('open:project-name', () => js(`document.querySelector('.project').textContent`), 'open');
   await expectSoon('open:faint', () => js(`[...document.querySelectorAll('.tree .faint')].map((row) => row.dataset.path).sort()`), ['.env', 'node_modules']);
+  const page = await js(`location.href`);
+  // What the page asks for that is not its own: the guard refuses it (network.ts), whatever the page's own rules say.
+  const loads = (url) => js(`new Promise((resolve) => { const link = document.createElement('link'); link.rel = 'stylesheet'; link.onload = () => resolve(true); link.onerror = () => resolve(false); link.href = ${JSON.stringify(url)}; document.head.append(link); })`);
+  await expectSoon('open:guard', async () => [await loads(new URL('../out/app.css', page).href), await loads(new URL('style.css', page).href)], [true, false]);
+  const off = app.commandLine.getSwitchValue('disable-features').split(',');
+  check('open:no-reports-to-servers', off.includes('NetworkErrorLogging') && off.includes('Reporting'), String(off));
   await expectSoon('open:protected', () => js(UNPROTECTED), null);
   await expectSoon('open:nothing-yet', shown, { file: null, kind: 'none', ...nothing });
 
@@ -2123,9 +2126,9 @@ async function emptyParagraphs(debug, js, wc) {
     const at = await cursorIn();
     const pictures = (await text()).split('.png](').length;
     await typeKeys('xyz');
-    await sleep(PAUSE);
-    const body = disk(`${file}.md`);
-    check(`empty:cursor:${kind}:${name}`, at?.[0] === 'P' && body.endsWith(`\n\n${after}`) && body.includes('xyz') && body.split('.png](').length === pictures, JSON.stringify([at, body]));
+    const asTyped = (body) => body.endsWith(`\n\n${after}`) && body.includes('xyz') && body.split('.png](').length === pictures;
+    const body = await until(() => disk(`${file}.md`), asTyped);
+    check(`empty:cursor:${kind}:${name}`, at?.[0] === 'P' && asTyped(body), JSON.stringify([at, body]));
   }
   // What is undone in the code or on a picture itself leaves the cursor there.
   await start('in-code', 'a\n\n```\ncode\n```\n');
@@ -2133,11 +2136,10 @@ async function emptyParagraphs(debug, js, wc) {
   await js(`(() => { document.querySelector('.content .cm-content').focus(); getSelection().collapse(document.querySelector('.content .cm-line').firstChild, 4); })()`);
   await sleep(200);
   await typeKeys('xyz');
-  await sleep(PAUSE);
-  const inCode = disk('in-code.md');
+  await expectSoon('empty:cursor:in-code', () => disk('in-code.md'), 'a\n\n```\ncodexyz\n```\n');
   await undo();
   await typeKeys('k');
-  await expectSoon('empty:cursor:in-code', () => [inCode, disk('in-code.md')], ['a\n\n```\ncodexyz\n```\n', 'a\n\n```\ncodek\n```\n']);
+  await expectSoon('empty:cursor:in-code:undo', () => disk('in-code.md'), 'a\n\n```\ncodek\n```\n');
 }
 
 /** Where asset/ cannot be made. */

@@ -1,10 +1,11 @@
 // Runs the smoke steps, each against a throwaway profile of its own. KONAI_NOTE_STEPS picks some of them (all by default);
 // KONAI_NOTE_SHOTS=<folder> saves pictures of the window there. KONAI_NOTE_TIMEOUT_MS is how long one start may take.
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { hostsAsked } from './netLog.mjs';
 
 // The page loads out/app.js, so build it first: a stale bundle must not pass the smoke test.
 const built = spawnSync(process.execPath, ['scripts/build.mjs'], { stdio: 'inherit' });
@@ -231,10 +232,29 @@ function endApp() {
   setTimeout(() => app?.kill('SIGKILL'), 5000).unref();
 }
 
+/** The hosts asked for a picture when it is pressed: see scripts/smoke/main.cjs. That they are found shows that the log works. */
+const PRESSED = { 'images:0': ['pictures.test'] };
+
+/** Whether the app has asked no one for anything, but for that. Its profile is new at each first start. */
+function isQuiet(step, index, netLog) {
+  const name = `${step}:${index}:asks-no-one`;
+  const dictionaries = join(profile, step, 'Dictionaries');
+  try {
+    const got = [...hostsAsked(netLog), ...(existsSync(dictionaries) ? readdirSync(dictionaries) : [])];
+    const ok = got.join() === (PRESSED[`${step}:${index}`] ?? []).join();
+    console.log(ok ? `ok ${name}` : `FAIL ${name} — ${got.join(', ')}`);
+    return ok;
+  } catch (error) {
+    console.log(`FAIL ${name} — ${error.message}`);
+    return false;
+  }
+}
+
 /** Resolves when the app has ended. */
 function run(step, index, args) {
   // Headless: no window appears on the desktop, and the real mouse and keyboard cannot disturb the test.
-  child = spawn(electron, ['--ozone-platform=headless', 'scripts/smoke/main.cjs', ...args], {
+  const netLog = join(profile, `${step}-${index}.json`);
+  child = spawn(electron, ['--ozone-platform=headless', `--log-net-log=${netLog}`, 'scripts/smoke/main.cjs', ...args], {
     env: {
       ...process.env,
       KONAI_NOTE_STEP: step, KONAI_NOTE_RUN: String(index), KONAI_NOTE_PROFILE: join(profile, step), KONAI_NOTE_TEMP: temp,
@@ -270,6 +290,7 @@ function run(step, index, args) {
         failed = true;
       }
       if (status !== 0) failed = true;
+      if (!isQuiet(step, index, netLog)) failed = true;
       resolve();
     };
     child.on('error', (error) => ended(null, null, error));

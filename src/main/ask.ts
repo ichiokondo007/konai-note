@@ -3,12 +3,18 @@
 import { net } from 'electron';
 import type { Readable } from 'node:stream';
 import type { Ask } from './fetchImage.ts';
+import type { Guard } from './network.ts';
 
-export const ask: Ask = (url, { signal, mayFollow }) => new Promise((resolve, reject) => {
+/** guard refuses all but the address that is asked for right now. */
+export const askThrough = (guard: Guard): Ask => (url, { signal, mayFollow }) => new Promise((resolve, reject) => {
+  let leave = guard.allow(url);
   const request = net.request({ url, redirect: 'manual', credentials: 'omit' });
   request.on('redirect', (_status, _method, to) => {
+    leave();
     // What is not followed right here is cancelled, and that comes as an error.
-    if (mayFollow(to)) request.followRedirect();
+    if (signal.aborted || !mayFollow(to)) return;
+    leave = guard.allow(to);
+    request.followRedirect();
   });
   request.on('response', (response) => {
     // It is a stream, though its type does not say so.
@@ -19,6 +25,10 @@ export const ask: Ask = (url, { signal, mayFollow }) => new Promise((resolve, re
     resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, type: (Array.isArray(type) ? type[0] : type) ?? null, body });
   });
   request.on('error', reject);
-  signal.addEventListener('abort', () => request.abort());
+  // Comes at the end, also when all went well (fetchImage).
+  signal.addEventListener('abort', () => {
+    leave();
+    request.abort();
+  });
   request.end();
 });
