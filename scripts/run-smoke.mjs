@@ -190,6 +190,8 @@ const STEPS = {
       'large.md': `# 大きいノート\n\n${lines(8000, (i) => `${i} 番目の段落です。少し長く書く。`).join('\n\n')}\n`,
       'huge.md': `# とても大きいノート\n\n${lines(24000, (i) => `${i} 番目の段落です。少し長く書く。`).join('\n\n')}\n`,
     })], [project('changing', {
+      'preview.md': '# preview\n\none\n',
+      'source.md': '# source\n\none\n',
       'failing.md': '# F\n\none\n',
       'front.md': '---\ntitle: a\n---\n# F\n\none\n',
       // Opens in the source view, whatever was chosen before.

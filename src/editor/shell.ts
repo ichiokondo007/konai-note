@@ -50,11 +50,14 @@ export async function startShell(app: HTMLElement): Promise<void> {
   }
 
   // --- Keys and the menu bar ---
-  /** In the note, but in an ordinary input (a link's address, a picture's caption) on what was typed there. */
+  /**
+   * In the note, but in an ordinary input (a link's address, a picture's caption) on what was typed there. Not while
+   * the note is being renamed or deleted: what is changed in it then is saved nowhere.
+   */
   function stepHistory(step: 'undo' | 'redo'): void {
     const at = document.activeElement;
     if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) document.execCommand(step);
-    else right.note?.[step]();
+    else if (!frame.content.inert) right.note?.[step]();
   }
 
   function act(action: MenuAction): void {
