@@ -28,7 +28,7 @@ const api: KonaiNoteApi = {
   onFollowLost: (cb) => {
     ipcRenderer.on('followLost', () => cb());
   },
-  followAgain: () => ipcRenderer.invoke('followAgain'),
+  follow: () => ipcRenderer.invoke('follow'),
   onMenu: (cb) => {
     ipcRenderer.on('menu', (_e, action: unknown) => { if (isMenuAction(action)) cb(action); });
   },

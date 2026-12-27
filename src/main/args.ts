@@ -19,13 +19,21 @@ export function needsFullPath(args: string[], cwd: string | null): boolean {
   return cwd === null && args[0] !== undefined && !path.isAbsolute(args[0]);
 }
 
+/** Whether dir is the root of a drive, or home is in it, or is it. */
+function isTooWide(dir: string, home: string, real: (p: string) => string): boolean {
+  const way = path.relative(real(dir), real(home));
+  return dir === path.dirname(dir) || !(way === '..' || way.startsWith(`..${path.sep}`) || path.isAbsolute(way));
+}
+
 /**
  * args are what is left after the program and its flags; only the first one counts. A folder is the root itself.
  * For a file, the root is the nearest folder above it that has a `.git` (in a Git worktree that is a file), or
- * else the file's own folder. null when there is no argument or nothing is there. cwd is where the command was typed;
- * null when that is not known: then only an absolute path is taken.
+ * else the file's own folder: also when that `.git` is in the person's home (dotfiles) or in a folder that holds it, or
+ * in the root of a drive, as everything there would be the project. null when there is no argument or nothing is there.
+ * cwd is where the command was typed; null when that is not known: then only an absolute path is taken.
+ * home is absolute; real as in typedIn.
  */
-export function target(args: string[], cwd: string | null, stat: (p: string) => 'dir' | 'file' | null): Target | null {
+export function target(args: string[], cwd: string | null, stat: (p: string) => 'dir' | 'file' | null, home: string, real: (p: string) => string): Target | null {
   if (args[0] === undefined) return null;
   if (needsFullPath(args, cwd)) return null;
   const abs = path.resolve(cwd ?? '', args[0]);
@@ -35,7 +43,7 @@ export function target(args: string[], cwd: string | null, stat: (p: string) => 
   let root = path.dirname(abs);
   for (let dir = root; ; dir = path.dirname(dir)) {
     if (stat(path.join(dir, '.git')) !== null) {
-      root = dir;
+      if (!isTooWide(dir, home, real)) root = dir;
       break;
     }
     if (dir === path.dirname(dir)) break;

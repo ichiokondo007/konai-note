@@ -11,7 +11,7 @@ export type TreeAction = 'newNote' | 'newFolder' | 'rename' | 'delete';
 export interface Tree {
   /** Reads dir and the open folders under it again (the whole list without dir). */
   refresh(dir?: string): Promise<void>;
-  /** Reads the open folders that these paths are in again. */
+  /** Reads the open folders that these paths are in again; for '', all of them. */
   follow(paths: string[]): Promise<void>;
   /** Marks the row of the opened file, opening the folders it is in. The keyboard goes there too, or stays. */
   select(path: string, keyboard: 'follows' | 'stays'): void;

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { needsFullPath, target, typedIn } from '../../src/main/args.ts';
+import { needsFullPath, target as targetOf, typedIn } from '../../src/main/args.ts';
 
 // target works in the OS's own paths: on Windows path.resolve gives these a drive and backslashes.
 const at = (p: string) => path.resolve(p);
@@ -11,6 +11,8 @@ const tree = new Map<string, 'dir' | 'file'>([
   ['/w/solo', 'dir'], ['/w/solo/a.md', 'file'],
 ].map(([p, kind]) => [at(p), kind as 'dir' | 'file']));
 const stat = (p: string) => tree.get(p) ?? null;
+type Stat = typeof stat;
+const target = (args: string[], cwd: string | null, look: Stat, home = at('/home/me'), real = (p: string) => p) => targetOf(args, cwd, look, home, real);
 
 test('a folder', () => {
   assert.deepEqual(target(['.'], at('/w/proj'), stat), { root: at('/w/proj'), file: null });
@@ -25,6 +27,23 @@ test('a file in a Git worktree, where .git is a file', () => {
 });
 test('a file with no .git above it: its own folder', () => {
   assert.deepEqual(target(['a.md'], at('/w/solo'), stat), { root: at('/w/solo'), file: 'a.md' });
+});
+test('a file under a .git that would make the whole home or drive the project: its own folder', () => {
+  /** What a file at `file` opens when there is a .git in `git`. */
+  const opened = (git: string, file: string, home?: string, real?: (p: string) => string) => {
+    const there = new Map<string, 'dir' | 'file'>([[path.join(at(git), '.git'), 'dir'], [at(file), 'file']]);
+    return target([at(file)], at('/w'), (p) => there.get(p) ?? null, home, real);
+  };
+  const own = { root: at('/home/me/docs/deep'), file: 'a.md' };
+  for (const git of ['/home/me', '/home', '/']) assert.deepEqual(opened(git, '/home/me/docs/deep/a.md'), own, git);
+  assert.deepEqual(opened('/', '/srv/a.md'), { root: at('/srv'), file: 'a.md' });
+  // The home by another way (a symlink).
+  assert.deepEqual(opened('/home/me', '/home/me/docs/deep/a.md', at('/var/home/me'), (p) => (p.startsWith(at('/home')) ? p.replace(at('/home'), at('/var/home')) : p)), own);
+  // A project in the home, and one beside it, is one as before.
+  assert.deepEqual(opened('/home/me/docs', '/home/me/docs/deep/a.md'), { root: at('/home/me/docs'), file: 'deep/a.md' });
+  assert.deepEqual(opened('/home/me2', '/home/me2/x/a.md'), { root: at('/home/me2'), file: 'x/a.md' });
+  // A file right in the home.
+  assert.deepEqual(opened('/home/me', '/home/me/a.md'), { root: at('/home/me'), file: 'a.md' });
 });
 test('nothing there, or no argument', () => {
   assert.equal(target(['nope'], at('/w/proj'), stat), null);

@@ -26,11 +26,10 @@ export function isMenuAction(v: unknown): v is MenuAction {
 export interface FetchedImage { bytes: Uint8Array; type: string }
 
 /**
- * root is the folder's absolute path in the OS's form, only to be shown; null when no folder is open. followed says
- * whether the changes in it are told (onChanged). fullPathNeeded: the command line named something that cannot be
+ * root is the folder's absolute path in the OS's form, only to be shown; null when no folder is open. fullPathNeeded: the command line named something that cannot be
  * found, because it is not known where that was typed. sandboxed is of the app, not of the folder.
  */
-export interface Opened { root: string | null; rootName: string; file: string | null; followed: boolean; fullPathNeeded: boolean; sandboxed: boolean }
+export interface Opened { root: string | null; rootName: string; file: string | null; fullPathNeeded: boolean; sandboxed: boolean }
 
 /**
  * A failure rejects. Its message is for the developer only (Electron puts its own words before it, and it may hold
@@ -79,12 +78,16 @@ export interface KonaiNoteApi {
   relativePath(absolute: string): Promise<string | null>;
   /** The absolute path of a file that was dropped or pasted; '' when it is not on the disk (a screenshot). */
   pathOf(file: File): string;
-  /** The paths that were changed, by this app or anything else. */
+  /** The paths that were changed, by this app or anything else, from follow on. */
   onChanged(cb: (paths: string[]) => void): void;
   /** The changes in the opened folder cannot be followed any more: the folder is gone, or the OS does not go on. */
   onFollowLost(cb: () => void): void;
-  /** Tries to follow them again; false when that does not work. What was changed meanwhile is not told. */
-  followAgain(): Promise<boolean>;
+  /**
+   * Starts to tell the changes in the opened folder (onChanged), also again after they were lost; false when that does
+   * not work. In a folder of many thousands others it holds the main process up for a while: only to be called when all
+   * is shown. What was changed until then is not told: it has to be looked for.
+   */
+  follow(): Promise<boolean>;
   onMenu(cb: (action: MenuAction) => void): void;
   /** The window is about to close: cb saves, and gives whether nothing is left unsaved. The person is asked if not. */
   onFlush(cb: () => Promise<boolean>): void;

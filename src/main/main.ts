@@ -2,6 +2,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, shell } from 'electron';
 import type { IpcMainEvent, MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
 import { realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -43,7 +44,7 @@ const typedAt = typedIn(process.env, process.execPath, process.cwd(), realPath);
  * The opened folder, and the file named on the command line. Only the command line, the folder dialog and what these
  * have opened the last time set it.
  */
-let current: Target | null = target(launchArgs(), typedAt, statKind);
+let current: Target | null = target(launchArgs(), typedAt, statKind, homedir(), realPath);
 
 /** The folder chosen in the dialog, until the page has closed what it has open and asks for it (openPicked). */
 let picked: string | null = null;
@@ -73,9 +74,9 @@ function statKind(p: string): 'dir' | 'file' | null {
 
 function openedNow(): Opened {
   const sandboxed = isSandboxed((name) => app.commandLine.hasSwitch(name));
-  if (!current) return { root: null, rootName: '', file: null, followed: true, fullPathNeeded: needsFullPath(launchArgs(), typedAt), sandboxed };
+  if (!current) return { root: null, rootName: '', file: null, fullPathNeeded: needsFullPath(launchArgs(), typedAt), sandboxed };
   // The root of a drive has no name of its own.
-  return { root: current.root, rootName: path.basename(current.root) || current.root, file: current.file, followed, fullPathNeeded: false, sandboxed };
+  return { root: current.root, rootName: path.basename(current.root) || current.root, file: current.file, fullPathNeeded: false, sandboxed };
 }
 
 function openRoot(): string {
@@ -84,22 +85,25 @@ function openRoot(): string {
 }
 
 let stopWatching = (): void => {};
-/** The page hears of the changes in the opened folder. */
-let followed = true;
-/** Tells the page the changes in the opened folder, and those of the one before no more. */
-function followOpened(): void {
+/**
+ * Tells the page the changes in the opened folder; false when that does not work. Only when the page asks for it, which
+ * it does when all is shown: on Linux it goes through all the folders, and nothing else is done here meanwhile.
+ */
+function follow(): boolean {
   const tell = (channel: string, ...args: unknown[]): void => BrowserWindow.getAllWindows()[0]?.webContents.send(channel, ...args);
   stopWatching();
-  followed = true;
-  stopWatching = current ? watch(current.root, (paths) => tell('changed', paths), () => {
+  let followed = true;
+  stopWatching = watch(openRoot(), (paths) => tell('changed', paths), () => {
     followed = false;
     tell('followLost');
-  }) : () => {};
+  });
+  return followed;
 }
 
-/** The opened folder is another one: follows it, and has it opened at the next start. */
+/** The opened folder is another one: no more is told of the one before, and this one is opened at the next start. */
 function openedFolder(): void {
-  followOpened();
+  stopWatching();
+  stopWatching = () => {};
   if (current) settings.change({ lastRoot: current.root }).catch((cause: unknown) => console.error(cause));
 }
 
@@ -177,10 +181,7 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'on
     openedFolder();
     return openedNow();
   },
-  followAgain: async () => {
-    followOpened();
-    return followed;
-  },
+  follow: async () => follow(),
   list: async (dir) => projectFs.list(openRoot(), str(dir)),
   read: async (rel, held) => projectFs.read(openRoot(), str(rel), held === undefined ? undefined : num(held)),
   write: async (rel, text) => projectFs.write(openRoot(), str(rel), str(text)),
@@ -384,7 +385,6 @@ app.whenReady().then(() => {
   nativeTheme.on('updated', () => { for (const win of BrowserWindow.getAllWindows()) win.setBackgroundColor(backgroundColor()); });
   Menu.setApplicationMenu(buildMenu(lang));
   if (launchArgs().length === 0 && lastRoot !== null && statKind(lastRoot) === 'dir') current = { root: lastRoot, file: null };
-  // Before the page reads any file: a change after that must not go unheard.
   openedFolder();
   reportStart(process.env, {
     stdout: process.stdout,

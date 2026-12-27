@@ -29,7 +29,11 @@ const answers = {};
 const handle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (name, answer) => {
   answers[name] = answer;
-  handle(name, (...args) => answers[name](...args));
+  handle(name, async (...args) => {
+    const given = await answers[name](...args);
+    if (name === 'list') wasSaid.lists++;
+    return given;
+  });
 };
 if (process.env.KONAI_NOTE_TRASH) {
   shell.trashItem = async (file) => {
@@ -44,8 +48,15 @@ shell.showItemInFolder = (file) => { given.shown.push(file); };
 // Only the step about it hears of changed files: in the others a notice could come at any moment, or not at all.
 /** The stand-ins for the watchers, the last one last. */
 const watchers = [];
+/** What there was when the last watcher started, and what is done right then: no notice comes of that. */
+let atWatch = null;
+let whileWatchStarts = () => {};
+const wasSaid = { ready: false, lists: 0 };
+ipcMain.on('ready', () => { wasSaid.ready = true; });
 if (step !== 'outside') {
   fs.watch = (_root, _options, listener) => {
+    atWatch = { windows: BrowserWindow.getAllWindows().length, ...wasSaid };
+    whileWatchStarts();
     const watcher = Object.assign(new EventEmitter(), { close: () => {} });
     watcher.on('change', listener);
     watchers.push(watcher);
@@ -72,6 +83,18 @@ if (step === 'open' && process.env.KONAI_NOTE_RUN === '4') {
   process.env.PORTABLE_EXECUTABLE_FILE = process.execPath;
   process.chdir(path.dirname(process.execPath));
 }
+/** Changes the folder docs of the step open, as another program would; gives what takes that back. */
+const changeDocs = () => {
+  const docs = path.join(process.env.KONAI_NOTE_TEMP, 'open', 'docs');
+  fs.writeFileSync(path.join(docs, 'late.md'), '');
+  fs.writeFileSync(path.join(docs, 'api.md'), '# Late\n');
+  return () => {
+    fs.rmSync(path.join(docs, 'late.md'));
+    fs.writeFileSync(path.join(docs, 'api.md'), '# API\n');
+  };
+};
+let takeBack = () => {};
+if (step === 'open' && process.env.KONAI_NOTE_RUN === '1') whileWatchStarts = () => { takeBack = changeDocs(); };
 require('../../out/main.cjs');
 
 const root = path.join(__dirname, '..', '..');
@@ -500,8 +523,12 @@ async function openFolder(debug, js, wc, logged) {
 }
 
 async function openFile(debug) {
-  await expectSoon('open:file-argument', async () => { const { file, text } = await debug('state'); return { file, text }; }, { file: 'docs/api.md', text: '# API\n' });
-  await expectSoon('open:file-argument:list', async () => (await debug('state')).tree.filter((p) => p.startsWith('docs')), ['docs', 'docs/api.md']);
+  // The changes in the folder are followed when all is shown: with many folders, that takes long. What was changed
+  // after the list and the note were read and before that (changeDocs) is on the page all the same.
+  await expectSoon('open:file-argument', async () => { const { file, text } = await debug('state'); return { file, text }; }, { file: 'docs/api.md', text: '# Late\n' });
+  await expectSoon('open:file-argument:list', async () => (await debug('state')).tree.filter((p) => p.startsWith('docs')), ['docs', 'docs/api.md', 'docs/late.md']);
+  check('open:follows-when-all-is-shown', atWatch?.windows === 1 && atWatch.ready && atWatch.lists >= 2 && watchers.length === 1, JSON.stringify([atWatch, watchers.length]));
+  takeBack();
 }
 
 async function openNothing(debug, js, wc, logged) {
@@ -544,8 +571,16 @@ async function openNothing(debug, js, wc, logged) {
   await expectSoon('open:change:failed:goes-on', async () => [await message(), (await debug('state')).text], ['', '# API\n']);
   answers.openPicked = openPicked;
   await js(`document.querySelector('.project').click()`);
+  let listed = null;
+  whileWatchStarts = () => {
+    listed = wasSaid.lists;
+    takeBack = changeDocs();
+  };
+  const before = wasSaid.lists;
   await js(`document.querySelector('.menu button').click()`);
-  await expectSoon('open:pick:another', async () => { const { tree, file } = await debug('state'); return { tree, file }; }, { tree: ['api.md'], file: null });
+  await expectSoon('open:pick:another', async () => { const { tree, file } = await debug('state'); return { tree, file }; }, { tree: ['api.md', 'late.md'], file: null });
+  check('open:pick:follows-when-all-is-shown', listed > before, JSON.stringify([listed, before]));
+  takeBack();
 }
 
 async function files(debug, js, wc, logged) {
@@ -2520,7 +2555,7 @@ async function openUnprotected(debug, js, wc) {
 async function openPortable(debug, js, wc) {
   const said = () => js(`document.querySelector('.notice p')?.textContent`);
   await expectSoon('open:portable', async () => [await said(), await js('window.konaiNote.opened()')],
-    ['持ち運び版（portable）は、打たれた場所が分かりません。フォルダやファイルは、フルパスで渡してください。', { root: null, rootName: '', file: null, followed: true, fullPathNeeded: true, sandboxed: true }]);
+    ['持ち運び版（portable）は、打たれた場所が分かりません。フォルダやファイルは、フルパスで渡してください。', { root: null, rootName: '', file: null, fullPathNeeded: true, sandboxed: true }]);
   await click(wc, OTHER_LANGUAGE);
   await expectSoon('open:portable:english', said, 'The portable app cannot tell where it was called from. Give the full path of the folder or file.');
   await click(wc, OTHER_LANGUAGE);

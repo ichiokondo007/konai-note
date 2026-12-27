@@ -9,6 +9,7 @@ import { followWait, slowPreview } from '../core/view.ts';
 import { isFromPreview } from './files.ts';
 import { createFindBar } from './findBar.ts';
 import type { Images } from './images.ts';
+import { painted } from './painted.ts';
 import { createPane, type EditorPane } from './preview.ts';
 import { createSource, scrollRatio, scrollTo, type SourcePane } from './source.ts';
 import { noticeView } from './viewers.ts';
@@ -48,12 +49,6 @@ export interface ViewsHost {
   /** A preview that takes long is being made, or is there. Not told of the first view. */
   onMaking(making: boolean): void;
 }
-
-/** Resolves when what was changed on the page can be seen; soon, also when the window is hidden and nothing is drawn. */
-const painted = (): Promise<void> => new Promise((resolve) => {
-  requestAnimationFrame(() => setTimeout(resolve));
-  setTimeout(resolve, 100);
-});
 
 interface Preview {
   pane: EditorPane;

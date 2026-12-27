@@ -13,6 +13,7 @@ import { createLastingLine } from './lastingLine.ts';
 import { createMessageLine } from './messageLine.ts';
 import { openNote, type Note, type ViewState } from './note.ts';
 import { osActions } from './osActions.ts';
+import { painted } from './painted.ts';
 import { createSettingsBar } from './settingsBar.ts';
 import { createTree, type Tree } from './tree.ts';
 import { createViewButtons, whyNot } from './viewButtons.ts';
@@ -81,7 +82,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   });
   const pathText = element('span', 'path');
   const message = createMessageLine(language);
-  const watchLine = createLastingLine(language, 'watch-lost', 'watchLost', { key: 'watchAgain', run: () => void followAgain() });
+  const watchLine = createLastingLine(language, 'watch-lost', 'watchLost', { key: 'watchAgain', run: () => void follow() });
   const unprotectedLine = createLastingLine(language, 'unprotected', 'unprotected');
   const settings = createSettingsBar(first, language, {
     onLanguage: () => void relabel(),
@@ -380,7 +381,9 @@ export async function startShell(app: HTMLElement): Promise<void> {
       message.clear();
       if (!await api.pickFolder()) return;
       // Before the main process changes folders: what is written later would go into the new one.
-      if (!await close()) await showProject(await api.openPicked());
+      if (await close()) return;
+      await showProject(await api.openPicked());
+      followSoon().catch((cause: unknown) => console.error(cause));
     });
   }
 
@@ -394,7 +397,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   async function showProject(opened: Opened): Promise<void> {
     // Files of the old folder that are still waiting are not opened.
     wanted = null;
-    watchLine.show(!opened.followed);
+    watchLine.show(false);
     unprotectedLine.show(!opened.sandboxed);
     welcome = opened.fullPathNeeded ? 'fullPathNeeded' : 'welcome';
     if (opened.root === null) return showWelcome();
@@ -410,13 +413,23 @@ export async function startShell(app: HTMLElement): Promise<void> {
     if (opened.file !== null) await show(opened.file);
   }
 
-  /** What was changed while the changes were not followed is looked for when they are again. */
-  async function followAgain(): Promise<void> {
-    const now = await api.followAgain();
+  /** Follows the changes in the folder from now on. What was changed before that is looked for: no one tells of it. */
+  async function follow(): Promise<void> {
+    const from = tree;
+    const now = await api.follow();
+    if (!from || tree !== from) return;
     watchLine.show(!now);
     if (!now) return;
     void shown.note?.follow();
-    void tree?.refresh();
+    // What is in the project's folder, and in all that are open.
+    void tree.follow(['']);
+  }
+
+  /** follow, when what the folder was opened with can be seen: the main process may be busy with it for a second. */
+  async function followSoon(): Promise<void> {
+    if (!tree) return;
+    await painted();
+    await follow();
   }
 
   // --- Keys and the menu bar ---
@@ -503,4 +516,5 @@ export async function startShell(app: HTMLElement): Promise<void> {
     }),
   });
   api.ready();
+  followSoon().catch((cause: unknown) => console.error(cause));
 }
