@@ -1388,6 +1388,57 @@ async function view(debug, js, wc, logged) {
     await expectSoon(`view:same:${name}`, async () => [seen, await status(), disk(file) === whole, stamp(file) === before], [['source', true, false, 'split', true, false, 'preview', true, false], '保存済み', true, true]);
   }
 
+  // --- Front matter is not in the preview, and that is said; a rule at the top is no front matter ---
+  const LINE = '.content .front-matter';
+  const line = () => js(`(() => { const e = document.querySelector('${LINE}'); return e?.checkVisibility() ? [...e.children].map((c) => c.textContent) : null; })()`);
+  const SAID = ['このノートには front matter（先頭の設定）があります。ソース表示で見られます', 'ソースで見る'];
+  await debug('open', 'front.md');
+  const front = disk('front.md');
+  await expectSoon('view:front-matter:said', async () => [await line(), (await right()).includes('title'), await js(`!!document.querySelector('.content .note-body .front-matter')`)], [SAID, false, false]);
+  await shot(wc, 'front-matter');
+  for (const theme of ['light', 'dark']) {
+    const got = await js(`(() => {
+      const html = document.documentElement; const before = html.dataset.theme; html.dataset.theme = '${theme}';
+      const light = (color) => { const [r, g, b] = color.match(/[\\d.]+/g).map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const ground = light(getComputedStyle(document.querySelector('.main')).backgroundColor);
+      const all = [...document.querySelectorAll('${LINE} > *')].map((e) => { const ink = light(getComputedStyle(e).color); return (Math.max(ink, ground) + 0.05) / (Math.min(ink, ground) + 0.05); });
+      html.dataset.theme = before;
+      return all;
+    })()`);
+    check(`view:front-matter:readable:${theme}`, got.length === 2 && got.every((contrast) => contrast >= 4.5), String(got));
+  }
+  await type('打');
+  await expectSoon('view:front-matter:body-edited', () => disk('front.md'), front.replace(/\n$/, '打\n'));
+  // With the keyboard, from far down in the note: the top of the source, where it can be typed at once.
+  await js(`document.querySelector('.note-scroll').scrollTop = 1e6; document.querySelector('${LINE} button').focus()`);
+  await keys('Enter');
+  await expectSoon('view:front-matter:source', async () => [await viewNow(), await line(), await js(`document.querySelector('.source .cm-scroller').scrollTop < 50 && document.activeElement === document.querySelector('.source .cm-content')`)], ['source', null, true]);
+  await js(`document.execCommand('insertText', false, 'x: 1')`);
+  await expectSoon('view:front-matter:cursor', () => disk('front.md').startsWith('x: 1---\n'), true);
+  press(wc, 'Z', ['control']);
+  await expectSoon('view:front-matter:cursor:undone', () => disk('front.md'), front.replace(/\n$/, '打\n'));
+  await debug('setView', 'split');
+  await expectSoon('view:front-matter:split', async () => [(await right())?.includes('見出し'), await line()], [true, null]);
+  await debug('setView', 'preview');
+  await expectSoon('view:front-matter:back', line, SAID);
+  await click(wc, OTHER_LANGUAGE);
+  await expectSoon('view:front-matter:english', line, ['This note has front matter (settings at its top). It is shown in the source view', 'Show Source']);
+  await click(wc, OTHER_LANGUAGE);
+  await expectSoon('view:front-matter:japanese', line, SAID);
+  // Taken out and put in by another program.
+  put('front.md', '# 無い\n');
+  tell('front.md');
+  await expectSoon('view:front-matter:gone', async () => [await right(), await line()], ['無い', null]);
+
+  await debug('open', 'rule.md');
+  const [rule, ruleBefore] = [disk('rule.md'), stamp('rule.md')];
+  await expectSoon('view:rule:all-shown', async () => [await js(`[...document.querySelectorAll('${RIGHT} > :is(h1, p)')].map((e) => e.textContent)`), await js(`document.querySelectorAll('${RIGHT} hr').length`), await line(), await text() === rule], [['Title', 'some text', 'more'], 2, null, true]);
+  press(wc, 'S', ['control']);
+  await expectSoon('view:rule:not-written', async () => [await status(), stamp('rule.md') === ruleBefore], ['保存済み', true]);
+  // Blocks with no blank line between them get one, as anywhere (docs/roundtrip.md). The top stays as it is.
+  await type('打');
+  await expectSoon('view:rule:edited', () => disk('rule.md'), rule.replace('more', '\nmore打'));
+
   // --- The source is saved as it is typed ---
   await debug('open', 'README.md');
   const readme = disk('README.md');

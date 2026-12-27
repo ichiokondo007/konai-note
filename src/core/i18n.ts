@@ -114,6 +114,8 @@ const ja = {
   textNormal: '文字を元の大きさに',
   watchLost: '外での変更を追えなくなりました',
   watchAgain: 'もう一度',
+  frontMatter: 'このノートには front matter（先頭の設定）があります。ソース表示で見られます',
+  showFrontMatter: 'ソースで見る',
   unprotected: '保護（サンドボックス）なしで動いています。README の「sandbox」を見てください',
   fullPathNeeded: '持ち運び版（portable）は、打たれた場所が分かりません。フォルダやファイルは、フルパスで渡してください。',
 } as const;
@@ -234,6 +236,8 @@ const en: Record<Key, string> = {
   textNormal: 'Normal Text Size',
   watchLost: 'Changes made outside are no longer followed',
   watchAgain: 'Try Again',
+  frontMatter: 'This note has front matter (settings at its top). It is shown in the source view',
+  showFrontMatter: 'Show Source',
   unprotected: 'Running without protection (the sandbox). See “sandbox” in the README',
   fullPathNeeded: 'The portable app cannot tell where it was called from. Give the full path of the folder or file.',
 };

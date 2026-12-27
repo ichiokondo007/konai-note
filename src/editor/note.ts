@@ -74,6 +74,8 @@ export interface NoteHost extends ImagesHost {
   onState(state: SaveState): void;
   /** The same, for the view. */
   onView(state: ViewState): void;
+  /** The person wants to see the front matter. */
+  onFrontMatter(): void;
   /** The file could not be read, or not shown: the note stays as it was. A failed save is in the state. */
   onOutsideFailed(cause: unknown): void;
   /** The file is to be shown as it is now, and is no text any more. */
@@ -133,6 +135,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     onChange: changed,
     composing: () => composing,
     onDropBeside: () => on.onRefused('dropOnSource'),
+    onFrontMatter: on.onFrontMatter,
     onMaking: (value) => {
       making = value;
       showView();

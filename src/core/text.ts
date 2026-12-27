@@ -10,8 +10,15 @@ export interface Wrapped {
 }
 
 const BOM = '\uFEFF';
-// A blank line after the opening `---` means it is a rule, not front matter.
-const FRONT_MATTER = /^---[ \t]*\n(?![ \t]*\n)(?:[^]*?\n)?---[ \t]*(?:\n|$)/;
+/** The start of a line of YAML that gives something a name: `title:`, `"a b": 1`. */
+const YAML_KEY = /(?:[\p{L}\p{N}_][\p{L}\p{N}_.-]*|"[^"\n]*"|'[^'\n]*')[ \t]*:(?=[ \t\n])/u;
+/** Lines before the first key: a comment, then any number of comments and blank lines. */
+const YAML_COMMENTS = /(?:[ \t]*#[^\n]*\n(?:[ \t]*(?:#[^\n]*)?\n)*)?/;
+/**
+ * A text may also begin with a rule. What is taken for front matter is not in the preview, so when in doubt it is a
+ * rule: when no key comes first between the two `---`, or a blank line comes right after the first one, as after a rule.
+ */
+const FRONT_MATTER = new RegExp(`^---[ \\t]*\\n${YAML_COMMENTS.source}${YAML_KEY.source}[^]*?\\n---[ \\t]*(?:\\n|$)`, 'u');
 
 /** Cuts a text (LF, no byte order mark) after its front matter. */
 export function splitFrontMatter(text: string): Pick<Wrapped, 'frontMatter' | 'body'> {

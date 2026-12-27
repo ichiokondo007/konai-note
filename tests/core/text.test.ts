@@ -18,8 +18,30 @@ test('区切り線で始まる文書（--- の次が空行）は front matter �
   assert.deepEqual(unwrap(t), { bom: false, eol: '\n', frontMatter: '', body: t });
   assert.equal(unwrap('---\r\n  \r\na\r\n---\r\n').frontMatter, '');
 });
-test('空の front matter と、最後に改行の無い front matter も外す', () => {
-  assert.deepEqual(unwrap('---\n---\na\n'), { bom: false, eol: '\n', frontMatter: '---\n---\n', body: 'a\n' });
+test('--- のすぐ次が key: の行でなければ、本文である（プレビューに出る）', () => {
+  for (const t of [
+    '---\n# Title\nsome text\n\n---\nmore\n', '---\nsome text\n---\n', '---\n- a: 1\n---\n', '---\nhttps://example.com\n---\n', '---\n12:30 meeting\n---\n',
+    '---\ntwo words: x\n---\n', '---\n: x\n---\n', '---\n  a: 1\n---\n', '---\n# only a comment\n---\n', '---\n# Title\n\ntext\n\n---\nkey: 1\n---\n',
+    // 空のもの、--- のあとが空行のもの（区切り線の書き方）、閉じていないもの。
+    '---\n---\n', '---\n---\na: 1\n---\n', '---\n\nNote: x\n\n---\n\nmore\n', '---\n\n# c\na: 1\n---\n', '---\na: 1\n----\n', '--- x\na: 1\n---\n',
+  ]) for (const file of [t, t.replaceAll('\n', '\r\n'), `\uFEFF${t}`]) {
+    const w = unwrap(file);
+    assert.deepEqual([w.frontMatter, w.body], ['', t], JSON.stringify(file));
+    assert.equal(wrap(w, w.body), file);
+  }
+});
+test('key: の行で始まるものは front matter。前にコメントがあってもよい', () => {
+  for (const head of [
+    '---\ntitle: a\n---\n', '---\ntags:\n  - a\n\nb: 1\n---\n', '---\ntags:\n---\n', '---  \na : 1\n--- \n', '---\n"a b": 1\n---\n', "---\n'a': 1\n---\n",
+    '---\n題名: あ\n---\n', '---\ndc.title: a\n---\n', '---\nog-title_2:\ta\n---\n', '---\n# c\n  # d\na: 1\n---\n', '---\n# c\n\n# d\n \na: 1\n---\n',
+  ]) for (const [bom, eol] of [['', '\n'], ['\uFEFF', '\r\n']]) {
+    const file = bom + (head + 'text\n\n---\n').replaceAll('\n', eol!);
+    const w = unwrap(file);
+    assert.deepEqual([w.frontMatter, w.body], [head, 'text\n\n---\n'], JSON.stringify(file));
+    assert.equal(wrap(w, w.body), file);
+  }
+});
+test('最後に改行の無い front matter も外す', () => {
   assert.deepEqual(unwrap('---\na: 1\n---'), { bom: false, eol: '\n', frontMatter: '---\na: 1\n---', body: '' });
 });
 test('改行が混ざっていれば、eol は多いほう', () => {

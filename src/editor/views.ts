@@ -8,6 +8,7 @@ import { splitFrontMatter } from '../core/text.ts';
 import { followWait, slowPreview } from '../core/view.ts';
 import { isFromPreview } from './files.ts';
 import { createFindBar } from './findBar.ts';
+import { createFrontMatterLine } from './frontMatterLine.ts';
 import type { Images } from './images.ts';
 import { painted } from './painted.ts';
 import { createPane, type EditorPane } from './preview.ts';
@@ -46,6 +47,8 @@ export interface ViewsHost {
   composing(): boolean;
   /** Files were dropped on the right side, where nothing is typed. */
   onDropBeside(): void;
+  /** The front matter is to be seen, which only the source shows. */
+  onFrontMatter(): void;
   /** A preview that takes long is being made, or is there. Not told of the first view. */
   onMaking(making: boolean): void;
 }
@@ -75,7 +78,8 @@ export async function createViews(
   const body = document.createElement('div');
   body.className = 'note-body';
   body.append(root);
-  host.append(body);
+  const frontMatterLine = createFrontMatterLine(on.say, on.onFrontMatter);
+  host.append(frontMatterLine.element, body);
   const findBar = createFindBar(host, body, scroller, () => preview?.pane ?? null, on.say);
 
   let view = first.view;
@@ -157,7 +161,13 @@ export async function createViews(
     const old = preview;
     preview = next;
     next.uncover();
+    showFrontMatterLine();
     void old?.takeDown();
+  }
+
+  function showFrontMatterLine(): void {
+    // Side by side, it is seen on the left.
+    frontMatterLine.show(view === 'preview' && preview !== null && preview.frontMatter !== '');
   }
 
   function dropPreview(): void {
@@ -297,10 +307,12 @@ export async function createViews(
     showFailure(false);
     // Which panes are seen is in the CSS.
     root.dataset.view = next;
+    showFrontMatterLine();
   }
 
   async function relabel(text: string, still: () => boolean): Promise<boolean> {
     findBar.relabel();
+    frontMatterLine.relabel();
     if (view === 'preview') return show('preview', text, still);
     source!.relabel();
     if (view === 'split') {

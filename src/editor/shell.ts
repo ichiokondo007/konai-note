@@ -217,6 +217,15 @@ export async function startShell(app: HTMLElement): Promise<void> {
     }
   }
 
+  /** Its top in the source: the front matter. */
+  async function showFrontMatter(): Promise<void> {
+    await chooseView('source');
+    const { note } = shown;
+    if (!note || !('goTo' in note.pane)) return;
+    note.pane.goTo(0);
+    note.focus();
+  }
+
   function chooseNextView(): void {
     if (!shown.note || !viewState) return;
     const from = comingView ?? shown.note.view;
@@ -293,6 +302,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
         if (state === 'saved') message.clear(NOTE_MESSAGES);
       },
       onView: showViews,
+      onFrontMatter: () => void showFrontMatter(),
       onRefused: (why, more = 0) => {
         if (why === null) forgetRefusal();
         else if (more > 0) forgetRefusal = message.show('morePictures', () => ({ first: say(why), count: String(more) }));
