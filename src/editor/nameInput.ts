@@ -5,6 +5,8 @@ export interface NameInputOptions {
   label: string;
   /** The name there is now; '' for something new. Entered without a change, it only closes the input. */
   value: string;
+  /** value is no name there is, but one to take: entered as it is, it counts as typed. */
+  suggested?: boolean;
   /** How much of value is selected, from its start. */
   selected: number;
   /** Why this name will not do, or null. Shown while it is typed as well. */
@@ -70,7 +72,7 @@ export function openNameInput(place: HTMLElement, options: NameInputOptions): Na
   async function enter(): Promise<string | null> {
     if (!open || busy) return null;
     const name = typed();
-    if (name !== '' && name === options.value) {
+    if (!options.suggested && name !== '' && name === options.value) {
       close();
       return null;
     }

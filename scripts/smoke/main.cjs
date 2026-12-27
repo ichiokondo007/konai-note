@@ -16,6 +16,7 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const { failedSave } = require('./failedSave.cjs');
 
 const step = process.env.KONAI_NOTE_STEP;
 const profile = process.env.KONAI_NOTE_PROFILE;
@@ -1025,7 +1026,7 @@ async function saving(debug, js, wc, logged) {
   const restore = failWrites();
   await type('残');
   await debug('open', 'README.md');
-  await expectSoon('save:switch:failed', async () => [await file(), await text(), await message(), await status()], ['docs/api.md', '# API\n\n追記変換YZ残\n', 'いまのノートを保存して閉じられませんでした', '保存できません']);
+  await expectSoon('save:switch:failed', async () => [await file(), await text(), await message(), await status()], ['docs/api.md', '# API\n\n追記変換YZ残\n', 'いまのノートを保存できません。ノートの上の帯で、どうするかを選んでください', '保存できません']);
   await failLogged('save:switch:failed:logged');
   restore();
   await debug('open', 'README.md');
@@ -3183,6 +3184,7 @@ const steps = {
     leavingFailed,
     leavingHung,
     leavingFrozen,
+    failedSave({ answers, check, click, dialog, expectSoon, menuItem, noteTools, press, shot, sleep, until }),
   ],
   outside: [outside],
   images: [images, imagesBlocked, emptyParagraphs],

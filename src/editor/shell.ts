@@ -28,7 +28,7 @@ const NOTHING: Shown = { file: null, kind: 'none', note: null };
 const STATE_TEXTS: Record<SaveState, Key> = { saved: 'saved', saving: 'saving', unsaved: 'unsaved', failed: 'saveFailed' };
 /** What it says when something about the note did not work. */
 const VIEW_MESSAGES: Key[] = ['viewFailed', 'sourceOnly', 'noSplit'];
-const NOTE_MESSAGES: Key[] = ['noteNotClosed', 'answerFirst', 'outsideFailed', ...VIEW_MESSAGES];
+const NOTE_MESSAGES: Key[] = ['noteNotClosed', 'chooseAbove', 'answerFirst', 'textCopied', 'copyFailed', 'outsideFailed', ...VIEW_MESSAGES];
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: Node[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -151,12 +151,24 @@ export async function startShell(app: HTMLElement): Promise<void> {
 
   /** The file asked for last: one that was asked for before it and is still waiting is not opened. */
   let wanted: string | null = null;
+  /**
+   * What the person wanted when the note could not be saved and left. It goes on when they have found a way out (another
+   * name, or giving up), unless they have typed or done something else since.
+   */
+  let goOn: (() => Promise<void>) | null = null;
   function open(path: string): Promise<void> {
     wanted = path;
+    goOn = null;
     return inTurn('failed', async () => {
       if (wanted !== path) return;
       message.clear();
       await show(path);
+      if (shown.file === path || shown.note?.bar !== 'failed') return;
+      goOn = async () => {
+        await open(path);
+        // From the bar that is gone, back to where it was asked for.
+        if (document.activeElement === document.body) list.focus({ preventScroll: true });
+      };
     });
   }
 
@@ -174,7 +186,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
     try {
       await shown.note?.close();
     } catch (cause) {
-      const failure = shown.note?.bar ? 'answerFirst' : 'noteNotClosed';
+      const bar = shown.note?.bar ?? null;
+      const failure = bar === null ? 'noteNotClosed' : bar === 'failed' ? 'chooseAbove' : 'answerFirst';
       message.tell(failure, cause);
       return failure;
     }
@@ -308,6 +321,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
         showSaveState();
         // What the person was told of the note is over.
         if (state === 'saved') message.clear(NOTE_MESSAGES);
+        if (state === 'saved' || state === 'unsaved') goOn = null;
       },
       onView: showViews,
       onFrontMatter: () => void showFrontMatter(),
@@ -317,13 +331,41 @@ export async function startShell(app: HTMLElement): Promise<void> {
         else forgetRefusal = message.show(why);
       },
       onOutsideFailed: (cause) => message.tell('outsideFailed', cause),
+      onMoved: (to) => {
+        shown = { ...shown, file: to };
+        fileName.textContent = basename(to);
+        showPath(to);
+        tree?.select(to, 'stays');
+        void goOn?.();
+      },
+      onCopy: () => {
+        api.copyText(note.text()).then(() => message.show('textCopied'), (cause: unknown) => message.tell('copyFailed', cause));
+      },
+      onDiscard: () => void giveUp(note),
       onUnreadable: () => void inTurn('failed', async () => {
         if (shown.note !== note) return;
         await note.discard();
-        await showAgain(path);
+        await showAgain(note.path);
       }),
     });
     return note;
+  }
+
+  /** After asking: what cannot be saved is dropped, and the file is shown as it is, or what the person wanted before. */
+  function giveUp(note: Note): Promise<void> {
+    return inTurn('failed', async () => {
+      if (shown.note !== note) return;
+      const { path } = note;
+      const ask = (gone: boolean): Promise<boolean> => api.confirm(say(gone ? 'discardAll' : 'discardConfirm', { name: basename(path) }), say('discardChanges'));
+      if (!await note.giveUp(ask)) return;
+      if (goOn) {
+        empty();
+        void goOn();
+        return;
+      }
+      await showAgain(path);
+      shown.note?.focus();
+    });
   }
 
   /** A message with the button that opens the file in the OS's app, or shows it in its folder. */
@@ -405,12 +447,19 @@ export async function startShell(app: HTMLElement): Promise<void> {
   function pickFolder(): Promise<void> {
     return inTurn('folderFailed', async () => {
       message.clear();
-      if (!await api.pickFolder()) return;
-      // Before the main process changes folders: what is written later would go into the new one.
-      if (await close()) return;
-      await showProject(await api.openPicked());
-      followSoon().catch((cause: unknown) => console.error(cause));
+      goOn = null;
+      if (await api.pickFolder()) await openPicked();
     });
+  }
+
+  async function openPicked(): Promise<void> {
+    // Before the main process changes folders: what is written later would go into the new one.
+    if (await close()) {
+      if (shown.note?.bar === 'failed') goOn = () => inTurn('folderFailed', openPicked);
+      return;
+    }
+    await showProject(await api.openPicked());
+    followSoon().catch((cause: unknown) => console.error(cause));
   }
 
   /** What the welcome says. */

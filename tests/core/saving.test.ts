@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { outsideChange, saveStep, saveWait, writeStep, type Question, type Saving } from '../../src/core/saving.ts';
+import { outsideChange, sameBar, saveStep, saveWait, standing, staysFailed, writeStep, type Question, type Saving } from '../../src/core/saving.ts';
 
 const quiet: Saving = { dirty: false, composing: false, bar: null, seen: null };
 const typed: Saving = { ...quiet, dirty: true };
@@ -39,6 +39,34 @@ test('saveStep: Ctrl+S answers only the bar that was on the screen when it was p
   // Answered or taken back meanwhile: an ordinary save.
   assert.equal(saveStep('key', { ...typed, bar: null, seen: bar }), 'write');
   assert.equal(saveStep('key', { ...quiet, bar: null, seen: bar }), 'nothing');
+});
+
+test('saveStep: a save that failed is tried again by every cause, and leaving never goes past it', () => {
+  const failed: Question = { kind: 'failed', why: 'diskFull', gone: false };
+  const gone: Question = { ...failed, gone: true };
+  for (const cause of ['pause', 'key', 'leave'] as const) {
+    assert.equal(saveStep(cause, { ...typed, bar: failed }), 'write', cause);
+    // Changed back to what is in the file.
+    assert.equal(saveStep(cause, { ...quiet, bar: failed }), 'nothing', cause);
+    // The text is in no file, whatever was typed.
+    assert.equal(saveStep(cause, { ...quiet, bar: gone }), 'write', cause);
+  }
+  assert.equal(saveStep('pause', { ...typed, bar: failed, composing: true }), 'wait');
+  assert.deepEqual([null, { kind: 'missing' } as const, failed, gone].map(standing), [null, null, null, 'missing']);
+});
+
+test('staysFailed: only as long as the file is as it was when the save failed', () => {
+  const at = (bar: Question | null) => (['nothing', 'same', 'reload', 'ask', 'missing'] as const).filter((change) => staysFailed(bar, change));
+  assert.deepEqual(at({ kind: 'failed', why: 'other', gone: false }), ['nothing']);
+  assert.deepEqual(at({ kind: 'failed', why: 'other', gone: true }), ['missing']);
+  assert.deepEqual(at({ kind: 'missing' }), []);
+  assert.deepEqual(at(null), []);
+});
+
+test('sameBar: the same words, so that the bar on the screen can stay', () => {
+  const failed: Question = { kind: 'failed', why: 'other', gone: false };
+  assert.ok(sameBar(null, null) && sameBar({ kind: 'changed' }, { kind: 'changed' }) && sameBar(failed, { ...failed }));
+  for (const other of [null, { kind: 'missing' }, { ...failed, why: 'diskFull' }, { ...failed, gone: true }] as (Question | null)[]) assert.ok(!sameBar(failed, other));
 });
 
 test('writeStep: over others only what the person was asked about', () => {

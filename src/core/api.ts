@@ -1,6 +1,7 @@
 // What the page and the main process share: the types of window.konaiNote.
 // Every path here is relative to the opened folder and separated by `/`; the folder itself is ''.
 
+import type { WriteFailure } from './saving.ts';
 import type { Settings } from './settings.ts';
 
 export interface Entry { name: string; path: string; dir: boolean }
@@ -55,11 +56,19 @@ export interface KonaiNoteApi {
    * text: heldBytes, the most its text can take, lets a file of that size through (64 MB at most), whatever is in it.
    */
   read(path: string, heldBytes?: number): Promise<FileContent>;
-  write(path: string, text: string): Promise<void>;
-  /** Makes the folders on the way. */
-  writeBytes(path: string, bytes: Uint8Array): Promise<void>;
-  /** writeBytes for a new file: false, and nothing written, when the name is taken. */
-  createFile(path: string, bytes: Uint8Array): Promise<boolean>;
+  /** null when it is written. It also rejects: when it is not known why it failed. */
+  write(path: string, text: string): Promise<WriteFailure | null>;
+  /** As write. Makes the folders on the way. */
+  writeBytes(path: string, bytes: Uint8Array): Promise<WriteFailure | null>;
+  /**
+   * writeBytes for a new file: true when it is made (a failure is a text, and no more false than that); false, and
+   * nothing written, when the name is taken.
+   */
+  createFile(path: string, bytes: Uint8Array): Promise<boolean | WriteFailure>;
+  /** The nearest folder that takes files: dir, or one that it is in; dir when none does. */
+  writableDir(dir: string): Promise<string>;
+  /** Puts text into the clipboard, to the byte. */
+  copyText(text: string): Promise<void>;
   /** Fails when the name is taken. */
   create(path: string, dir: boolean): Promise<void>;
   /** Fails when `to` is taken. */

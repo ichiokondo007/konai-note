@@ -1,5 +1,5 @@
 // The main process: the window, and what the page may ask for (window.konaiNote, see core/api.ts).
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, shell } from 'electron';
 import type { IpcMainEvent, MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
 import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -22,6 +22,8 @@ import { openSettings, type SettingsFile } from './settingsFile.ts';
 import { reportStart } from './startReport.ts';
 import { showTextMenu } from './textMenu.ts';
 import { watch } from './watch.ts';
+import { writableDir } from './writableDir.ts';
+import { orWhyNot } from './writeFailure.ts';
 
 const APP_NAME = 'konai-note';
 // Put in by scripts/build.mjs: the version of package.json, and the commit it was built from (`dev` when unknown).
@@ -205,9 +207,11 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'on
     return entries;
   },
   read: async (rel, held) => projectFs.read(openRoot(), str(rel), held === undefined ? undefined : num(held)),
-  write: async (rel, text) => projectFs.write(openRoot(), str(rel), str(text)),
-  writeBytes: async (rel, data) => projectFs.writeBytes(openRoot(), str(rel), bytes(data)),
-  createFile: async (rel, data) => projectFs.createFile(openRoot(), str(rel), bytes(data)),
+  write: async (rel, text) => orWhyNot(projectFs.write(openRoot(), str(rel), str(text)).then(() => null)),
+  writeBytes: async (rel, data) => orWhyNot(projectFs.writeBytes(openRoot(), str(rel), bytes(data)).then(() => null)),
+  createFile: async (rel, data) => orWhyNot(projectFs.createFile(openRoot(), str(rel), bytes(data))),
+  writableDir: async (dir) => writableDir(openRoot(), str(dir)),
+  copyText: async (text) => clipboard.writeText(str(text)),
   create: async (rel, dir) => projectFs.create(openRoot(), str(rel), bool(dir)),
   rename: async (from, to) => projectFs.rename(openRoot(), str(from), str(to)),
   trash: async (rel) => shell.trashItem(await projectFs.changeablePath(openRoot(), str(rel))),

@@ -138,7 +138,11 @@ const STEPS = {
     });
     const leave = project('leave', { 'close.md': '# C\n', 'quit.md': '# Q\n', 'fail.md': '# F\n', 'hang.md': '# H\n', 'frozen.md': '# Z\n' });
     project('other', { 'other.md': '' });
-    return [[first], ...['close', 'quit', 'fail', 'hang', 'frozen'].map((name) => [join(leave, `${name}.md`)])];
+    const failing = project('failing', {
+      'README.md': '# README\n', 'docs/a.md': '# A\n', 'docs/b.md': '# B\n', 'docs/pic.md': '# P\n\n![a](../asset/a.png)\n', 'asset/a.png': PIXEL,
+      'docs/windows.md': '\uFEFF---\r\ntitle: a\r\n---\r\n# 見出し\r\n\r\n本文\r\n',
+    });
+    return [[first], ...['close', 'quit', 'fail', 'hang', 'frozen'].map((name) => [join(leave, `${name}.md`)]), [failing]];
   },
   outside: () => {
     const lines = Array.from({ length: 80 }, (_, i) => `${i + 1} 行目`).join('\n\n');

@@ -1,0 +1,103 @@
+// The bar over a note that cannot be saved: why, and the ways out. For another name, an input takes the place of the
+// buttons.
+import type { Key } from '../core/i18n.ts';
+import { basename, dirname, join, noteName, uniqueName, validName } from '../core/paths.ts';
+import type { FailureReason } from '../core/saving.ts';
+import { barView } from './barView.ts';
+import { openNameInput, type NameInput } from './nameInput.ts';
+
+const REASONS: Record<FailureReason, Key> = {
+  readOnly: 'whyReadOnly', noPermission: 'whyNoPermission', diskFull: 'whyDiskFull', other: 'whyOther',
+};
+
+export interface FailedBarHost {
+  say(key: Key, vars?: Record<string, string>): string;
+  /** The note's own. */
+  path(): string;
+  retry(): void;
+  copy(): void;
+  /** Gives why that was not done, or null. */
+  saveAs(path: string): Promise<'taken' | FailureReason | null>;
+  discard(): void;
+  /** asking is over. */
+  asked(): void;
+}
+
+export interface FailedBar {
+  readonly element: HTMLElement;
+  /** A name is asked for: the bar must stay where it is. */
+  readonly asking: boolean;
+  /** Puts the keyboard on the first button, which tries again. */
+  focus(): void;
+  /** Gives up asking. */
+  close(): void;
+}
+
+export function createFailedBar(reason: FailureReason, on: FailedBarHost): FailedBar {
+  const { say } = on;
+  const element = barView(say('notSaved', { why: say(REASONS[reason]) }), [
+    { label: say('saveAgain'), run: on.retry },
+    { label: say('copyText'), run: on.copy },
+    { label: say('saveAs'), run: () => void askName() },
+    { label: say('discard'), run: on.discard },
+  ]);
+  element.classList.add('failed');
+  const [first, , another] = element.querySelectorAll('button');
+  let asking = false;
+  let input: NameInput | null = null;
+
+  async function askName(): Promise<void> {
+    if (asking) return;
+    asking = true;
+    const api = window.konaiNote;
+    const own = on.path();
+    const dir = await api.writableDir(dirname(own)).catch((cause: unknown) => {
+      console.error(cause);
+      return dirname(own);
+    });
+    // The folder may be gone; it is made again.
+    const names = await api.list(dir).then((entries) => entries.map((e) => e.name), () => []);
+    if (!element.isConnected) {
+      asking = false;
+      return;
+    }
+    const value = uniqueName(basename(own), new Set(dir === dirname(own) ? [...names, basename(own)] : names));
+    const before = [...element.childNodes];
+    // Not a span: beside the input, not over it.
+    const where = document.createElement('div');
+    where.textContent = say('saveAsWhere', { folder: dir === '' ? say('topFolder') : dir });
+    const place = document.createElement('div');
+    element.replaceChildren(where, place);
+    input = openNameInput(place, {
+      label: say('saveAs'),
+      value,
+      suggested: true,
+      selected: value.lastIndexOf('.'),
+      problem: (typed) => {
+        if (!validName(typed)) return say('badName');
+        const name = noteName(typed).toLowerCase();
+        return names.some((n) => n.toLowerCase() === name) ? say('nameTaken') : null;
+      },
+      submit: async (typed) => {
+        const failure = await on.saveAs(join(dir, noteName(typed)));
+        if (failure === null) return null;
+        return failure === 'taken' ? say('nameTaken') : say('notSavedThere', { why: say(REASONS[failure]) });
+      },
+      closed: (focused) => {
+        input = null;
+        asking = false;
+        element.replaceChildren(...before);
+        if (focused) another!.focus();
+        on.asked();
+      },
+      done: async () => {},
+    });
+  }
+
+  return {
+    element,
+    get asking() { return asking; },
+    focus: () => { if (!asking) first!.focus(); },
+    close: () => input?.close(),
+  };
+}

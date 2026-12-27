@@ -37,7 +37,9 @@ export function saveToAsset(noteFile: string, name: string, bytes: Uint8Array): 
     for (;;) {
       const free = uniqueName(name, taken);
       const path = `${ASSET}/${free}`;
-      if (await window.konaiNote.createFile(path, bytes)) return relativeLink(noteFile, path);
+      const made = await window.konaiNote.createFile(path, bytes);
+      if (made === true) return relativeLink(noteFile, path);
+      if (made !== false) throw new Error(made);
       // Something else has taken it just now.
       taken.add(free);
     }
@@ -102,8 +104,8 @@ export interface ImagesHost {
 
 let opened = 0;
 
-/** The pictures under root, for as long as the note is open. */
-export function createImages(root: HTMLElement, noteFile: string, on: ImagesHost): Images {
+/** The pictures under root, for as long as the note is open. noteFile gives its path by now. */
+export function createImages(root: HTMLElement, noteFile: () => string, on: ImagesHost): Images {
   // The page keeps a picture by its address, also when the file has changed: another address for each opened note.
   const version = ++opened;
   /** What is shown now for each outside picture, by what is written in the note. key: what it says; null: it is there. */
@@ -173,8 +175,9 @@ export function createImages(root: HTMLElement, noteFile: string, on: ImagesHost
     const refused: Key[] = [];
     for (const file of files) {
       try {
-        const link = await linkFor(noteFile, file);
-        images.push({ name: basename(resolveLink(noteFile, link)!), link });
+        const from = noteFile();
+        const link = await linkFor(from, file);
+        images.push({ name: basename(resolveLink(from, link)!), link });
       } catch (cause) {
         if (!(cause instanceof Refused)) console.error(cause);
         refused.push(cause instanceof Refused ? cause.key : 'pictureFailed');
@@ -192,7 +195,7 @@ export function createImages(root: HTMLElement, noteFile: string, on: ImagesHost
       }
       // The whole picture is in the note.
       if (/^data:image\//i.test(src)) return src;
-      const path = resolveLink(noteFile, src);
+      const path = resolveLink(noteFile(), src);
       return path === null ? notFound : `${assetUrl(path)}?${version}`;
     },
     take: (files) => {

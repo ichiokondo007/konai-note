@@ -2,11 +2,21 @@
 // file and the screen are in editor/note.ts.
 import type { FileContent } from './api.ts';
 
-/** What the bar over a note asks about: the file was changed outside, or is not there any more. */
-export type Bar = 'changed' | 'missing';
+/** What the page can say of a write that failed. */
+export type WriteFailure = 'readOnly' | 'noPermission' | 'diskFull';
+export type FailureReason = WriteFailure | 'other';
 
-/** A bar on the screen. Another one is another question, also with the same words: compare the objects. */
-export interface Question { readonly kind: Bar }
+/** What was found outside, and must be answered before anything is written: the file was changed, or is not there. */
+export type Outside = 'changed' | 'missing';
+
+/**
+ * A bar on the screen; there is one at a time. Another one is another question, also with the same words: compare the
+ * objects. failed: the note cannot be saved; gone: its file is not there, and the person has said to save it anyway.
+ */
+export type Question = { readonly kind: Outside } | { readonly kind: 'failed'; readonly why: FailureReason; readonly gone: boolean };
+
+/** What the bar over a note is about. */
+export type Bar = Question['kind'];
 
 /** What the bottom bar says of a note. */
 export type SaveState = 'saved' | 'saving' | 'unsaved' | 'failed';
@@ -25,13 +35,32 @@ export interface Saving {
 /**
  * What to do when typing has paused, when the person asks for a save (Ctrl+S), and when the note is about to go
  * away. wait: until the conversion is over. overwrite: Ctrl+S answers the bar the person saw, and means "mine".
- * refuse: it cannot be written without an answer, and leaving would lose it.
+ * refuse: it cannot be written without an answer, and leaving would lose it. A save that failed is no question to
+ * wait for: each cause tries again.
  */
 export function saveStep(cause: 'pause' | 'key' | 'leave', { dirty, composing, bar, seen }: Saving): 'nothing' | 'wait' | 'write' | 'overwrite' | 'refuse' {
-  if (cause === 'leave') return !dirty ? 'nothing' : bar ? 'refuse' : 'write';
-  if (composing) return 'wait';
-  if (bar) return cause === 'key' && bar === seen ? 'overwrite' : 'nothing';
-  return dirty ? 'write' : 'nothing';
+  // Also with nothing typed: the text is in no file.
+  const unsaved = dirty || standing(bar) !== null;
+  if (cause !== 'leave' && composing) return 'wait';
+  if (!bar || bar.kind === 'failed') return unsaved ? 'write' : 'nothing';
+  if (cause === 'leave') return dirty ? 'refuse' : 'nothing';
+  return cause === 'key' && bar === seen ? 'overwrite' : 'nothing';
+}
+
+/** The answer that still holds when a save is tried again: the file is gone, and the person has said to save anyway. */
+export function standing(bar: Question | null): 'missing' | null {
+  return bar?.kind === 'failed' && bar.gone ? 'missing' : null;
+}
+
+/** Whether the bar of a failed save still says what there is to say, now that the file is seen to be so. */
+export function staysFailed(bar: Question | null, change: OutsideChange): boolean {
+  return bar?.kind === 'failed' && change === (bar.gone ? 'missing' : 'nothing');
+}
+
+/** Whether they say the same: the one on the screen can stay. */
+export function sameBar(a: Question | null, b: Question | null): boolean {
+  if (a?.kind === 'failed' && b?.kind === 'failed') return a.why === b.why && a.gone === b.gone;
+  return a?.kind === b?.kind;
 }
 
 /**
@@ -59,7 +88,7 @@ export function outsideChange(now: FileContent, disk: string, mine: string): Out
  * Just before a write: whether to go on, or which bar to bring instead. change is what the file is by now; answered
  * the bar the person has answered with "mine", if any. That it is gone says nothing of what may have come back.
  */
-export function writeStep(change: OutsideChange, answered: Bar | null): 'write' | Bar {
+export function writeStep(change: OutsideChange, answered: Outside | null): 'write' | Outside {
   if (answered === 'changed') return 'write';
   if (change === 'missing') return answered === 'missing' ? 'write' : 'missing';
   return change === 'ask' || change === 'reload' ? 'changed' : 'write';
