@@ -90,7 +90,11 @@ exports.changingView = ({ answers, check, expectSoon, kept, menuItem, noteTools,
     trash.letGo(0);
     await over;
     await openNext('view:changing:failed');
+    let errors = 0;
+    wc.on('console-message', (e) => { if (/TypeError/.test(e.message)) errors++; });
     read.letGo(0);
+    // The save has failed as well, and says so first. What the choice of the view says comes with the second one.
+    await expectSoon('view:changing:failed:over', () => errors, 2);
     await logged('view:changing:failed:logged', /TypeError/);
     check('view:changing:failed:not-told', await message() === '', await message());
     Object.assign(answers, real);
