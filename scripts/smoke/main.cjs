@@ -1257,6 +1257,35 @@ async function saving(debug, js, wc, logged) {
   await expectSoon('save:changed-while-opening', text, '# API\n\n追記\n');
   answers.read = read;
 
+  // --- Deleted while its file is being read: what comes of that is not said of the note that is open by then ---
+  put('late.md', '# L\n');
+  await debug('open', 'late.md');
+  await expectSoon('save:late:opened', async () => [await file(), await status()], ['late.md', '保存済み']);
+  const { trash } = answers;
+  let [letTrash, letLate] = [null, null];
+  answers.trash = async (...args) => {
+    const done = await trash(...args);
+    await new Promise((resolve) => { letTrash = resolve; });
+    return done;
+  };
+  answers.read = async (e, name, held) => {
+    if (name === 'late.md') await new Promise((resolve) => { letLate = resolve; });
+    return read(e, name, held);
+  };
+  const deleted = debug('treeAction', 'delete', 'late.md');
+  await until(() => letTrash, Boolean);
+  wc.send('changed', ['late.md']);
+  await until(() => letLate, Boolean);
+  await sleep(300);
+  letTrash();
+  await deleted;
+  await debug('open', API2);
+  await expectSoon('save:late:next', async () => [await file(), await status()], [API2, '保存済み']);
+  letLate();
+  await sleep(500);
+  check('save:late', await status() === '保存済み', await status());
+  Object.assign(answers, { trash, read });
+
   // --- Another folder: written to the old one, before ---
   await type('旧');
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path.join(dir, '..', 'other')] });

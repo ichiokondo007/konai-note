@@ -89,6 +89,8 @@ export function createNoteSaving({ file, views, images, composition, bar }: Note
   const inTurn = (work: () => Promise<void>): Promise<void> => enqueue(work).catch((cause: unknown) => console.error(cause));
 
   function tellState(): void {
+    // The bar at the bottom may be that of another note by now.
+    if (closed) return;
     if (bar.now?.kind === 'failed') on.onState('failed');
     else on.onState(bar.now?.kind !== 'missing' && !isDirty() ? 'saved' : 'unsaved');
   }
@@ -146,7 +148,7 @@ export function createNoteSaving({ file, views, images, composition, bar }: Note
         tell(null);
       }
       if (now.kind !== 'text' || now.text !== mine) {
-        on.onState('saving');
+        if (!closed) on.onState('saving');
         const failure = await file.write(mine, gone);
         if (failure) throw new NotWritten(failure);
       }
