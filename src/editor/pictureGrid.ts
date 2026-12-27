@@ -256,6 +256,7 @@ export function createPictureGrid(dir: string, from: string | null, { drawings, 
       try {
         entries = await entriesOf();
         if (closed) return;
+        wait = AGAIN_MS;
         put();
         renew(about);
       } catch (cause) {
