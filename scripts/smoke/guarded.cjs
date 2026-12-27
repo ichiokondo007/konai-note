@@ -1,6 +1,8 @@
 // The step open, the start `guarded`: what the page may not do, as a page would try that a stranger's note has taken
 // over; and that copy and paste still work. See main.cjs.
+const dgram = require('node:dgram');
 const Module = require('node:module');
+const net = require('node:net');
 const path = require('node:path');
 const fs = require('node:fs');
 const electron = require('electron');
@@ -21,7 +23,7 @@ exports.framesCanCall = () => {
 };
 
 /** What it uses of main.cjs is given, as that holds the state of the run. */
-exports.guarded = ({ check, expectSoon, press, sleep }) => async (debug, js, wc) => {
+exports.guarded = ({ check, dialog, expectSoon, message, press }) => async (debug, js, wc) => {
   const dir = path.join(process.env.KONAI_NOTE_TEMP, 'guarded');
   const at = (rel) => path.join(dir, ...rel.split('/'));
   const disk = (rel) => fs.readFileSync(at(rel), 'utf8');
@@ -47,6 +49,27 @@ exports.guarded = ({ check, expectSoon, press, sleep }) => async (debug, js, wc)
   await pressed(`(() => { const a = document.createElement('a'); a.download = 'run.sh'; a.href = URL.createObjectURL(new Blob(['x'])); a.click(); })()`);
   await expectSoon('open:guarded:download', () => downloads, [true]);
   wc.session.removeListener('will-download', onDownload);
+
+  // --- No way to the network. WebRTC passes neither the CSP nor the app's guard ---
+  const heard = [];
+  const udp = dgram.createSocket('udp4').on('message', () => heard.push('udp'));
+  await new Promise((resolve) => udp.bind(0, '127.0.0.1', resolve));
+  const tcp = net.createServer((socket) => { heard.push('tcp'); socket.destroy(); });
+  await new Promise((resolve) => tcp.listen(0, '127.0.0.1', resolve));
+  const gathered = await js(`(async () => {
+    const all = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${udp.address().port}' }, { urls: 'turn:127.0.0.1:${tcp.address().port}?transport=tcp', username: 'a', credential: 'b' }] });
+    all.createDataChannel('x');
+    const over = new Promise((resolve) => all.addEventListener('icegatheringstatechange', () => { if (all.iceGatheringState === 'complete') resolve('complete'); }));
+    await all.setLocalDescription(await all.createOffer());
+    const state = await Promise.race([over, new Promise((resolve) => setTimeout(resolve, 10000, 'not complete'))]);
+    all.close();
+    return state;
+  })()`);
+  check('open:guarded:webrtc', gathered === 'complete' && heard.length === 0, `${gathered}, heard: ${heard}`);
+  udp.close();
+  tcp.close();
+  // That no name is looked up for these is seen in the log of the network: open:6:asks-no-one.
+  await js(`for (const rel of ['dns-prefetch', 'preconnect']) document.head.append(Object.assign(document.createElement('link'), { rel, href: 'https://' + rel + '.test/' }))`);
 
   // --- Who asks ---
   // What this process says of the refused calls.
@@ -113,6 +136,48 @@ exports.guarded = ({ check, expectSoon, press, sleep }) => async (debug, js, wc)
   })()`);
   check('open:guarded:writes:normal', JSON.stringify(allowed) === '[null,null,true,true,null,null]' && ['gone/b.md', 'c.md', 'asset/p.png', 'd.md', 'any.folder'].every((rel) => fs.existsSync(at(rel))), JSON.stringify(allowed));
 
+  // --- What only the person decides: the question is the main process's, whatever the page does ---
+  const asked = [];
+  const { showMessageBox } = dialog;
+  let answer = 1;
+  dialog.showMessageBox = async (...args) => { asked.push(args.at(-1).message); return { response: answer }; };
+  const { KONAI_NOTE_CONFIRM } = process.env;
+  delete process.env.KONAI_NOTE_CONFIRM;
+  const call = (code) => js(`konaiNote.${code}.then(String, (e) => 'refused')`);
+  /** What the call gives, and what was asked meanwhile. */
+  const calls = async (name, code, want) => {
+    const got = [await call(code), ...asked.splice(0)];
+    check(`open:guarded:${name}`, JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got));
+  };
+  // This start has the language of the computer.
+  const japanese = await js(`document.documentElement.lang`) === 'ja';
+  const RENAMES = (from, to) => (japanese ? `${from} の名前を ${to} に変えますか？ 拡張子が変わると、開くアプリや、ファイルの働き方が変わります。`
+    : `Rename ${from} to ${to}? With another extension, the file opens in another app, or works in another way.`);
+  for (const [from, to] of [['a.md', 'new.sh'], ['a.md', 'package.json'], ['a.md', 'Makefile'], ['run.sh', 'run.md']]) await calls(`rename:no:${to}`, `rename('${from}', '${to}')`, ['false', RENAMES(from, to)]);
+  check('open:guarded:rename:no:disk', disk('a.md') === 'one two\n' && disk('run.sh') === 'old' && !['new.sh', 'package.json', 'Makefile', 'run.md'].some((rel) => fs.existsSync(at(rel))), String(fs.readdirSync(dir)));
+  await calls('trash:no', `trash('a.md')`, ['false', japanese ? 'a.md をごみ箱に移しますか？' : 'Move a.md to the trash?']);
+  check('open:guarded:trash:no:disk', fs.existsSync(at('a.md')), 'it is gone');
+  await calls('rename:silent', `rename('c.md', 'gone/C2.MD')`, ['true']);
+  await calls('rename:silent:folder', `rename('any.folder', 'other')`, ['true']);
+  for (const to of ['.git', 'other/.git', 'gone/.GIT/config']) await calls(`rename:git:${to}`, `rename('${to.endsWith('config') ? 'a.md' : 'other'}', '${to}')`, ['refused']);
+  // The question of the list, by hand: with "no" the name stays in the input, to be put right.
+  await debug('open', 'a.md');
+  await js(`document.querySelector('.content .ProseMirror').id = 'same-note'; 0`);
+  await debug('treeAction', 'rename', 'a.md', 'a.txt');
+  await expectSoon('open:guarded:rename:input', async () => [asked, await js(`[document.querySelector('.tree .edit input')?.value, document.querySelector('.tree .edit .reason')?.textContent, !!document.querySelector('#same-note'), document.querySelector('.content').inert]`)], [[RENAMES('a.md', 'a.txt')], ['a.txt', '', true, false]], 1);
+  answer = 0;
+  asked.length = 0;
+  await debug('treeAction', 'rename', 'a.md', 'a.txt');
+  await expectSoon('open:guarded:rename:yes', async () => [asked, fs.existsSync(at('a.md')), disk('a.txt'), (await debug('state')).file], [[RENAMES('a.md', 'a.txt')], false, 'one two\n', 'a.txt'], 1);
+  dialog.showMessageBox = showMessageBox;
+  process.env.KONAI_NOTE_CONFIRM = KONAI_NOTE_CONFIRM;
+
+  // --- A note that cannot be saved where it is: said when it opens ---
+  if (fs.existsSync(at('linked.md'))) {
+    await debug('open', 'linked.md');
+    await expectSoon('open:guarded:not-savable', message, japanese ? 'このノートはここに保存できません（読み取り専用か、ノートではないファイルへのリンクです）' : 'This note cannot be saved here (it is read-only, or a link to a file that is no note)');
+  }
+
   // --- Copy, cut and paste. Elsewhere it would be the person's own clipboard. ---
   if (process.platform !== 'linux') return;
   const { clipboard } = electron;
@@ -133,7 +198,7 @@ exports.guarded = ({ check, expectSoon, press, sleep }) => async (debug, js, wc)
   ]) {
     await clipboard.writeText('-');
     await select(PARAGRAPH);
-    await sleep(200);
+    await expectSoon(`open:guarded:${name}:selected`, () => debug('selected'), 'words');
     copy();
     await has(`${name}:copy`, 'words');
     await clipboard.writeText('-');

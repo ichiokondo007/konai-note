@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { basename, compareEntries, dirname, fileKind, isExternal, isWithin, join, noteName, relativeLink, resolveLink, uniqueName, validName } from '../../src/core/paths.ts';
+import { basename, compareEntries, dirname, fileKind, isExternal, isWithin, join, noteName, relativeLink, resolveLink, sameEnding, uniqueName, validName } from '../../src/core/paths.ts';
 
 test('relativeLink', () => {
   assert.equal(relativeLink('docs/api.md', 'asset/hoge.png'), '../asset/hoge.png');
@@ -82,4 +82,10 @@ test('noteName: .md is added unless it is the name of a note', () => {
   const names = { 'メモ': 'メモ.md', 'a.md': 'a.md', 'A.MD': 'A.MD', 'b.Markdown': 'b.Markdown', 'v1.2': 'v1.2.md', '2026.12.27': '2026.12.27.md', '.env': '.env.md', 'b.txt': 'b.txt.md', 'Mr.Smith': 'Mr.Smith.md', 'plan.final': 'plan.final.md', 'README.ja': 'README.ja.md', 'memo.bak': 'memo.bak.md', 'a.md.bak': 'a.md.bak.md', md: 'md.md' };
   assert.deepEqual(Object.fromEntries(Object.keys(names).map((name) => [name, noteName(name)])), names);
   for (const name of Object.keys(names)) assert.equal(fileKind(noteName(name)), 'markdown');
+});
+test('sameEnding: without case; a name that starts with its only dot is like no other', () => {
+  const same = [['a.md', 'b.MD'], ['a', 'b'], ['a.tar.gz', 'b.gz'], ['.a.md', 'b.md'], ['.bashrc', '.BASHRC'], ['a.', 'b.']];
+  const other = [['a.md', 'a.sh'], ['a.md', 'a.markdown'], ['a.md', 'a'], ['Makefile', 'Makefile.md'], ['a.md', 'a.md.sh'], ['a.md', 'a.'], ['.md', 'a.md'], ['.md', 'Makefile'], ['x', '.bashrc'], ['x.bashrc', '.bashrc'], ['.bashrc', '.profile']];
+  for (const [a, b] of same) assert.ok(sameEnding(a, b) && sameEnding(b, a), `${a} ${b}`);
+  for (const [a, b] of other) assert.ok(!sameEnding(a, b) && !sameEnding(b, a), `${a} ${b}`);
 });

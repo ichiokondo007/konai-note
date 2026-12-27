@@ -97,6 +97,7 @@ const changeDocs = () => {
 let takeBack = () => {};
 if (step === 'open' && process.env.KONAI_NOTE_RUN === '1') whileWatchStarts = () => { takeBack = changeDocs(); };
 if (step === 'open' && process.env.KONAI_NOTE_RUN === '6') framesCanCall();
+const appWindow = new Promise((resolve) => { app.once('browser-window-created', (_e, win) => resolve(win)); });
 require('../../out/main.cjs');
 
 const root = path.join(__dirname, '..', '..');
@@ -675,12 +676,16 @@ async function files(debug, js, wc, logged) {
   await act('newFolder', '', 'notes');
   await expectSoon('files:new-folder', async () => [disk('.').includes('notes/'), (await tree()).includes('notes')], [true, true]);
   // The real question, answered no and then (KONAI_NOTE_CONFIRM) yes.
-  const confirm = answers.confirm;
+  const { showMessageBox } = dialog;
   const asked = [];
-  answers.confirm = async (_e, ...question) => { asked.push(question); return false; };
+  dialog.showMessageBox = async (...args) => { asked.push([args.at(-1).message, args.at(-1).buttons[0]]); return { response: 1 }; };
+  delete process.env.KONAI_NOTE_CONFIRM;
+  await js(`document.querySelector('.content .ProseMirror').id = 'same-note'; 0`);
   await act('delete', 'docs/memo.md');
-  await expectSoon('files:delete:cancelled', async () => [disk('docs').includes('memo.md'), await file(), asked], [true, 'docs/memo.md', [['memo.md をごみ箱に移しますか？', 'ごみ箱に移す']]]);
-  answers.confirm = confirm;
+  // Asked once, and the note is the very same: with its cursor and what can be undone.
+  await expectSoon('files:delete:cancelled', async () => [disk('docs').includes('memo.md'), await file(), asked, await js(`!!document.querySelector('#same-note')`)], [true, 'docs/memo.md', [['memo.md をごみ箱に移しますか？', 'ごみ箱に移す']], true]);
+  dialog.showMessageBox = showMessageBox;
+  process.env.KONAI_NOTE_CONFIRM = 'yes';
   await act('delete', 'docs/memo.md');
   await expectSoon('files:delete', async () => [disk('docs'), await file(), await js(`document.querySelector('.content').children.length`), (await tree()).includes('docs/memo.md')], [['api.md'], null, 0, false]);
   if (process.platform === 'linux') {
@@ -3176,7 +3181,7 @@ async function looks(debug, js, wc) {
 /** What each start of a step checks. */
 const steps = {
   roundtrip: [roundtrip],
-  open: [openFolder, openFile, openNothing, openUnprotected, openPortable, openNotFound, guarded({ check, expectSoon, press, sleep })],
+  open: [openFolder, openFile, openNothing, openUnprotected, openPortable, openNotFound, guarded({ check, dialog, expectSoon, message: () => BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(`document.querySelector('.message').textContent`), press })],
   files: [files, firstNote],
   save: [
     saving,
@@ -3204,7 +3209,7 @@ app.on('will-quit', (e) => {
 app.whenReady().then(async () => {
   const run = steps[step]?.[Number(process.env.KONAI_NOTE_RUN)];
   if (!run) throw new Error(`no step ${step}`);
-  const wc = BrowserWindow.getAllWindows()[0].webContents;
+  const wc = (await appWindow).webContents;
   const problems = [];
   // Chromium says this now and then when a note is opened: Crepe's handle beside a block (floating-ui) moves while the
   // text gets its size, and is told of that one frame later. Nothing is lost by it.

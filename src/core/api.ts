@@ -7,7 +7,8 @@ import type { Settings } from './settings.ts';
 export interface Entry { name: string; path: string; dir: boolean }
 
 export type FileContent =
-  | { kind: 'text'; text: string }
+  /** notSavable: a note that write would refuse as it is now (a link to what is no note, a read-only file). */
+  | { kind: 'text'; text: string; notSavable?: true }
   | { kind: 'binary' }
   | { kind: 'notUtf8' }
   | { kind: 'tooLarge'; bytes: number }
@@ -71,9 +72,13 @@ export interface KonaiNoteApi {
   copyText(text: string): Promise<void>;
   /** An empty note, or a folder. Fails when the name is taken. */
   create(path: string, dir: boolean): Promise<void>;
-  /** Fails when `to` is taken. */
-  rename(from: string, to: string): Promise<void>;
-  trash(path: string): Promise<void>;
+  /**
+   * Fails when `to` is taken. The person is asked when a file gets another ending (sameEnding): false, and nothing done,
+   * when they say no.
+   */
+  rename(from: string, to: string): Promise<boolean>;
+  /** Asks the person: false, and nothing done, when they say no. */
+  trash(path: string): Promise<boolean>;
   confirm(message: string, okLabel: string): Promise<boolean>;
   /** Rejects unless the file itself (a symlink followed) is of a kind to open: see openKind.ts. */
   openWithOs(path: string): Promise<void>;

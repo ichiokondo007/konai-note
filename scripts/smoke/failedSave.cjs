@@ -358,7 +358,7 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   await failLogged('save:stuck:gone');
 
   // --- Where one wanted to go is renamed or deleted: the note stays ---
-  answers.trash = async (_e, rel) => fs.rmSync(path.join(dir, rel));
+  answers.trash = async (_e, rel) => { fs.rmSync(path.join(dir, rel)); return true; };
   for (const [action, target, name] of [['rename', 'windows.md', 'moved.md'], ['delete', 'moved.md']]) {
     unlock = lock('docs');
     await type('行');

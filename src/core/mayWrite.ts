@@ -6,11 +6,11 @@ import { basename, dirname, fileKind, validName } from './paths.ts';
 export const ASSET = 'asset';
 
 /** Other names for a text that nothing runs: a note may be a link to one. */
-const OTHER_TEXT = /\.(mdown|mkdn?|txt|text)$/i;
+const OTHER_TEXT = /\.(mdown|mkdn?|mdx|rst|adoc|txt|text)$|^(readme|license|changelog)$/i;
 
 /** real is the path or the name of the file itself; that of path, when it is no link. */
 export function isNoteFile(path: string, real: string): boolean {
-  return fileKind(basename(path)) === 'markdown' && (fileKind(basename(real)) === 'markdown' || OTHER_TEXT.test(real));
+  return fileKind(basename(path)) === 'markdown' && (fileKind(basename(real)) === 'markdown' || OTHER_TEXT.test(basename(real)));
 }
 
 /** A picture right in asset/, under a name that every OS takes: as images.ts makes them. */

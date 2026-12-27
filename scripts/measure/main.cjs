@@ -1,6 +1,6 @@
 // Opens large.md of the folder it is given in the real app, in the view KONAI_NOTE_VIEW, types in it and saves it, and prints how long each took
 // (one line: `measured <JSON>`, in milliseconds). scripts/measure-large.mjs runs it.
-const { app, BrowserWindow } = require('electron');
+const { app } = require('electron');
 
 const TYPED = 10;
 const SAVED = 5;
@@ -9,6 +9,7 @@ const VIEW = process.env.KONAI_NOTE_VIEW;
 app.setPath('userData', process.env.KONAI_NOTE_PROFILE);
 // The state of saving is read from the screen, in Japanese.
 app.commandLine.appendSwitch('lang', 'ja');
+const appWindow = new Promise((resolve) => { app.once('browser-window-created', (_e, win) => resolve(win)); });
 require('../../out/main.cjs');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -86,7 +87,7 @@ function summary(values) {
 }
 
 app.whenReady().then(async () => {
-  const win = BrowserWindow.getAllWindows()[0];
+  const win = await appWindow;
   win.setContentSize(1100, 700);
   const wc = win.webContents;
   wc.on('console-message', (e) => { if (e.level === 'error') console.error(e.message); });

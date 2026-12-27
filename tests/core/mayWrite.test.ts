@@ -9,8 +9,8 @@ test('isNoteFile: what opens as a note, whatever folder it is in', () => {
   for (const path of no) assert.equal(isNoteFile(path, path), false, JSON.stringify(path));
 });
 test('isNoteFile: a link counts by the file it leads to', () => {
-  for (const real of ['b.md', 'B.MARKDOWN', 'b.txt', 'b.mkd', 'b.text']) assert.equal(isNoteFile('a.md', real), true, real);
-  for (const real of ['b.sh', 'b.bat', 'Makefile', '.bashrc', 'b.js', 'b.html', 'txt', 'b.txt.exe']) assert.equal(isNoteFile('a.md', real), false, real);
+  for (const real of ['b.md', 'B.MARKDOWN', 'b.txt', 'b.mkd', 'b.text', 'b.mdx', 'b.rst', 'b.adoc', 'README', 'license', 'ChangeLog', 'docs/README']) assert.equal(isNoteFile('a.md', real), true, real);
+  for (const real of ['b.sh', 'b.bat', 'Makefile', '.bashrc', 'b.js', 'b.html', 'txt', 'b.txt.exe', 'README.sh', 'README.', 'README\n', 'MYLICENSE', 'LICENSES', 'README/run', 'rst', 'b.mdxx']) assert.equal(isNoteFile('a.md', real), false, real);
   assert.equal(isNoteFile('a.sh', 'b.md'), false);
 });
 test('isAssetPicture: a picture right in asset/ at the top', () => {

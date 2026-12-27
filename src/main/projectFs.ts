@@ -1,13 +1,14 @@
 // The files of the opened folder. Nothing outside it is read or written, whatever path is asked for: every
 // function goes through inside(). Node only (no electron), so that the tests run it as it is.
 import { randomUUID } from 'node:crypto';
+import { renameSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Entry, FileContent } from '../core/api.ts';
 import { isAssetPicture, isNoteFile } from '../core/mayWrite.ts';
 import { openKind } from '../core/openKind.ts';
-import { compareEntries, fileKind, join } from '../core/paths.ts';
+import { compareEntries, fileKind, join, sameEnding } from '../core/paths.ts';
 
 export const MAX_TEXT_BYTES = 5 * 1024 * 1024;
 /** The most that heldBytes can ask for. */
@@ -145,12 +146,12 @@ export async function relativePath(root: string, absolute: string): Promise<stri
 async function locateChangeable(root: string, rel: string): Promise<Place> {
   const place = await locateEntry(root, rel);
   for (const p of [path.relative(root, place.abs), place.real]) {
-    if (p.split(path.sep)[0].toLowerCase() === '.git') throw new Error('.git is not to be changed');
+    if (p.split(path.sep).some((part) => part.toLowerCase() === '.git')) throw new Error('.git is not to be changed');
   }
   return place;
 }
 
-/** entryPath for what will be changed, moved or deleted: fails for the project's `.git` and all in it as well. */
+/** entryPath for what will be changed, moved or deleted: fails for a `.git`, wherever it is, and all in it as well. */
 export async function changeablePath(root: string, rel: string): Promise<string> {
   return (await locateChangeable(root, rel)).abs;
 }
@@ -194,9 +195,20 @@ export async function read(root: string, rel: string, heldBytes?: number): Promi
   if (held === null && bytes.subarray(0, BINARY_PROBE_BYTES).includes(0)) return { kind: 'binary' };
   try {
     // ignoreBOM: true is what keeps the BOM in the text.
-    return { kind: 'text', text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    return { kind: 'text', text, ...(fileKind(rel) === 'markdown' && !await isSavable(root, rel) ? { notSavable: true } : {}) };
   } catch {
     return { kind: 'notUtf8' };
+  }
+}
+
+/** Whether write would take the note that is there. Not all that can go wrong: its folder may take no files. */
+async function isSavable(root: string, rel: string): Promise<boolean> {
+  try {
+    await fs.access(await writablePath(root, rel, isNoteFile), fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -286,8 +298,8 @@ export async function create(root: string, rel: string, dir: boolean): Promise<v
   else await fs.writeFile(abs, '', { flag: 'wx' });
 }
 
-/** Fails when `to` is taken. */
-export async function rename(root: string, from: string, to: string): Promise<void> {
+/** Where a rename leads; fails when `to` is taken. */
+async function renaming(root: string, from: string, to: string): Promise<{ absFrom: string; absTo: string }> {
   const absFrom = await changeablePath(root, from);
   const absTo = await changeablePath(root, to);
   const there = await orNull(fs.lstat(absTo, { bigint: true }));
@@ -297,5 +309,27 @@ export async function rename(root: string, from: string, to: string): Promise<vo
     const sameFile = there.ino === own.ino && there.dev === own.dev;
     if (!sameFile || absFrom.toLowerCase() !== absTo.toLowerCase()) throw new Error('the name is taken');
   }
+  return { absFrom, absTo };
+}
+
+/**
+ * Fails when `to` is taken. A file only gets another ending when mayEnd says so, which is given both names (the paths,
+ * when it goes to another folder): a note could become a script by it. false, and nothing done, when that says no.
+ */
+export async function rename(root: string, from: string, to: string, mayEnd: (from: string, to: string) => Promise<boolean>): Promise<boolean> {
+  const { absFrom, absTo } = await renaming(root, from, to);
+  const alike = sameEnding(path.basename(absFrom), path.basename(absTo));
+  if (alike || (await fs.stat(absFrom)).isDirectory()) {
+    // Right before it, with nothing between: what was a folder could be a file by now.
+    if (!alike && !statSync(absFrom).isDirectory()) throw new Error('not a folder any more');
+    renameSync(absFrom, absTo);
+    return true;
+  }
+  const sameDir = path.dirname(absFrom) === path.dirname(absTo);
+  const nameOf = (abs: string): string => (sameDir ? path.basename(abs) : path.relative(root, abs).split(path.sep).join('/'));
+  if (!await mayEnd(nameOf(absFrom), nameOf(absTo))) return false;
+  // The answer may have taken long.
+  await renaming(root, from, to);
   await fs.rename(absFrom, absTo);
+  return true;
 }

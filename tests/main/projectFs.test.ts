@@ -19,6 +19,8 @@ beforeEach(async () => {
 });
 after(() => fs.rm(base, { recursive: true, force: true }));
 
+/** Where no question is expected. */
+const renamed = (from: string, to: string) => rename(root, from, to, async (...names) => assert.fail(`asked: ${names}`));
 const put = (rel: string, data: string | Uint8Array) => fs.writeFile(path.join(root, rel), data);
 const get = (rel: string) => fs.readFile(path.join(root, rel), 'utf8');
 
@@ -53,8 +55,8 @@ test('a path out of the project is neither read nor written', async () => {
     await assert.rejects(writeBytes(root, rel, new Uint8Array(1)), refused);
     await assert.rejects(create(root, rel, false), refused);
     await assert.rejects(create(root, rel, true), refused);
-    await assert.rejects(rename(root, rel, 'y'), refused);
-    await assert.rejects(rename(root, 'in.md', rel), refused);
+    await assert.rejects(renamed(rel, 'y'), refused);
+    await assert.rejects(renamed('in.md', rel), refused);
     await assert.rejects(read(root, rel), refused);
     await assert.rejects(list(root, rel), refused);
     await assert.rejects(entryPath(root, rel), refused);
@@ -67,7 +69,7 @@ test('a path out of the project is neither read nor written', async () => {
 test('the project itself is not one of its files', async () => {
   for (const rel of ['', '.', 'a/..']) {
     await assert.rejects(write(root, rel, 'x'));
-    await assert.rejects(rename(root, rel, 'y'));
+    await assert.rejects(renamed(rel, 'y'));
     await assert.rejects(entryPath(root, rel));
   }
   assert.deepEqual((await fs.readdir(path.dirname(root))).sort(), ['proj', 'proj-other']);
@@ -78,7 +80,7 @@ test('the project under another case is still the project itself', { skip: proce
     const refused = { message: 'the project itself is not an entry' };
     await assert.rejects(entryPath(root, rel), refused);
     await assert.rejects(changeablePath(root, rel), refused);
-    await assert.rejects(rename(root, rel, 'y'), refused);
+    await assert.rejects(renamed(rel, 'y'), refused);
     await assert.rejects(write(root, rel, 'x'), refused);
   }
 });
@@ -86,23 +88,24 @@ test('the project under another case is still the project itself', { skip: proce
 test('nothing under .git is changed, and it can be read', async (t) => {
   await fs.mkdir(path.join(root, '.git'));
   await put('.git/config', 'c');
+  await fs.mkdir(path.join(root, 'sub'));
   await put('a.md', 'a');
   const refused = { message: '.git is not to be changed' };
-  const paths = ['.git', '.git/config', '.git/hooks/new', '.GIT/config', './x/../.git/config'];
+  const paths = ['.git', '.git/config', '.git/hooks/new', '.GIT/config', './x/../.git/config', 'sub/.git', 'sub/.git/config', 'sub/.GIT/hooks/x'];
   if (await link(t, path.join(root, '.git'), 'alias', 'dir')) paths.push('alias/config', 'alias/hooks/new');
   for (const rel of paths) {
     await assert.rejects(write(root, rel, 'x'), refused, rel);
     await assert.rejects(writeBytes(root, rel, new Uint8Array(1)), refused, rel);
     await assert.rejects(create(root, rel, false), refused, rel);
     await assert.rejects(create(root, rel, true), refused, rel);
-    await assert.rejects(rename(root, rel, 'y'), refused, rel);
-    await assert.rejects(rename(root, 'a.md', rel), refused, rel);
+    await assert.rejects(renamed(rel, 'y'), refused, rel);
+    await assert.rejects(renamed('a.md', rel), refused, rel);
     await assert.rejects(changeablePath(root, rel), refused, rel);
   }
   assert.deepEqual(await fs.readdir(path.join(root, '.git')), ['config']);
   assert.deepEqual(await read(root, '.git/config'), { kind: 'text', text: 'c' });
   // Only that name: these are ordinary files.
-  await rename(root, 'a.md', '.gitignore');
+  await rename(root, 'a.md', '.gitignore', async () => true);
   await create(root, '.github', true);
   await write(root, '.github/a.md', 'x');
 });
@@ -136,8 +139,8 @@ test('on Windows, nothing is reached by another name for it', async (t) => {
     writeBytes: (rel) => writeBytes(root, rel, none),
     createFile: (rel) => createFile(root, rel, none),
     create: (rel) => create(root, rel, false),
-    'rename from': (rel) => rename(root, rel, 'b.md'),
-    'rename to': (rel) => rename(root, 'a.md', rel),
+    'rename from': (rel) => renamed(rel, 'b.md'),
+    'rename to': (rel) => renamed('a.md', rel),
     read: (rel) => read(root, rel),
   };
   const wrong: string[] = [];
@@ -281,19 +284,55 @@ test('create and rename refuse a name that is taken', async () => {
     await assert.rejects(create(root, 'a.md', dir));
     await assert.rejects(create(root, 'docs', dir));
   }
-  await assert.rejects(rename(root, 'docs/b.md', 'a.md'), { message: 'the name is taken' });
-  await assert.rejects(rename(root, 'a.md', 'docs'), { message: 'the name is taken' });
-  await assert.rejects(rename(root, 'none.md', 'x.md'));
+  await assert.rejects(renamed('docs/b.md', 'a.md'), { message: 'the name is taken' });
+  await assert.rejects(renamed('a.md', 'docs'), { message: 'the name is taken' });
+  await assert.rejects(renamed('none.md', 'x.md'));
   assert.equal(await get('a.md'), 'a');
-  await rename(root, 'a.md', 'docs/c.md');
+  await renamed('a.md', 'docs/c.md');
   assert.equal(await get('docs/c.md'), 'a');
-  await rename(root, 'docs', 'notes');
+  await renamed('docs', 'notes');
   assert.deepEqual((await fs.readdir(path.join(root, 'notes'))).sort(), ['b.md', 'c.md']);
+});
+
+test('rename asks before a file gets another ending', async () => {
+  await create(root, 'docs', true);
+  for (const name of ['a.md', 'b', 'c.json', '.bashrc']) await put(name, name);
+  const asked: string[][] = [];
+  const answering = (answer: boolean) => async (...names: string[]) => { asked.push(names); return answer; };
+  const pairs = [['a.md', 'run.sh'], ['a.md', 'package.json'], ['a.md', 'Makefile'], ['a.md', '.bashrc2'], ['b', 'b.md'], ['.bashrc', 'bashrc'], ['.bashrc', '.profile'], ['a.md', 'docs/a.sh']];
+  const before = await fs.readdir(root);
+  for (const [from, to] of pairs) assert.equal(await rename(root, from, to, answering(false)), false, to);
+  assert.deepEqual(asked.splice(0), pairs);
+  assert.deepEqual(await fs.readdir(root), before);
+  assert.equal(await rename(root, 'a.md', 'a.txt', answering(true)), true);
+  assert.equal(await get('a.txt'), 'a.md');
+  // Not when it cannot be done anyway; and a name that was taken while the person thought is not written over.
+  asked.length = 0;
+  await assert.rejects(rename(root, 'a.txt', 'c.json', answering(true)), { message: 'the name is taken' });
+  assert.deepEqual(asked, []);
+  await assert.rejects(rename(root, 'a.txt', 'late.sh', async () => { await put('late.sh', 'late'); return true; }), { message: 'the name is taken' });
+  assert.equal(await get('late.sh'), 'late');
+  // The same ending, and a folder, whatever its name.
+  assert.equal(await renamed('c.json', 'docs/d.JSON'), true);
+  assert.equal(await renamed('docs', 'docs.v2'), true);
+});
+
+test('read says of a note that it cannot be saved where it is', async (t) => {
+  await put('a.md', 'a');
+  await put('run.sh', 'x');
+  assert.deepEqual(await read(root, 'a.md'), { kind: 'text', text: 'a' });
+  assert.deepEqual(await read(root, 'run.sh'), { kind: 'text', text: 'x' });
+  if (process.getuid?.() !== 0) {
+    await fs.chmod(path.join(root, 'a.md'), 0o444);
+    assert.deepEqual(await read(root, 'a.md'), { kind: 'text', text: 'a', notSavable: true });
+    await fs.chmod(path.join(root, 'a.md'), 0o666);
+  }
+  if (await link(t, path.join(root, 'run.sh'), 'linked.md', 'file')) assert.deepEqual(await read(root, 'linked.md'), { kind: 'text', text: 'x', notSavable: true });
 });
 
 test('rename changes only the case', async () => {
   await put('readme.md', 'x');
-  await rename(root, 'readme.md', 'README.md');
+  await renamed('readme.md', 'README.md');
   assert.deepEqual(await fs.readdir(root), ['README.md']);
 });
 
@@ -334,7 +373,7 @@ test('a link with the name of a note is written through only to a text', async (
   for (const rel of ['sh.md', 'make.md', 'twice.md']) {
     await assert.rejects(write(root, rel, 'new'), { message: 'not a file to write' }, rel);
     await assert.rejects(writeBytes(root, rel, new Uint8Array()), { message: 'not a file to write' }, rel);
-    assert.deepEqual(await read(root, rel), { kind: 'text', text: 'old' });
+    assert.deepEqual(await read(root, rel), { kind: 'text', text: 'old', notSavable: true });
   }
   await write(root, 'note.md', 'new');
   await write(root, 'text.md', 'new');

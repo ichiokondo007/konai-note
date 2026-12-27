@@ -5,7 +5,7 @@ import { crepeLabels, type Key } from '../core/i18n.ts';
 import { basename, dirname, fileKind, isWithin } from '../core/paths.ts';
 import type { SaveState } from '../core/saving.ts';
 import { nextView } from '../core/view.ts';
-import { dropFiles, findIn, installDebug, pasteFile, typeAtEnd } from './debug.ts';
+import { dropFiles, findIn, installDebug, pasteFile, selectedIn, typeAtEnd } from './debug.ts';
 import { keepingFocus } from './keepFocus.ts';
 import { listenToKeys } from './keys.ts';
 import { createLanguage } from './language.ts';
@@ -28,7 +28,7 @@ const NOTHING: Shown = { file: null, kind: 'none', note: null };
 const STATE_TEXTS: Record<SaveState, Key> = { saved: 'saved', saving: 'saving', unsaved: 'unsaved', failed: 'saveFailed' };
 /** What it says when something about the note did not work. */
 const VIEW_MESSAGES: Key[] = ['viewFailed', 'sourceOnly', 'noSplit'];
-const NOTE_MESSAGES: Key[] = ['noteNotClosed', 'chooseAbove', 'answerFirst', 'textCopied', 'copyFailed', 'outsideFailed', ...VIEW_MESSAGES];
+const NOTE_MESSAGES: Key[] = ['notSavable', 'noteNotClosed', 'chooseAbove', 'answerFirst', 'textCopied', 'copyFailed', 'outsideFailed', ...VIEW_MESSAGES];
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: Node[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -190,21 +190,24 @@ export async function startShell(app: HTMLElement): Promise<void> {
     if (shown.file === path && document.activeElement === list) shown.note?.focus();
   }
 
-  /**
-   * Empties the right side. When the note there cannot be saved, it stays, with what was typed; the person is told
-   * why, and it is given.
-   */
-  async function close(): Promise<Key | null> {
+  /** Does what saves the open note. When it cannot be saved, the person is told why, and it is given. */
+  async function saving(work: 'flush' | 'close'): Promise<Key | null> {
     try {
-      await shown.note?.close();
+      await shown.note?.[work]();
+      return null;
     } catch (cause) {
       const bar = shown.note?.bar ?? null;
       const failure = bar === null ? 'noteNotClosed' : bar === 'failed' ? 'chooseAbove' : 'answerFirst';
       message.tell(failure, cause);
       return failure;
     }
-    empty();
-    return null;
+  }
+
+  /** Empties the right side. When the note there cannot be saved, it stays, with what was typed: see saving. */
+  async function close(): Promise<Key | null> {
+    const failure = await saving('close');
+    if (!failure) empty();
+    return failure;
   }
 
   function empty(): void {
@@ -312,7 +315,12 @@ export async function startShell(app: HTMLElement): Promise<void> {
     }
     const file = await api.read(path);
     if (file.kind === 'text') {
-      if (kind === 'markdown') return { kind, note: await openShownNote(host, path, file.text) };
+      if (kind === 'markdown') {
+        const note = await openShownNote(host, path, file.text);
+        // Now, not when something is typed.
+        if (file.notSavable) message.show('notSavable');
+        return { kind, note };
+      }
       host.append(textView(file.text));
       return { kind, note: null };
     }
@@ -394,7 +402,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
 
   // --- Changes from the list ---
   /** Does work in its turn. Gives why it was not done (`failure` when it rejects), or null. */
-  function change(failure: Key, work: () => Promise<Key | null>): Promise<Key | null> {
+  function change<T>(failure: Key, work: () => Promise<Key | null | T>): Promise<Key | null | T> {
     const from = tree;
     return enqueue(async () => {
       // The paths are of the folder that was open when it was asked for.
@@ -408,18 +416,25 @@ export async function startShell(app: HTMLElement): Promise<void> {
   }
 
   /**
-   * Moves or deletes path. What is open there is saved and closed before, so that nothing is written to the old
-   * place later, and opened again: where it is after the change (null: nowhere), or as it was when that failed.
+   * Moves or deletes path; false when work is (the person was asked, and said no). What is open there is saved before,
+   * and nothing can be typed in it until that is over: it stays as it is when nothing was done, and else is closed, with
+   * nothing left to write to the old place, and opened where it is now (movedTo; null: nowhere).
    */
-  async function changeEntry(path: string, work: () => Promise<void>, movedTo: string | null): Promise<Key | null> {
+  async function changeEntry(path: string, work: () => Promise<boolean>, movedTo: string | null): Promise<Key | null | false> {
     const file = shown.file !== null && isWithin(shown.file, path) ? shown.file : null;
-    const failure = file === null ? null : await close();
-    if (failure) return failure;
+    if (file !== null) {
+      const failure = await saving('flush');
+      if (failure) return failure;
+      content.inert = true;
+    }
     try {
-      await work();
-    } catch (cause) {
-      if (file !== null) await show(file, 'stays');
-      throw cause;
+      if (!await work()) return false;
+      if (file !== null) {
+        await shown.note?.discard();
+        empty();
+      }
+    } finally {
+      content.inert = false;
     }
     // It is not there any more.
     if (goOn?.path && isWithin(goOn.path, path)) goOn = null;
@@ -442,17 +457,15 @@ export async function startShell(app: HTMLElement): Promise<void> {
     });
   }
 
-  function rename(from: string, to: string): Promise<Key | null> {
+  function rename(from: string, to: string): Promise<Key | null | false> {
     return change('renameFailed', () => changeEntry(from, () => api.rename(from, to), to));
   }
 
-  /** After asking. There is no input to say a failure under, so the bar says it. */
+  /** There is no input to say a failure under, so the bar says it. */
   async function trash(path: string): Promise<Key | null> {
-    const failure = await change('trashFailed', async () => {
-      if (!await api.confirm(say('trashConfirm', { name: basename(path) }), say('trashOk'))) return null;
-      return changeEntry(path, () => api.trash(path), null);
-    });
-    if (failure) message.show(failure);
+    const failure = await change('trashFailed', () => changeEntry(path, () => api.trash(path), null));
+    if (!failure) return null;
+    message.show(failure);
     return failure;
   }
 
@@ -612,6 +625,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
       return findIn(app, query);
     },
     bar: () => shown.note?.bar ?? null,
+    selected: () => selectedIn(openedNote().pane),
     barAction: (which) => openedNote().answer(which),
     state: () => ({
       file: shown.file,

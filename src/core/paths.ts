@@ -26,6 +26,18 @@ export function isWithin(path: string, dir: string): boolean {
   return dir === '' || path === dir || path.startsWith(`${dir}/`);
 }
 
+/**
+ * Whether two names of files end alike, without case: by the ending the OS chooses what opens a file, or runs it. A name
+ * with a dot only at its start (`.bashrc`, `.md`) is one of its own, and is like no other.
+ */
+export function sameEnding(a: string, b: string): boolean {
+  const [endA, endB] = [a, b].map((name) => {
+    const dot = name.lastIndexOf('.');
+    return dot === 0 ? `whole ${name.toLowerCase()}` : dot < 0 ? '' : name.slice(dot).toLowerCase();
+  });
+  return endA === endB;
+}
+
 /** The name of a new note: `.md` is added unless it is that of one. `Mr.Smith` or `README.ja` has no extension. */
 export function noteName(name: string): string {
   return fileKind(name) === 'markdown' ? name : `${name}.md`;

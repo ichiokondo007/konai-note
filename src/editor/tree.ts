@@ -29,8 +29,9 @@ export interface TreeRequests extends OsRequests {
   /** Opens a note that was just made, ready to type in. */
   openNew(path: string): Promise<void>;
   create(path: string, dir: boolean): Promise<Key | null>;
-  rename(from: string, to: string): Promise<Key | null>;
-  /** Asks the person first, and tells them a failure. */
+  /** false when the person was asked, and said no. */
+  rename(from: string, to: string): Promise<Key | null | false>;
+  /** The person is asked, and told a failure. */
   trash(path: string): Promise<Key | null>;
   /** The list is shown anew. seesNote: there is a note in the folders that have been read; true as long as nothing is known. */
   listed(seesNote: boolean): void;
@@ -197,7 +198,7 @@ export function createTree(host: HTMLElement, say: (key: Key) => string, on: Tre
   }
 
   /** The input in place, for a name in dir. own is what has the name now, when there is something. */
-  function ask(place: HTMLElement, dir: string, action: Exclude<TreeAction, 'delete'>, own: Entry | null, submit: (path: string) => Promise<Key | null>): NameInput {
+  function ask(place: HTMLElement, dir: string, action: Exclude<TreeAction, 'delete'>, own: Entry | null, submit: (path: string) => Promise<Key | null | false>): NameInput {
     const nameOf = (typed: string): string => (action === 'newNote' ? noteName(typed) : typed);
     const value = own?.name ?? '';
     const dot = value.lastIndexOf('.');

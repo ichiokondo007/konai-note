@@ -35,6 +35,8 @@ export interface ShellDebug {
   find(query: string): Promise<number>;
   /** Which bar is over the open note. */
   bar(): Bar | null;
+  /** The selected text, as the editor of the open note knows it: it hears of a selection made in the page a moment later. */
+  selected(): string;
   /** What the bar's buttons do. */
   barAction(which: BarAction): Promise<void>;
   /** What is shown; tree is the paths of the visible rows of the list. */
@@ -100,6 +102,15 @@ export function typeAtEnd(pane: EditorPane | SourcePane, text: string): void {
   if (doc.lastChild?.type.name !== 'paragraph') view.dispatch(view.state.tr.insert(doc.content.size, schema.nodes.paragraph.create()));
   view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
   type(view, text);
+}
+
+export function selectedIn(pane: EditorPane | SourcePane): string {
+  if ('getText' in pane) {
+    const { state } = SourceView.findFromDOM(pane.root)!;
+    return state.sliceDoc(state.selection.main.from, state.selection.main.to);
+  }
+  const { doc, selection } = viewOf(pane).state;
+  return doc.textBetween(selection.from, selection.to, '\n');
 }
 
 /** What is typed in, and where its cursor is on the screen. */

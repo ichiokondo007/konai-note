@@ -11,8 +11,8 @@ export interface NameInputOptions {
   selected: number;
   /** Why this name will not do, or null. Shown while it is typed as well. */
   problem(name: string): string | null;
-  /** Makes it so. Gives why that failed, or null. */
-  submit(name: string): Promise<string | null>;
+  /** Makes it so. Gives why that failed, or null; false when the person was asked, and said no: the input stays. */
+  submit(name: string): Promise<string | null | false>;
   /** The input is gone, and place is as it was. focused: it had the focus until then. */
   closed(focused: boolean): void;
   /** After submit has worked and the input is gone. */
@@ -85,7 +85,7 @@ export function openNameInput(place: HTMLElement, options: NameInputOptions): Na
     element.readOnly = false;
     if (failure !== null) {
       element.focus();
-      return say(failure);
+      return say(failure || null);
     }
     close();
     await options.done(name);

@@ -1,5 +1,5 @@
 // The main process: the window, and what the page may ask for (window.konaiNote, see core/api.ts).
-import { app, BrowserWindow, clipboard, dialog, Menu, nativeTheme, net, protocol, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, Menu, nativeTheme, net, protocol, session, shell } from 'electron';
 import type { MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
 import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -19,7 +19,7 @@ import { createGuard, sameAddress } from './network.ts';
 import { limitPermissions } from './permissions.ts';
 import * as projectFs from './projectFs.ts';
 import { isSandboxed } from './protection.ts';
-import { keepQuiet } from './quiet.ts';
+import { cutOff, keepQuiet } from './quiet.ts';
 import { openSettings, type SettingsFile } from './settingsFile.ts';
 import { showTextMenu } from './textMenu.ts';
 import { watch } from './watch.ts';
@@ -220,8 +220,14 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'on
   writableDir: async (dir) => writableDir(openRoot(), str(dir)),
   copyText: async (text) => clipboard.writeText(str(text)),
   create: async (rel, dir) => projectFs.create(openRoot(), str(rel), bool(dir)),
-  rename: async (from, to) => projectFs.rename(openRoot(), str(from), str(to)),
-  trash: async (rel) => shell.trashItem(await projectFs.changeablePath(openRoot(), str(rel))),
+  // Both questions are asked here, whatever the page has asked before: no call of it does this without the person.
+  rename: async (from, to) => projectFs.rename(openRoot(), str(from), str(to), (a, b) => confirm(say('renameConfirm', { from: a, to: b }), say('renameOk'))),
+  trash: async (rel) => {
+    const file = await projectFs.changeablePath(openRoot(), str(rel));
+    if (!await confirm(say('trashConfirm', { name: path.basename(file) }), say('trashOk'))) return false;
+    await shell.trashItem(file);
+    return true;
+  },
   confirm: async (message, okLabel) => confirm(str(message), str(okLabel)),
   openWithOs: async (rel) => {
     // openPath does not reject: it gives the reason, or '' when it worked.
@@ -408,7 +414,7 @@ function createWindow(): void {
   saveBeforeClosing(win);
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   protocol.handle('konai-asset', asset);
   settings = openSettings(path.join(app.getPath('userData'), 'settings.json'), { ...DEFAULTS, lang: langOf(app.getLocale()) });
   const { lang, theme, lastRoot } = settings.now;
@@ -418,6 +424,7 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(buildMenu(lang));
   if (launchArgs().length === 0 && lastRoot !== null && statKind(lastRoot) === 'dir') current = { root: lastRoot, file: null };
   openedFolder();
+  await cutOff(session.defaultSession);
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
