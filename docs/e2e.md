@@ -16,8 +16,8 @@
 
 ### 用意
 
-GitHub の Actions で `ci` の実行を開き、Artifacts の `konai-note-Windows` か `konai-note-Linux` をダウンロードして展開する（14 日で消える）。
-`main` か `feat/…` のブランチに push すると作られる。入れ方は `README.md`。
+GitHub の Actions で `ci` の実行を開き、Artifacts の `konai-note-Windows-installer`、`konai-note-Windows-portable`、`konai-note-Linux` のどれかをダウンロードして展開する（14 日で消える）。
+PR と `main` で作られる。入れ方は `README.md`。
 
 - `konai-note Setup <版>.exe`：インストーラー。すぐに開く。ふだん使うなら、こちら。
 - `konai-note <版>.exe`：持ち運び版（portable）。インストールは要らない。起動のたびに自分を展開するので、**ウィンドウが出るまで、毎回 10 秒ほどかかる**（CI の Windows で測った値。実機では測っていない）。インストールした版は、かからない。
@@ -121,7 +121,8 @@ GitHub の Actions で `ci` の実行を開き、Artifacts の `konai-note-Windo
 
 ## 自動のテストが見ていること
 
-CI が、push のたびに Ubuntu と Windows で回す。手元では `npm test`、`npm run smoke`、`npm run dist` のあとの `npm run check-package`。
+CI が、PR に push するたびと、`main` に入ったあとに、Ubuntu と Windows で回す。PR の無いブランチは、Actions の［Run workflow］で回す。手元では `npm test`、`npm run smoke`、`npm run dist` のあとの `npm run check-package`。
+smoke は、`KONAI_NOTE_STEPS=images` で 1 つの段だけ、`KONAI_NOTE_STEPS=-images,save` でそのほか全部を動かせる。
 
 - **書く、保存する**：配る形のアプリそのもの（展開したもの、AppImage、portable、インストールしたもの）で、段落、リスト、表、ソース表示、［並べる］に、
   日本語を変換しながら書く。触っていない所が 1 バイトも変わらないこと、変換の途中では保存しないこと、書いてすぐ閉じても残ること、開き直すと出ること、ほかのプログラムが書き換えると出ることまで。

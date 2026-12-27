@@ -1,13 +1,15 @@
-# Checks konai-note on Linux and Windows: the types, the unit tests (core, and the file operations in a temporary
-# folder), the build, and the smoke test (the round trip of Markdown, and the window) in the real app, headless. Then
-# it makes the packages (the AppImage; the installer and the portable app for Windows), starts what is in them,
-# installs and uninstalls on Windows, and keeps them with the run as artifacts for two weeks. Nothing is signed or
-# released. The commit that the app says in its menu (ヘルプ > konai-note について) comes from GITHUB_SHA: see
-# scripts/bundles.mjs. The actions are pinned by commit, as a tag can be moved: a new version is a new SHA here.
+# Checks konai-note on Linux and Windows, in parts that run at the same time: the types and the unit tests (core, and the
+# file operations in a temporary folder); the smoke test (the round trip of Markdown, and the window) in the real app,
+# headless; and the packages (the AppImage; the installer and the portable app for Windows). A package is made, started,
+# on Windows installed and uninstalled as well, and kept with the run as an artifact for two weeks, all in one job: what
+# people download is the file that was checked. Nothing is signed or released.
+# It runs once for a commit: for a pull request, on what main will be with it; for main, after the merge. A branch without
+# a pull request is checked by hand (Run workflow). The actions are pinned by commit, as a tag can be moved: a new
+# version is a new SHA here.
 name: ci
 on:
   push:
-    branches: [main, 'feat/**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -15,15 +17,29 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+env:
+  # What the app says in its menu (ヘルプ > konai-note について): scripts/bundles.mjs. The commit of the branch, not the
+  # one that GitHub makes of it and main for a pull request: no one can look that up later.
+  KONAI_NOTE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
-  check:
-    name: ${{ matrix.os }}
+  smoke:
+    name: ${{ matrix.os }}, ${{ matrix.part }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        # About as long as each other. The rest is all that the others do not name: a new step is in it by itself.
+        part: [images, save and settings, the rest]
+        include:
+          - part: images
+            steps: images
+          - part: save and settings
+            steps: save,settings
+          - part: the rest
+            steps: -images,save,settings
+            units: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -35,44 +51,94 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: types and unit tests
+        if: matrix.units
         run: npm test
-      - name: build
-        if: ${{ !cancelled() }}
-        run: npm run build
       - name: smoke test (the real app, headless)
         if: ${{ !cancelled() && runner.os == 'Linux' }}
+        env:
+          KONAI_NOTE_STEPS: ${{ matrix.steps }}
         run: xvfb-run -a npm run smoke
       - name: smoke test (the real app)
         if: ${{ !cancelled() && runner.os != 'Linux' }}
+        env:
+          KONAI_NOTE_STEPS: ${{ matrix.steps }}
         run: npm run smoke
-      - name: package
-        id: package
-        if: ${{ !cancelled() }}
-        run: npm run dist
-      # What is in it, that it opens a folder and a file named on the command line, and that what is written in a note is
-      # there after another start; on Windows, the portable app as well.
+
+  # What is in it, that it opens a folder and a file named on the command line, and that what is written in a note is there
+  # after another start.
+  appimage:
+    name: ubuntu-latest, AppImage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Ubuntu 24.04 does not let Electron's sandbox start without this.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: npm run dist
       - name: the packaged app
-        id: packaged
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: npm run check-package
       # The file that people download. Unpacked by itself instead of mounted: that needs no FUSE.
       - name: the AppImage itself
-        id: appimage
-        if: ${{ !cancelled() && runner.os == 'Linux' && steps.package.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
         run: npm run check-package -- dist/*.AppImage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: konai-note-Linux
+          path: dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
+
+  installer:
+    name: windows-latest, installer
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run dist -- --win nsis
+      - name: the packaged app
+        run: npm run check-package
       # It installs and uninstalls for real, and changes the PATH of the runner's user on the way.
       - name: the installer and the PATH
-        id: installer
-        if: ${{ !cancelled() && runner.os == 'Windows' && steps.package.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         run: npm run check-installer
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && steps.packaged.outcome == 'success' && steps.appimage.outcome != 'failure' && steps.installer.outcome != 'failure' }}
         with:
-          name: konai-note-${{ runner.os }}
-          path: |
-            dist/*.AppImage
-            dist/*.exe
+          name: konai-note-Windows-installer
+          path: dist/*.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  portable:
+    name: windows-latest, portable
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run dist -- --win portable
+      - name: the portable app itself
+        shell: bash
+        run: npm run check-package -- dist/*.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: konai-note-Windows-portable
+          path: dist/*.exe
           if-no-files-found: error
           retention-days: 14

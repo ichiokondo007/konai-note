@@ -1,7 +1,7 @@
 // Checks the package that `npm run dist` made for this OS in dist/: what is in it, and that it opens what it is
 // given on the command line, a folder and a file, from where the command was typed. The app runs headless, with a
 // throwaway profile; what it shows is looked at from outside (outside.mjs). Then it writes in a note there (writing.mjs).
-// `npm run check-package -- <program>` starts another build of it (the AppImage).
+// `npm run check-package -- <program>` starts the file that people download instead: the AppImage, or the portable app.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,8 +18,8 @@ const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const unpacked = join(dist, windows ? 'win-unpacked' : 'linux-unpacked');
 const given = process.argv[2] && resolve(process.argv[2]);
-/** What people get. */
-const ARTIFACTS = windows ? [`konai-note Setup ${version}.exe`, `konai-note ${version}.exe`] : [`konai-note-${version}.AppImage`];
+/** What people get. On Windows the two are made and checked one by one. */
+const ARTIFACT = !windows ? `konai-note-${version}.AppImage` : given ? `konai-note ${version}.exe` : `konai-note Setup ${version}.exe`;
 const TIMEOUT_MS = 60000;
 /** It unpacks itself first. */
 const PORTABLE_MS = 180000;
@@ -31,10 +31,9 @@ const check = (name, ok, reason) => {
 };
 
 const megabytes = (file) => `${(statSync(file).size / 1024 / 1024).toFixed(1)} MB`;
-for (const name of ARTIFACTS) {
-  const there = existsSync(join(dist, name));
-  check(`made: ${name}${there ? ` (${megabytes(join(dist, name))})` : ''}`, there, 'not in dist/: run npm run dist');
-}
+const made = existsSync(join(dist, ARTIFACT));
+check(`made: ${ARTIFACT}${made ? ` (${megabytes(join(dist, ARTIFACT))})` : ''}`, made, 'not in dist/: run npm run dist');
+if (given) check(`given: ${given}`, given === join(dist, ARTIFACT), `expected ${join(dist, ARTIFACT)}`);
 
 const asar = join(unpacked, 'resources', 'app.asar');
 // Its paths have the OS's separators, one of them in front.
@@ -65,8 +64,8 @@ const fuses = Object.fromEntries(Object.entries(states).map(([at, state]) => [Fu
 check('the fuses', JSON.stringify(fuses) === JSON.stringify(FUSES), `${JSON.stringify(fuses)}, expected ${JSON.stringify(FUSES)}`);
 
 const temp = mkdtempSync(join(tmpdir(), 'konai-note-package-'));
-const program = given ? join(temp, 'bin', 'konai-note') : join(unpacked, windows ? 'konai-note.exe' : 'konai-note');
-if (given) {
+const program = given && !windows ? join(temp, 'bin', 'konai-note') : join(unpacked, windows ? 'konai-note.exe' : 'konai-note');
+if (given && !windows) {
   // As the README says to install the AppImage.
   mkdirSync(dirname(program));
   symlinkSync(given, program);
@@ -74,7 +73,7 @@ if (given) {
 
 if (!windows) {
   // Neither what a desktop starts nor the launcher in the AppImage may leave the sandbox out for no reason.
-  const appImage = join(dist, ARTIFACTS[0]);
+  const appImage = join(dist, ARTIFACT);
   const extracted = (name) => {
     spawnSync(appImage, ['--appimage-extract', name], { cwd: temp });
     const file = join(temp, 'squashfs-root', name);
@@ -124,39 +123,38 @@ try {
     mkdirSync(dirname(join(project, file)), { recursive: true });
     writeFileSync(join(project, file), text);
   }
-  const root = realpathSync.native(project);
-  const typed = [['folder', '.', null, null], ['file', 'docs/x.md', 'docs/x.md', 'note']];
-  // Windows takes any case. The names are those on the disk all the same.
-  if (windows) typed.push(['capitals', 'DOCS\\X.MD', 'docs/x.md', 'note']);
-  for (const [name, arg, file, content] of typed) {
-    const { shown, opened, status, why, reported, profiled, asked } = await start(name, project, arg, ({ tree, ...now }) => tree.includes('a.md') && now.content === content);
-    console.log(`  ${JSON.stringify({ ...shown, opened })}`);
-    check(`konai-note ${arg}: starts, shows the list, and ends`, shown !== null && status === 0, why);
-    check(`konai-note ${arg}: opens it from where it was typed`, opened.root && realpathSync.native(opened.root) === root && opened.file === file && shown?.file === file, JSON.stringify({ opened, shown }));
-    check(`konai-note ${arg}: takes no word from a test`, !reported, 'KONAI_NOTE_REPORT was written');
-    check(`konai-note ${arg}: runs in the sandbox`, opened.sandboxed === true, 'it was started with --no-sandbox');
-    check(`konai-note ${arg}: keeps to its own profile`, profiled, 'no settings in the profile it was given');
-    // With the real network, and pictures and links to the web in the note: nothing is asked for by itself.
-    check(`konai-note ${arg}: asks no one on the network for anything`, asked.length === 0, asked.join(', '));
-  }
-  if (given) {
-    // A PC where a program may not make a user namespace, as Ubuntu 24.04 is at first: the launcher asks this command.
-    const none = join(temp, 'no-namespace');
-    mkdirSync(none);
-    writeFileSync(join(none, 'unshare'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-    const { shown, opened, status, why } = await start('unprotected', project, 'docs/x.md', ({ content, unprotected }) => content === 'note' && unprotected, { env: { PATH: `${none}:${process.env.PATH}` } });
-    check('without user namespaces it opens all the same, and says that it runs without the sandbox', shown !== null && status === 0 && opened.sandboxed === false, `${JSON.stringify({ shown, opened })} ${why}`);
-  }
-  const dir = join(temp, 'writing');
-  await checkWriting({ check, dir, start: (file) => startOutside(program, [file], { cwd: dir, profile: join(temp, 'profile-writing'), ms: TIMEOUT_MS }) });
-
-  // The portable app itself, which unpacks itself at each start, and does not know where the command was typed.
-  if (windows) {
-    const portable = join(dist, ARTIFACTS[1]);
-    const { shown, opened, status, why } = await start('portable', project, '.', ({ tree, content }) => tree.length === 0 && content === null, { exe: portable, ms: PORTABLE_MS });
+  if (windows && given) {
+    // It unpacks itself at each start, and does not know where the command was typed.
+    const { shown, opened, status, why } = await start('portable', project, '.', ({ tree, content }) => tree.length === 0 && content === null, { exe: given, ms: PORTABLE_MS });
     check('the portable app . : opens no folder, and says that it needs the whole path', shown !== null && status === 0 && opened.root === null && opened.fullPathNeeded === true, `${JSON.stringify(opened)} ${why}`);
     const own = join(temp, 'writing-portable');
-    await checkWriting({ check: (name, ...rest) => check(`the portable app, ${name}`, ...rest), dir: own, start: (file) => startOutside(portable, [join(own, file)], { cwd: temp, profile: join(temp, 'profile-portable'), ms: PORTABLE_MS }) });
+    await checkWriting({ check: (name, ...rest) => check(`the portable app, ${name}`, ...rest), dir: own, start: (file) => startOutside(given, [join(own, file)], { cwd: temp, profile: join(temp, 'profile-portable'), ms: PORTABLE_MS }) });
+  } else {
+    const root = realpathSync.native(project);
+    const typed = [['folder', '.', null, null], ['file', 'docs/x.md', 'docs/x.md', 'note']];
+    // Windows takes any case. The names are those on the disk all the same.
+    if (windows) typed.push(['capitals', 'DOCS\\X.MD', 'docs/x.md', 'note']);
+    for (const [name, arg, file, content] of typed) {
+      const { shown, opened, status, why, reported, profiled, asked } = await start(name, project, arg, ({ tree, ...now }) => tree.includes('a.md') && now.content === content);
+      console.log(`  ${JSON.stringify({ ...shown, opened })}`);
+      check(`konai-note ${arg}: starts, shows the list, and ends`, shown !== null && status === 0, why);
+      check(`konai-note ${arg}: opens it from where it was typed`, opened.root && realpathSync.native(opened.root) === root && opened.file === file && shown?.file === file, JSON.stringify({ opened, shown }));
+      check(`konai-note ${arg}: takes no word from a test`, !reported, 'KONAI_NOTE_REPORT was written');
+      check(`konai-note ${arg}: runs in the sandbox`, opened.sandboxed === true, 'it was started with --no-sandbox');
+      check(`konai-note ${arg}: keeps to its own profile`, profiled, 'no settings in the profile it was given');
+      // With the real network, and pictures and links to the web in the note: nothing is asked for by itself.
+      check(`konai-note ${arg}: asks no one on the network for anything`, asked.length === 0, asked.join(', '));
+    }
+    if (given) {
+      // A PC where a program may not make a user namespace, as Ubuntu 24.04 is at first: the launcher asks this command.
+      const none = join(temp, 'no-namespace');
+      mkdirSync(none);
+      writeFileSync(join(none, 'unshare'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+      const { shown, opened, status, why } = await start('unprotected', project, 'docs/x.md', ({ content, unprotected }) => content === 'note' && unprotected, { env: { PATH: `${none}:${process.env.PATH}` } });
+      check('without user namespaces it opens all the same, and says that it runs without the sandbox', shown !== null && status === 0 && opened.sandboxed === false, `${JSON.stringify({ shown, opened })} ${why}`);
+    }
+    const dir = join(temp, 'writing');
+    await checkWriting({ check, dir, start: (file) => startOutside(program, [file], { cwd: dir, profile: join(temp, 'profile-writing'), ms: TIMEOUT_MS }) });
   }
 } finally {
   // The app may still be letting go of its files.
