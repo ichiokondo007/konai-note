@@ -6,31 +6,33 @@
 
 **Architecture:** 図の正本は `asset/konai/名前.konai`、ノートに出る絵は `asset/名前.png`。main が konai-draw を探し、起動し、絵を作らせる。note が作る PNG には「どの図から作ったか」の印（図の中身のハッシュ）を入れ、作り直すかどうかは、その印と今の図を比べる純粋な関数 1 つが決める。画面は「開いて」「作り直して」と頼むだけで、プログラムの場所にも `.konai` の書き込みにも触れない。
 
-**Tech Stack:** フェーズ 1 と同じ。依存は増やさない。相手は konai-draw（いま 0.9.3。A の変更を入れた版が要る）。
+**Tech Stack:** フェーズ 1 と同じ。依存は増やさない。相手は konai-draw（いま 0.9.5。Task 5 からは、A の入った版が要る）。
 
 **Spec:** `docs/superpowers/specs/2026-12-26-konai-note-design.md`（4.2、4.3、6.2、6.3 のフェーズ 2、8.2）
 
 ## 決めたこと（2026-12-28、PM）
 
-どれも「おすすめ」のとおりに決まった。
+2 と 3 は「おすすめ」のとおりに決まった。
 
-1. **2 つ目の図を開いたとき、konai-draw はどう開くか。** おすすめ：今のウィンドウで開く（保存していない変更があれば聞く）。konai-draw はウィンドウも自動保存も 1 つの作りなので、いちばん小さい変更で済む。新しいウィンドウで開く形は、自動保存とメニューの作り直しになる。
+1. **2 つ目の図を開いたとき、どのウィンドウで開くか。** konai-draw に任せる。note は、どちらの形でも働くように作る。
 2. **一覧でフォルダを押したとき。** 設計書は「画像の入ったフォルダを選ぶと、右にサムネイル」。そのまま作ると、`docs/` を開きたいだけのときも、ノートがサムネイルに替わる。おすすめ：開閉の印（▸）を押したときは開閉だけ。名前を押したときは、開閉に加えて、画像があればサムネイル。
 3. **絵の大きさ。** konai-draw の既定（2 倍、長い辺 8000px まで）だと、試した図で 3.3 MB だった。PNG は Git に入れるので、おすすめは長い辺 2000px まで。同じ図は 2400px で 1.8 MB、1600px で 1.1 MB だった。
 
-## 確かめた事実（2026-12-28、konai-draw 0.9.3 のコードと、Linux の `dist/linux-unpacked` での実行）
+## 確かめた事実（2026-12-28）
 
-- `konai-draw --konai-render <入力> <出力>` は 0.3〜0.9 秒で終わり、ウィンドウを出さない。同じ図からは、同じバイト列ができる。失敗は終了コード 1 と、stderr の `konai-draw render: …`。`--konai-profile` を渡さないと、終わったあとも一時フォルダが残る。
+0.9.3 はコードと、Linux の `dist/linux-unpacked` での実行。0.9.5 はコードだけで、下のうち描き出し（`--konai-render`）は変わっていない。
+
+- `konai-draw --konai-render <入力> <出力>` は 0.3〜0.9 秒で終わり、ウィンドウを出さない。同じ版の同じ形からは、同じバイト列ができる（0.9.3 の AppImage と展開したものでは違った）。失敗は終了コード 1 と、stderr の `konai-draw render: …`。`--konai-profile` を渡さないと、終わったあとも一時フォルダが残る。
 - 空の図と、壊れた図は、同じ失敗になる（`the file is not a drawing, or it is empty`）。見分けるのは note 側でする。
 - `.konai` を引数で渡しても、今は開かない。知らない引数でも、ふつうにウィンドウが開く。ただし `--konai-render` に付けた知らない語は、ウィンドウを出さずに終了コード 1 になる。これを版の見分けに使う（A1）。
-- 二重起動の扱いは無い。2 つ動かすと、同じ `autosave.konai` に両方が書く。
-- 自動保存には、どのファイルの図か、保存済みかが入っていない。起動すると、中身があればいつも「保存していない」として戻る。ウィンドウを閉じるときは、聞かずに自動保存だけをする。
+- 2 つ目の起動は断られない。0.9.5 は、これを方針にしている（`src/main/instance.ts`）。
+- 0.9.5 は、自動保存の図の元のファイル、最後に揃っていたときの版（ハッシュ）、保存していない変更があるかを覚えている（`src/main/reopen.ts`）。0.9.3 は、どれも覚えていない。
 - `.konai` には、拡大率とスクロールの位置（`appState.zoom`、`scrollX`、`scrollY`）も入る。
 - 開いた図のファイルが外で変わると、konai-draw は取り込む（ライブ同期）。人の変更がファイルに書かれるのは、Ctrl+S か、つながったあとの自動保存のとき。ノートの絵が変わるのもそのとき。
 - 空の図：`{ "type": "konai-draw", "version": 2, "elements": [], "appState": { "viewBackgroundColor": "#ffffff", "zoom": 1, "scrollX": 0, "scrollY": 0 }, "files": {} }`。
 - konai-draw のリポジトリは公開されている。note の CI から取って、本物で確かめられる。
 
-Windows と AppImage での振る舞いは、コードを読んだだけで、動かしていない。Task 2 と 9 で確かめる。
+Windows でも、0.9.3 と 0.9.5 を CI で動かした（実行 52152643740）。インストール版と同じ形は、上のとおりに答え、絵は 0.6〜1.1 秒。**持ち運び版は、起動のたびに自分を展開するので毎回 9〜12 秒かかり、stderr が届かない**（終了コードは届く）。
 
 ## Global Constraints
 
@@ -55,42 +57,12 @@ Windows と AppImage での振る舞いは、コードを読んだだけで、�
 
 ## A. konai-draw 側に要る変更（konai-draw のリポジトリで、別に進める）
 
-**この計画では konai-draw を変えない。** 下は、note が頼りにする約束。konai-draw の進め方（設計 → 計画 → 実装 → 版を上げる）で作り、**B の Task 5 より先に main に入れる**。B の Task 1〜4 は、今の 0.9.3 のままで作れる。
+**この計画では konai-draw を変えない。** 下は、note が頼りにする約束。結果だけを書く。どう作るか、どのウィンドウで開くかは、konai-draw の設計で決める。**B の Task 5 より先に、konai-draw の main に入っていること。** B の Task 1〜4、7、8 は、今の版のままで作れる。
 
-### A1. 自分のことを答える
-
-`konai-draw --konai-render --konai-about <out.json>` で、`{ "name": "konai-draw", "version": "<版>", "opens": true }` を書き、終了コード 0 で終わる。ウィンドウを出さず、`userData` に触れない。
-
-- `opens` は「A2 と A3 ができる」という意味。note は版の数字を比べず、これだけを見る。
-- 0.9.3 は、`out.json` を書かず、終了コード 1 と、stderr の `konai-draw render:` になる（確かめた）。note はこれを「古い konai-draw」と読む。
-- 確かめ方：JSON の中身と終了コード、ウィンドウが出ないこと。
-
-### A2. ファイルを指定して起動する
-
-`konai-draw <path.konai>` で、その図を開いて起動する。［開く］で選んだときと同じ扱い（`approvedPaths` に入れる、ライブ同期を始める、同じフォルダの設定を読む）。対象は、フラグでない最初の引数で、`.konai` と `.json`。相対パスは、打ったフォルダから。
-
-**前回の描きかけを失わないこと。** 今の自動保存は、どのファイルの図か、保存済みかを覚えていないので、そのままだと起動のたびに聞くことになり、［保存しない］で本当の描きかけを捨てかねない。自動保存に、図のファイルのパス、保存していない変更があるか、**最後にファイルと揃っていたときの図**（ライブ同期の `live.base` と `baseLook` の元。今はメモリにしか無い）を一緒に残し、次のようにする。最後のものが無いと、外での変更と突き合わせるときに、どちらの変更かが分からず、片方が消える。
-
-| 自動保存に残っているもの | `konai-draw X.konai` |
-|---|---|
-| 保存済み、または中身が無い | 聞かずに X を開く |
-| X の、保存していない変更 | X を開き、その変更を戻す（未保存のまま。上書きしない）。X が外でも変わっていたら、ライブ同期と同じ突き合わせをする |
-| 別の図の、保存していない変更 | その図を出したうえで、［保存する／保存しない／キャンセル］を聞く。保存先は、その図の元のファイル。キャンセルなら X を開かず、自動保存もそのまま |
-| 古い版が残したもの（パスが無い） | 別の図の、保存していない変更と同じ。保存先は聞く |
-
-- 引数なしで起動して自動保存を戻すときも、パスと上の 2 つを戻す。戻さないと、次の自動保存で、描きかけと元のファイルのつながりが切れる。
-- 無いファイル、図でないファイル：今と同じ知らせを出し、ふつうに起動する。
-- 確かめ方：上の 4 行。2 行目は、閉じている間に X が外で変わったときに、両方の変更が残ること。引数なしの起動を挟んでも同じこと。無いファイルで落ちないこと。
-
-### A3. 既に動いているときに、別のファイルを指定された
-
-- `.konai` を渡されて起動し、既に konai-draw が動いていたら、動いているほうが今のウィンドウで開いて前に出る。渡したほうはすぐ終了コード 0 で終わる（`requestSingleInstanceLock` と `second-instance`）。**パスは絶対パスにして `additionalData` で渡す**（`second-instance` の `argv` は、並びが変わることがある）。
-- 同じ図なら、開き直さずに前に出るだけ（描きかけが消えない）。違う図なら、保存していない変更を聞いてから開く。
-- 動いているほうが、ドラッグの途中、文字を打っている途中、問いを出している途中なら、それが終わってから開く。続けて何度も来たら、最後のものだけ。黙って捨てない。
-- 引数なしの起動は、今のまま（ロックを取れなくても起動する。その窓は、あとから来たファイルを受け取らない）。`--mcp` と `--konai-render` は、ロックに関わらない。
-- 確かめ方：同じ図で描きかけが残る／違う図で聞く／ドラッグ中と問いの途中に来たもの／MCP と描き出しが、アプリが動いていても動く。
-
----
+- **A1. 自分のことを答える。** `konai-draw --konai-render --konai-about <out.json>` は、ウィンドウを出さずに `{ "name": "konai-draw", "version": "<版>", "opens": true }` を書き、終了コード 0 で終わる。`opens` は「A2〜A4 ができる」という意味。note は版の数字を比べず、これだけを見る。今の版は、`out.json` を書かず、終了コード 1 になる（0.9.3 で確かめた）。note はこれを「古い konai-draw」と読む。
+- **A2. 図を開く。** `konai-draw <図のパス>` で、その図のウィンドウが開いて前に出る。その図が既に開いていれば、描きかけのまま前に出る。
+- **A3. 描きかけを、聞かずに失わない。** 別の図の描きかけがあるときも、アプリが閉じている間に図のファイルが外で変わったときも。
+- **A4. 描き出しは、アプリが動いていても動く。**
 
 ## File Structure（konai-note）
 
@@ -200,17 +172,25 @@ test('when a picture is made', () => {
 
 ```ts
 export interface Program { command: string; args: string[]; env?: Record<string, string> }
-/** old：konai-draw だが、A1 に答えない。noAnswer：時間のうちに終わらない。 */
-export type Found = { kind: 'ready' | 'old' | 'noAnswer'; program: Program } | { kind: 'none' };
+/**
+ * old：konai-draw だが、A1 に答えない。noAnswer：時間のうちに終わらない。slow：答えるのに 5 秒より長くかかった（持ち運び版）。
+ * installer：インストーラー（look だけ）。stopped：signal で待つのをやめた。
+ */
+export type Found = { kind: 'ready' | 'old' | 'noAnswer'; program: Program; slow: boolean } | { kind: 'none' | 'installer' | 'stopped' };
 export interface KonaiDraw {
-  /** ready を覚える。起動に失敗したら忘れる。old は、ファイルが同じ間だけ。使う前に毎回、開いたフォルダの中でないことを見る。 */
-  find(): Promise<Found>;
-  /** このファイルは konai-draw か（人が選んだとき）。none：違う。 */
-  look(file: string): Promise<Found>;
+  /**
+   * どの答えも、ファイルの更新日時と大きさが同じ間は覚える。again（［もう一度］）なら聞き直す。起動に失敗したら忘れる。
+   * 使う前に毎回、開いたフォルダの中でないことを見る。
+   */
+  find(o?: { again: boolean }): Promise<Found>;
+  /** このファイルは konai-draw か（人が選んだとき）。いつも聞き直す。none：違う。 */
+  look(file: string, signal?: AbortSignal): Promise<Found>;
   /** 図をウィンドウで開く。起動を待つだけで、終わりは待たない。 */
-  open(file: string): Promise<'opened' | 'none' | 'old' | 'noAnswer' | 'failed'>;
+  open(file: string, signal?: AbortSignal): Promise<'opened' | 'none' | 'old' | 'noAnswer' | 'failed' | 'stopped'>;
   /** PNG の中身。古い版でもできる。signal で止まる。 */
   render(file: string, signal: AbortSignal): Promise<Uint8Array | 'none' | 'failed'>;
+  /** 動いているものを止め、その一時フォルダが消えるまで待つ。このあとは何も起動しない。note が終わるときに呼ぶ。 */
+  end(): Promise<void>;
 }
 export function createKonaiDraw(o: { places(): string[]; root(): string | null; fixed?: Program; aboutMs?: number; renderMs?: number }): KonaiDraw;
 // drawingFiles.ts。rel は `/` 区切りの相対パス
@@ -220,19 +200,20 @@ export function makeDrawing(root: string, name: string): Promise<NewDrawing>;
 export function putPicture(root: string, picture: string, png: Uint8Array): Promise<'written' | 'same'>;
 ```
 
-- **konai-draw かどうか**：A1 に答えれば `ready`。答えずに終わり、stderr に `konai-draw render:` があれば `old`。Windows では、書いた直後に終わるアプリの stderr が届かないことがありうるので、`konai-draw.exe` という名前のファイルが終了コード 1 で終わったときも `old`。どれでもなければ konai-draw ではない。`aboutMs`（10 秒）で終わらなければ `noAnswer`。
-- 候補が複数あるときは、最初の `ready`、無ければ最初の `old`、無ければ最初の `noAnswer`。聞くときも、下の絵と同じく、自分の一時フォルダを `--konai-profile` で渡して消す（0.9.3 は、渡さないとフォルダを残す）。`old` の答えは、そのファイルの更新日時と大きさが同じ間だけ覚える（絵を作るたびに聞き直さない）。
-- 絵は `['--ozone-platform=headless', '--konai-render', 図, 出力, '--konai-max=2000', '--konai-profile=<自分の一時フォルダ>/profile']`。出力も同じ一時フォルダ。終わったら、成功でも失敗でも消す。30 秒で止める。できた絵の長い辺は 2001px になることがあるので、2000 以下を確かめるテストは書かない。
+- **konai-draw かどうか**：A1 に答えれば `ready`。答えずに終わり、stderr に `konai-draw render:` があれば `old`。Windows の持ち運び版は stderr が届かないので、名前が `konai-draw` で始まる `.exe` が終了コード 1 で終わったときも `old`。どれでもなければ konai-draw ではない。`aboutMs`（30 秒）で終わらなければ `noAnswer`。
+- 候補が複数あるときは、最初の `ready`、無ければ最初の `old`、無ければ最初の `noAnswer`。聞くときも、下の絵と同じく、自分の一時フォルダを `--konai-profile` で渡して消す（渡さないと、フォルダが残る）。答えは、返事が無かったことも含めて、そのファイルの更新日時と大きさが同じ間は覚える。絵を作るたびに聞き直さない。
+- **インストーラーは起動しない。** 名前に `setup` を含むファイル（大文字小文字は問わない。リンクの先の名前も見る）は、`look` なら `installer`、`find` では飛ばす。
+- 絵は `['--ozone-platform=headless', '--konai-render', 図, 出力, '--konai-max=2000', '--konai-profile=<自分の一時フォルダ>/profile']`。出力も同じ一時フォルダ。終わったら、成功でも失敗でも消す。60 秒で止める。できた絵の長い辺は 2001px になることがあるので、2000 以下を確かめるテストは書かない。
 - 止めるときは、起動したもの全部を止める（`scripts/outside.mjs` と同じ：Linux は自分のグループ、Windows は `taskkill /T /F`）。AppImage は子を残すため。
 - `cwd` は、人のホーム。プロジェクトのフォルダにすると、draw が動いている間、Windows でフォルダを動かせなくなる。
 - 渡す環境から、自分のものを抜く：`ELECTRON_RUN_AS_NODE`、`APPIMAGE`、`APPDIR`、`OWD`、`ARGV0`、`PORTABLE_EXECUTABLE_*`。`LD_LIBRARY_PATH`、`PATH`、`XDG_DATA_DIRS`、`GSETTINGS_SCHEMA_DIR` からは、`APPDIR` の中の項目だけを抜く（空になったら変数ごと）。
 - `open` は `detached`、`stdio: 'ignore'`、`unref`。note を閉じても、draw は残る。
 - `makeDrawing`：`asset/konai/` と `asset/` を、大文字小文字を分けずに見る。`taken` の `drawing` と `picture` は、**ディスクにある名前**で、無いほうは `null`。
-- `putPicture` は、フェーズ 1 の書き方（一時ファイル → 置き換え）を使う。`asset/` の直下で、実体も `.png` のときだけ。
+- `putPicture` は、フェーズ 1 の書き方（一時ファイル → 置き換え）を使う。`asset/` の直下で、実体も `.png` のときだけ。リンクと、大文字小文字だけ違う名前のファイルがあるときは、書かずに断る（人の別の絵を上書きしないように）。
 - `fixed` は、smoke 用の版（`--debug`）だけが環境変数 `KONAI_NOTE_DRAW`（JSON の `Program`）から渡す。配る版に残らないことは、`check-package` の「nothing for tests in it」が見る。
 
 - [ ] **Step 1: 失敗するテストを書く**（偽物は `node scripts/smoke/fakeDraw.cjs`。振る舞いは環境変数 `FAKE_DRAW` で選ぶ）
-  - `find`：答えれば `ready`。0.9.3 の真似で `old`。何も言わずに終了コード 1 のプログラムは飛ばして、次の候補が選ばれる。返事が無ければ `noAnswer` で、プロセスが残らない。どこにも無ければ `none`。`old` のあとで新しいものに入れ替えると、次の `find` は `ready`。覚えたプログラムのあるフォルダを、あとから開くと、使わない。`old` のあとに `ready` の候補があれば、`ready` が選ばれる。stderr が空で終了コード 1 の `konai-draw.exe` は `old`。
+  - `find`：答えれば `ready`。0.9.3 の真似で `old`。何も言わずに終了コード 1 のプログラムは飛ばして、次の候補が選ばれる。返事が無ければ `noAnswer` で、プロセスが残らない。どこにも無ければ `none`。`old` のあとで新しいものに入れ替えると、次の `find` は `ready`。覚えたプログラムのあるフォルダを、あとから開くと、使わない。`old` のあとに `ready` の候補があれば、`ready` が選ばれる。stderr が空で終了コード 1 の `konai-draw-0.9.5-windows-x64-portable.exe` は `old`。`konai-draw-0.9.5-windows-x64-setup.exe` は、起動されない。返事が無かったものを、次の `find` で聞き直さない。
   - `render`：PNG の中身が返る。落ちたら `failed`。止まったら `renderMs` のあと `failed`、`signal` でも止まる。どの場合も、孫のプロセスと一時フォルダが残らない。空白と日本語のあるパスで動く。
   - `open`：図の絶対パスが 1 つの引数として届く。呼んだ側がすぐ戻る。`old` なら起動しない。環境に `APPDIR` の項目が残らない。
   - `drawingFile`：`asset/konai/x.konai` は通る。`../x.konai`、`docs/x.konai`、`asset/konai/x.md`、`.konai` の名前で `.sh` を指す symlink、プロジェクトの外を指す symlink は reject。
@@ -241,7 +222,7 @@ export function putPicture(root: string, picture: string, png: Uint8Array): Prom
   - 設定：画面から来た `konaiDraw` は捨てる。相対パスは `null` になる。
 - [ ] **Step 2:** `npm test` → FAIL。
 - [ ] **Step 3:** 実装する。
-- [ ] **Step 4:** `npm test` → PASS。手元の konai-draw 0.9.3（AppImage）でも `find` が `old`、`render` が PNG を返すことを、手で 1 度見る。Windows では、本物の 0.9.3 を取って作り、同じ 2 つを、この Task のブランチの CI で 1 度だけ動かす（stderr が届いたかも記録する。そのための手順は、PR には残さない）。
+- [ ] **Step 4:** `npm test` → PASS。手元の konai-draw 0.9.3（AppImage）でも `find` が `old`、`render` が PNG を返すことを、手で 1 度見る。Windows では、本物の 0.9.3 と 0.9.5 を取って作り、同じ 2 つを、この Task のブランチの CI で 1 度だけ動かす（stderr が届いたかも記録する。そのための手順は、PR には残さない）。
 - [ ] **Step 5:** Commit `feat: finds konai-draw, opens a drawing in it, and has it draw a picture`。
 
 ### Task 3: 図が変わったら、絵を作り直す（main）
@@ -342,12 +323,15 @@ changed(paths: string[]): void;
 
 ```ts
 // KonaiNoteApi に足す
-konaiDraw(): Promise<Found['kind']>;
+/** again：［もう一度］。 */
+konaiDraw(again: boolean): Promise<Found['kind']>;
 /** 失敗は WriteFailure。 */
 newDrawing(name: string): Promise<NewDrawing | WriteFailure>;
-openDrawing(drawing: string): Promise<'opened' | 'none' | 'old' | 'noAnswer' | 'failed'>;
-/** 場所を人に選んでもらい、konai-draw なら設定に入れる。null：やめた。 */
-chooseKonaiDraw(): Promise<Found['kind'] | null>;
+openDrawing(drawing: string): Promise<'opened' | 'none' | 'old' | 'noAnswer' | 'failed' | 'stopped'>;
+/** 場所を人に選んでもらい、konai-draw（ready か old）なら設定に入れる。null：やめた。 */
+chooseKonaiDraw(): Promise<{ kind: Found['kind']; slow: boolean } | null>;
+/** 上の 3 つを待つのをやめる。 */
+stopWaiting(): Promise<void>;
 ```
 
 （`Found['kind']` と `NewDrawing` は `api.ts` に移し、main がそこから取る。）
@@ -357,6 +341,9 @@ chooseKonaiDraw(): Promise<Found['kind'] | null>;
 流れ：メニューの「図（konai-draw）」→ `konaiDraw()` → 名前の枠 → `newDrawing` → リンクを書く → `openDrawing`。
 
 - **`ready` でなければ、何も作らず、何も書かない。** `none`：入っていないことと、入手先（`https://github.com/ichiokondo007/konai-draw`。文字だけ）と［場所を選ぶ…］。`old`：「konai-draw を新しくしてください」。`noAnswer`：「konai-draw が応答しません」と［もう一度］。
+- **待っている間も、書くことと保存を止めない。** 1 秒より長くかかるときは、下の帯に、見分けている間は「konai-draw を確かめています…」、開いている間は「konai-draw を開いています…」と［やめる］を出す。やめると、何も作らず、ノートは元のまま。待っている間にノートを離れたときも同じ。
+- インストーラーを選んだら、起動せずに「これはインストーラーです。先にインストールしてください」。
+- 遅い konai-draw（`slow`）を選んだら、その場で 1 度だけ「この konai-draw は起動に時間がかかるので、絵ができるまで毎回 10 秒ほどかかります。インストール版のほうが速く動きます」。使えなくはしない。
 - 場所は、メニューバーの［ファイル］→［konai-draw の場所…］からも、いつでも選べる。konai-draw でないものを選んだら、そう言って、設定は変えない。
 - メニューの項目は「そのほか」の組。`/konai-draw`、`/図`、`／図` で絞り込める。
 - 名前の枠：ノートの上、カーソルの近く。変換の確定の Enter では決まらない（`nameInput.ts` と同じ扱い）。Esc でやめると、`/` の行も残らず、ノートは元のまま。使えない名前は、枠の中で理由を言う。
@@ -368,7 +355,9 @@ chooseKonaiDraw(): Promise<Found['kind'] | null>;
   - `docs/api.md` の空の段落で `/konai-draw` → `構成図` → ファイルが `![構成図](../asset/構成図.png)`、`asset/konai/構成図.konai` が空の図、偽物に絶対パスが届く。`README.md` では `asset/構成図.png`。
   - 日本語の変換の確定の Enter で決まらない。Esc で、ファイルが 1 バイトも変わらない。
   - 既にある名前で 2 つの選び方。`Hoge` があるときの `hoge` で［その図を使う］と、リンクは `Hoge.png`。PNG だけのとき。
-  - `none`、`old`、`noAnswer` で、`asset/` もリンクもできない。
+  - `none`、`old`、`noAnswer` で、`asset/` もリンクもできない。［もう一度］で聞き直す。
+  - 返事の遅い偽物：待っている間に打った文字が残り、保存される。［やめる］で、枠もリンクもできない。
+  - インストーラーを選ぶと、起動されず、設定も変わらない。遅いものを選ぶと、知らせが 1 度だけ出て、設定に入る。
   - 名前の枠を出したまま、別のノートへ移る、外で変わる、表示を切り替える → どのノートも変わらない。`newDrawing` の返事を遅らせて移ると、リンクは元のノートに入る。
   - 表のセル、リストの中。元に戻す 1 回で、入れる前に戻る。
 - [ ] **Step 2:** `KONAI_NOTE_STEPS=draw npm run smoke` → FAIL。
@@ -384,11 +373,12 @@ chooseKonaiDraw(): Promise<Found['kind'] | null>;
 
 - プレビューと、［並べる］の右で、図をダブルクリックすると konai-draw で開く。枠でも同じ。右クリックに［konai-draw で開く］、描かれていない図の枠に「ダブルクリックで konai-draw を開く」を足す。
 - キーボードでは、図を選んで Enter。`outsideKeys.ts` は、キーを受けるかどうかをその場で決めるので、`Drawings.of`（すぐ答える）を使う。
+- 開くのを待っている間は、Task 5 と同じ「konai-draw を開いています…」と［やめる］。書くことと保存は止めない。
 - 対になる `.konai` が無い画像は、今までどおり。
 - 一覧で `.konai` を押すと、右に絵（あれば）と［konai-draw で開く］。`asset/konai/` の外の `.konai` は、開くのは `asset/konai/` の図だけという決まりのため、［フォルダで表示］だけにする。
 - サムネイルから開いた 1 枚の画面（Task 7）に、図のときだけ［編集］を足す。同じ道で開く。
 
-- [ ] **Step 1: 失敗する smoke を書く**：ダブルクリックで 1 度だけ届く。返事の前にもう 1 度しても、2 つ起動しない。ふつうの画像では何も届かない。Enter で届き、ふつうの画像の Enter は今までどおり。ダブルクリックしてもノートのファイルは変わらない。`.konai` を一覧で押したときの 2 通り。1 枚の画面の［編集］は、図だけにあり、押すと届く。
+- [ ] **Step 1: 失敗する smoke を書く**：ダブルクリックで 1 度だけ届く。返事の前にもう 1 度しても、2 つ起動しない。待っている間に打った文字が残り、［やめる］で起動しない。ふつうの画像では何も届かない。Enter で届き、ふつうの画像の Enter は今までどおり。ダブルクリックしてもノートのファイルは変わらない。`.konai` を一覧で押したときの 2 通り。1 枚の画面の［編集］は、図だけにあり、押すと届く。
 - [ ] **Step 2:** FAIL を見る。
 - [ ] **Step 3:** 実装する。
 - [ ] **Step 4:** smoke の全段と `npm test` → PASS。
@@ -444,17 +434,17 @@ copiedPicture(html: string): Promise<string | null>;
 `npm run check-draw -- <konai-draw のプログラム>`。パッケージにした note を `scripts/outside.mjs` で外から動かす。note の使い捨ての設定に、本物の場所を入れておく。konai-draw の設定も `KONAI_APP_DATA` で使い捨てにする（環境は、note から draw へ伝わる）。draw を `outside.mjs` で起動するときの `profile` も、同じフォルダにする（draw は自分の設定の場所を移すので、違うと `DevToolsActivePort` が見つからない）。Linux の CI では `xvfb-run` の中で動かす（note が起動する draw は、本物のウィンドウを出す）。
 
 1. **draw が動いていないとき**：note で `/konai-draw` → `通し`。draw が `通し.konai` を開いたことは、`KONAI_APP_DATA` の `live.json` で、draw が動いている間に見る（実体のパスで比べる。note が起動した draw には、開発者ツールの口が無い）。draw を終わらせる。
-2. **draw が動いているとき**：draw を `outside.mjs` で先に起動しておき、note で同じ図をダブルクリックする。draw の画面が `通し.konai` になる。draw のプロセスは 1 つのまま。
-3. draw の画面で、配る版にもある `window.__konaiDebug.applyOps` で四角を 1 つ描く。保存しないまま、もう 1 度 note でダブルクリック → 四角が残っている。
-4. 図のファイルに、外から丸を 1 つ足す（AI が直したときと同じ）。draw がつながり、自動保存が、四角と丸の両方をファイルに書く → ノートの画像が、枠から絵に替わる。`asset/通し.png` は PNG で、`markOf` が今の図のハッシュ。`outside.mjs` は画面に本物のキーを送れるが、Ctrl+S は draw のメニューのキーなので、届かないと見ている。人が見る 1 行（下の `docs/e2e.md`）で確かめる。
+2. **draw が動いているとき**：draw を `outside.mjs` で、`通し.konai` を渡して起動しておく。draw の画面で、配る版にもある `window.__konaiDebug.applyOps` で四角を 1 つ描く。保存しないまま、note でその図をダブルクリックする → 同じ画面に、四角が残っている。
+3. 図のファイルに、外から丸を 1 つ足す（AI が直したときと同じ）。draw がつながり、自動保存が、四角と丸の両方をファイルに書く → ノートの画像が、枠から絵に替わる。`asset/通し.png` は PNG で、`markOf` が今の図のハッシュ。`outside.mjs` は画面に本物のキーを送れるが、Ctrl+S は draw のメニューのキーなので、届かないと見ている。人が見る 1 行（下の `docs/e2e.md`）で確かめる。
+4. draw がその図を開いたまま、note で 2 つ目の図を入れる → `live.json` に、2 つ目の図も開いたことが出る。どのウィンドウか、プロセスがいくつかは見ない。draw が描きかけについて聞く形なら、この前に保存が済んでいるので、問いは出ない。
 5. 終わりに、起動したもの（切り離された draw も）を、`KONAI_APP_DATA` のパスで見分けて終わらせ、1 つも残らない。
 
 - CI：konai-draw のリポジトリを、A が入った commit で固定して取り、`npm ci`、フォルダの形のパッケージだけを作って通す。両 OS。足す時間は、OS ごとに 3 分まで。超えるなら、できたものをキャッシュする。
 - 起動時間を測り直す。図を見るのは一覧とノートが出たあとなので、変わらないはず。図が 100 枚あるフォルダでも測る。
-- README：konai-draw の入れ方、探す場所、`asset/` の決まり、PNG を Git に入れること。Windows では、持ち運び版の konai-draw は絵を作るたびに自分を展開して遅いはずなので、測ったうえで、インストールする版をすすめる。
+- README：konai-draw の入れ方、探す場所、`asset/` の決まり、PNG を Git に入れること。Windows では、持ち運び版の konai-draw は絵を作るたびに自分を展開し、10 秒ほどかかるので、インストールする版をすすめる。
 - `docs/e2e.md`：いま人が見るものに 1 行だけ足す（「`/konai-draw` で図を入れ、描いて保存すると、ノートに絵が出る」）。ほかは「公開前に確かめる」へ。
 
-- [ ] **Step 1:** `check-draw` を書き、konai-draw 0.9.3 で動かす → 「古い」と言って FAIL するのを見る。
+- [ ] **Step 1:** `check-draw` を書き、A の無い konai-draw（0.9.5）で動かす → 「古い」と言って FAIL するのを見る。
 - [ ] **Step 2:** A の入った konai-draw で動かす → PASS。10 回続けて通る。
 - [ ] **Step 3:** CI に入れ、両 OS で緑。
 - [ ] **Step 4:** 文書を直す。
@@ -483,4 +473,4 @@ copiedPicture(html: string): Promise<string | null>;
 
 Task 1 → 2 → 3 → 4 → 7 → 8 → 5 → 6 → 9。番号は変えない。
 
-8 までは、今の konai-draw 0.9.3 で作れる。5、6、9 は、A が konai-draw の main に入ったという PM の知らせを待つ（始める時期は未定。A2 は、konai-draw 側の設計で見直されることがある）。
+8 までは、今の konai-draw で作れる。5、6、9 は、A が konai-draw の main に入ったという PM の知らせを待つ（始める時期は未定）。

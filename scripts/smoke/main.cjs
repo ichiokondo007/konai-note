@@ -2788,7 +2788,7 @@ async function settingsChanged(debug, js, wc, logged) {
 
   // --- What the main process does not take ---
   const asIs = JSON.stringify(kept());
-  await js(`window.konaiNote.saveSettings({ ...${asIs}, lang: 'fr', lastRoot: '/etc', more: 1 })`);
+  await js(`window.konaiNote.saveSettings({ ...${asIs}, lang: 'fr', lastRoot: '/etc', konaiDraw: '/etc/konai-draw', more: 1 })`);
   check('settings:checked', JSON.stringify(kept()) === asIs, JSON.stringify(kept()));
   // It cannot be written: the person is told, and has what they chose until the app ends.
   const { saveSettings } = answers;

@@ -65,7 +65,7 @@ export function answerPage({ ipc, folder, dialogs, ask, say, settings, onShowing
     settings: async () => settings().now,
     saveSettings: async (value) => {
       const before = settings().now;
-      const saved = settings().change({ ...checkSettings(value, before), lastRoot: before.lastRoot, window: before.window });
+      const saved = settings().change({ ...checkSettings(value, before), lastRoot: before.lastRoot, konaiDraw: before.konaiDraw, window: before.window });
       const { lang, theme } = settings().now;
       if (lang !== before.lang) onLanguage(lang);
       nativeTheme.themeSource = theme;

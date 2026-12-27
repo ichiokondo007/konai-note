@@ -9,7 +9,7 @@ test('checkSettings: whatever comes, the settings have their form', () => {
     { ...DEFAULTS, theme: 'dark', fontSize: 24, view: 'split' },
   );
   for (const value of [undefined, 1, 'x', [], {}, { more: 1 }]) assert.deepEqual(checkSettings(value, DEFAULTS), DEFAULTS);
-  const all = { lang: 'ja', theme: 'light', fontSize: 18, sidebar: false, sideWidth: 300, view: 'source', lastRoot: '/a', window: { x: -5, y: 6, width: 700, height: 500, maximized: true } } as const;
+  const all = { lang: 'ja', theme: 'light', fontSize: 18, sidebar: false, sideWidth: 300, view: 'source', lastRoot: '/a', konaiDraw: '/b/konai-draw', window: { x: -5, y: 6, width: 700, height: 500, maximized: true } } as const;
   assert.deepEqual(checkSettings({ ...all, more: 1 }, DEFAULTS), all);
 });
 
@@ -34,6 +34,13 @@ test('checkSettings: the last folder is an absolute path', () => {
   for (const path of ['/home/a', 'C:\\a', 'c:/a', '\\\\server\\a']) assert.equal(root(path), path);
   for (const path of ['', '.', 'a', '../a', 'a/b', 'C:a', '\\a', '~/a']) assert.equal(root(path), null);
   assert.equal(checkSettings({ lastRoot: 'a' }, { ...DEFAULTS, lastRoot: '/b' }).lastRoot, '/b');
+});
+
+test('checkSettings: the chosen konai-draw is an absolute path', () => {
+  const chosen = (konaiDraw: unknown): string | null => checkSettings({ konaiDraw }, DEFAULTS).konaiDraw;
+  for (const path of ['/opt/konai-draw', 'C:\\k\\konai-draw.exe']) assert.equal(chosen(path), path);
+  for (const path of ['', 'konai-draw', './konai-draw', 'C:konai-draw.exe', 5, null]) assert.equal(chosen(path), null);
+  assert.equal(checkSettings({ konaiDraw: null }, { ...DEFAULTS, konaiDraw: '/b' }).konaiDraw, null);
 });
 
 test('nextTheme goes round', () => {

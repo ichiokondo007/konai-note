@@ -49,7 +49,7 @@ export interface KonaiNoteApi<OsFile> {
   settings(): Promise<Settings>;
   /**
    * Holds for the whole app at once (the colours of the page come from there, too), also when it rejects because it
-   * could not be written. lastRoot and window are the main process's own: what is given for them does not count.
+   * could not be written. lastRoot, konaiDraw and window are the main process's own: what is given for them does not count.
    */
   saveSettings(settings: Settings): Promise<void>;
   opened(): Promise<Opened>;
