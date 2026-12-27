@@ -71,6 +71,7 @@ test('Windows: a folder whose permissions refuse to write: that is said, the not
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   await fs.mkdir(docs);
   await fs.writeFile(path.join(docs, 'a.md'), 'old');
+  // Fails for an administrator in Git Bash: that lets its programs write whatever the permissions say. PowerShell does not.
   // For everyone (*S-1-1-0). First what a tick at "Write" under "Deny" in the folder's properties does; then what
   // docs/e2e.md says to type: no new file in the folder itself, so that other programs can still write into the note.
   for (const refused of ['(OI)(CI)(WD,AD,WEA,WA)', '(WD)']) {
