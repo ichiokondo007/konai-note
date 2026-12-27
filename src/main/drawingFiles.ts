@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DRAWINGS, drawingName, drawingOf, EMPTY_DRAWING, pictureOf } from '../core/drawings.ts';
 import { ASSET } from '../core/mayWrite.ts';
-import { fileKind, join } from '../core/paths.ts';
+import { basename, dirname, fileKind, join } from '../core/paths.ts';
 import { changeablePath, createAt, locateChangeable, orNull, writablePath, writeAtomic } from './projectFs.ts';
 
 /**
@@ -19,36 +19,64 @@ export async function drawingFile(root: string, rel: string): Promise<string> {
   return file;
 }
 
-/** drawing and picture are the paths of what is on the disk by now; null: there is none. */
+/** drawing and picture are the paths of what is on the disk by now; null: there is none (see makeDrawing). */
 export type NewDrawing = { kind: 'made' | 'taken'; drawing: string | null; picture: string | null };
 
-/** An empty drawing, unless there is a drawing or a picture of this name, in capitals or not. name: as drawingName gives it. */
-export async function makeDrawing(root: string, name: string): Promise<NewDrawing> {
+/** The names in dir (in the project; '': the project itself) that are name but for capitals, the very name first. */
+async function namesLike(root: string, dir: string, name: string): Promise<string[]> {
+  const names = await orNull(fs.readdir(dir === '' ? root : await changeablePath(root, dir))) ?? [];
+  return names.filter((one) => one.toLowerCase() === name.toLowerCase()).sort((a, b) => Number(b === name) - Number(a === name));
+}
+
+/** Fails when rel is there in other capitals only: on Linux a second one would be made, which Windows cannot tell from it. */
+async function refuseOtherCapitals(root: string, rel: string): Promise<void> {
+  const [found] = await namesLike(root, dirname(rel), basename(rel));
+  if (found !== undefined && found !== basename(rel)) throw new Error('there in other capitals');
+}
+
+/** What is there under this name, in capitals or not; null: nothing. */
+async function taken(root: string, name: string): Promise<NewDrawing | null> {
+  const drawings = (await namesLike(root, DRAWINGS, `${name}.konai`)).map((one) => join(DRAWINGS, one));
+  const pictures = (await namesLike(root, ASSET, `${name}.png`)).map((one) => join(ASSET, one));
+  if (drawings.length === 0 && pictures.length === 0) return null;
+  const usable = await Promise.all(drawings.map((rel) => drawingFile(root, rel).then(() => true, () => false)));
+  return { kind: 'taken', drawing: drawings.find((_, i) => usable[i]) ?? null, picture: pictures[0] ?? null };
+}
+
+/** One at a time: two names that differ in capitals only are one name. */
+let last: Promise<unknown> = Promise.resolve();
+
+/**
+ * An empty drawing, unless there is a drawing or a picture of this name, in capitals or not. name: as drawingName gives it.
+ * What is there but cannot be used as a drawing (drawingFile) is taken, too, and drawing is null.
+ */
+export function makeDrawing(root: string, name: string): Promise<NewDrawing> {
+  const made = last.then(() => make(root, name));
+  last = made.catch(() => undefined);
+  return made;
+}
+
+async function make(root: string, name: string): Promise<NewDrawing> {
   if (drawingName(`${name}.konai`) !== name) throw new Error('not a name for a drawing');
   const rel = `${DRAWINGS}/${name}.konai`;
   const abs = await changeablePath(root, rel);
-  const there = async (): Promise<{ drawing: string | null; picture: string | null }> => ({
-    drawing: await onDisk(root, DRAWINGS, `${name}.konai`),
-    picture: await onDisk(root, ASSET, `${name}.png`),
-  });
-  const before = await there();
-  if (before.drawing !== null || before.picture !== null) return { kind: 'taken', ...before };
+  for (const folder of [ASSET, DRAWINGS]) await refuseOtherCapitals(root, folder);
+  const before = await taken(root, name);
+  if (before) return before;
   await fs.mkdir(path.dirname(abs), { recursive: true });
   if (await createAt(abs, EMPTY_DRAWING)) return { kind: 'made', drawing: rel, picture: null };
-  return { kind: 'taken', ...await there() };
+  return await taken(root, name) ?? { kind: 'taken', drawing: null, picture: null };
 }
 
-/** The path of name in dir as it is written on the disk: capitals do not count, but the very name comes first. */
-async function onDisk(root: string, dir: string, name: string): Promise<string | null> {
-  const names = await orNull(fs.readdir(await changeablePath(root, dir))) ?? [];
-  const found = names.includes(name) ? name : names.find((one) => one.toLowerCase() === name.toLowerCase());
-  return found === undefined ? null : join(dir, found);
-}
-
-/** Puts the picture of a drawing in its place. One with the same bytes is left as it is: it is a file that is committed. */
+/**
+ * Puts the picture of a drawing in its place. One with the same bytes is left as it is: it is a file that is committed.
+ * Fails where it would go over another picture: through a link, or one whose name differs in capitals only.
+ */
 export async function putPicture(root: string, picture: string, png: Uint8Array): Promise<'written' | 'same'> {
   const abs = await writablePath(root, picture, (rel, real) => drawingOf(rel) !== null && /\.png$/i.test(real));
-  const now = await orNull(fs.stat(abs));
+  await refuseOtherCapitals(root, picture);
+  const now = await orNull(fs.lstat(abs));
+  if (now?.isSymbolicLink()) throw new Error('a link to another picture');
   if (now?.size === png.length && (await fs.readFile(abs)).equals(png)) return 'same';
   await writeAtomic(abs, png);
   return 'written';

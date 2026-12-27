@@ -83,6 +83,34 @@ test('makeDrawing: the same name twice at once is made once', async () => {
   assert.deepEqual(both.map(({ drawing }) => drawing), ['asset/konai/a.konai', 'asset/konai/a.konai']);
 });
 
+test('makeDrawing: at once for names that differ in capitals only, one is made', async () => {
+  const both = await Promise.all([makeDrawing(root, 'Q'), makeDrawing(root, 'q')]);
+  assert.deepEqual(both, [{ kind: 'made', drawing: 'asset/konai/Q.konai', picture: null }, { kind: 'taken', drawing: 'asset/konai/Q.konai', picture: null }]);
+  // One that fails does not stop those after it.
+  await assert.rejects(makeDrawing(root, 'a/b'));
+  assert.equal((await makeDrawing(root, 'r')).kind, 'made');
+});
+
+test('makeDrawing: what is there under the name but is no drawing is not given as one', async (t) => {
+  await put('asset/konai/U.KONAI', 'x');
+  await fs.mkdir(path.join(root, 'asset/konai/dir.konai'));
+  for (const name of ['u', 'dir']) assert.deepEqual(await makeDrawing(root, name), { kind: 'taken', drawing: null, picture: null }, name);
+  assert.deepEqual((await fs.readdir(path.join(root, 'asset/konai'))).sort(), ['U.KONAI', 'dir.konai']);
+  await put('run.sh');
+  if (!await link(t, path.join(root, 'run.sh'), 'asset/konai/script.konai')) return;
+  assert.deepEqual(await makeDrawing(root, 'script'), { kind: 'taken', drawing: null, picture: null });
+});
+
+test('makeDrawing: no second folder beside one that differs in capitals only', async () => {
+  for (const [i, folder] of ['Asset', 'asset/Konai'].entries()) {
+    const project = path.join(root, String(i));
+    await fs.mkdir(path.join(project, folder), { recursive: true });
+    await assert.rejects(makeDrawing(project, 'a'), folder);
+    assert.deepEqual(await fs.readdir(path.join(project, folder)), []);
+    assert.deepEqual(await fs.readdir(path.join(project, path.dirname(folder))), [path.basename(folder)]);
+  }
+});
+
 test('makeDrawing: only a name that every OS takes, and only in the project', async () => {
   for (const name of ['', '.', '..', 'a/b', '../a', 'a\\b', 'CON', ' a', 'a ', 'a:b', 'x'.repeat(300)]) await assert.rejects(makeDrawing(root, name), name);
   assert.deepEqual(await fs.readdir(root), []);
@@ -119,4 +147,17 @@ test('putPicture: only a .png right in asset/, also after links', async (t) => {
   if (!await link(t, script, 'asset/script.png')) return;
   await assert.rejects(putPicture(root, 'asset/script.png', png));
   assert.equal(await fs.readFile(script, 'utf8'), 'x');
+});
+
+test('putPicture: not over another picture, by a link or by a name in other capitals', async (t) => {
+  const png = new Uint8Array([1]);
+  await put('asset/PIC.png', 'own');
+  await assert.rejects(putPicture(root, 'asset/pic.png', png));
+  assert.deepEqual(await fs.readdir(path.join(root, 'asset')), ['PIC.png']);
+  assert.equal(await fs.readFile(path.join(root, 'asset/PIC.png'), 'utf8'), 'own');
+  const [photo, other] = [await put('asset/photo.png', 'own'), await put('docs/x.png', 'own')];
+  if (!await link(t, photo, 'asset/a.png')) return;
+  await link(t, other, 'asset/b.png');
+  for (const rel of ['asset/a.png', 'asset/b.png']) await assert.rejects(putPicture(root, rel, png), rel);
+  for (const file of [photo, other]) assert.equal(await fs.readFile(file, 'utf8'), 'own');
 });
