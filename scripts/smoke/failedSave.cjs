@@ -331,10 +331,20 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   answers.write = real.write;
   press(wc, 'S', ['control']);
   await expectSoon('save:stuck:naming:saved', async () => [await beside(), await status(), disk('docs/b.md') === await text()], [['', true], '保存済み', true]);
+  // In the middle of a conversion in the input, something else writes the file.
+  if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+  await js(`(() => { const i = document.querySelector('.bar input'); window.__converting = false; for (const [name, on] of [['compositionstart', true], ['compositionend', false]]) i.addEventListener(name, () => { window.__converting = on; }); i.select(); })()`);
+  await wc.debugger.sendCommand('Input.imeSetComposition', { text: 'べつの', selectionStart: 3, selectionEnd: 3 });
+  const converting = () => js(`[document.querySelector('.bar input')?.value, window.__converting]`);
+  await expectSoon('save:stuck:naming:converting', converting, ['べつの', true]);
   await type('外');
   put('docs/b.md', '# 外\n');
-  press(wc, 'S', ['control']);
+  notice('docs/b.md');
   const CHANGED = 'このノートは外で変更されました。Esc でやめると、読み直すか、自分の内容を残すかを選べます';
+  await expectSoon('save:stuck:naming:converting:changed', async () => [await beside(), await converting()], [[CHANGED, true], ['べつの', true]]);
+  await wc.debugger.sendCommand('Input.insertText', { text: '別の' });
+  await expectSoon('save:stuck:naming:converting:confirmed', async () => [await beside(), await converting()], [[CHANGED, true], ['別の', false]]);
+  press(wc, 'S', ['control']);
   await expectSoon('save:stuck:naming:changed', beside, [CHANGED, true]);
   await shot(wc, 'bar-name-changed');
   press(wc, 'S', ['control']);
