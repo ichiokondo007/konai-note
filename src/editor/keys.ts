@@ -9,6 +9,7 @@ function actionOf(e: KeyboardEvent): MenuAction | null {
   if (!mod || e.altKey) return null;
   switch (e.key.toLowerCase()) {
     case 'l': return e.shiftKey ? 'toggleSide' : null;
+    case 'n': return e.shiftKey ? null : 'newNote';
     case 's': return e.shiftKey ? null : 'save';
     case 'f': return e.shiftKey ? null : 'find';
     // Shift or not: on some keyboards the sign needs it.

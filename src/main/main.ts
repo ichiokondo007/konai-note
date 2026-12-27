@@ -75,9 +75,12 @@ function statKind(p: string): 'dir' | 'file' | null {
 
 function openedNow(): Opened {
   const sandboxed = isSandboxed((name) => app.commandLine.hasSwitch(name));
-  if (!current) return { root: null, rootName: '', file: null, fullPathNeeded: needsFullPath(launchArgs(), typedAt), sandboxed };
+  if (!current) {
+    const fullPathNeeded = needsFullPath(launchArgs(), typedAt);
+    return { root: null, rootName: '', file: null, fullPathNeeded, notFound: fullPathNeeded ? null : launchArgs()[0] ?? null, sandboxed };
+  }
   // The root of a drive has no name of its own.
-  return { root: current.root, rootName: path.basename(current.root) || current.root, file: current.file, fullPathNeeded: false, sandboxed };
+  return { root: current.root, rootName: path.basename(current.root) || current.root, file: current.file, fullPathNeeded: false, notFound: null, sandboxed };
 }
 
 function openRoot(): string {
@@ -136,10 +139,12 @@ function showMessageBox(options: MessageBoxOptions) {
   return win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options);
 }
 
+/** The smoke test: no one is there to answer. Never in the app that people have. */
+const answersYes = (): boolean => !app.isPackaged && process.env.KONAI_NOTE_CONFIRM === 'yes';
+
 /** Asks the person; false unless they press okLabel. */
 async function confirm(message: string, okLabel: string): Promise<boolean> {
-  // The smoke test: no one is there to answer.
-  if (process.env.KONAI_NOTE_CONFIRM === 'yes') return true;
+  if (answersYes()) return true;
   const { response } = await showMessageBox({
     type: 'question',
     message,
@@ -231,6 +236,7 @@ function buildMenu(lang: Lang): Menu {
     {
       label: t(lang, 'menuFile'),
       submenu: [
+        { label: t(lang, 'menuNewNote'), ...shown('CmdOrCtrl+N'), click: ask('newNote') },
         { label: t(lang, 'openFolderMenu'), accelerator: 'CmdOrCtrl+O', click: ask('openFolder') },
         { label: t(lang, 'menuSave'), ...shown('CmdOrCtrl+S'), click: ask('save') },
         { type: 'separator' },
@@ -291,8 +297,7 @@ function flush(contents: WebContents): { answer: Promise<boolean>; stop(): void 
 
 /** Whether to close without the page's answer. The question goes away by itself when that comes. */
 async function askWithoutAnswer(answer: Promise<boolean>): Promise<boolean> {
-  // The smoke test: no one is there to answer.
-  if (process.env.KONAI_NOTE_CONFIRM === 'yes') return true;
+  if (answersYes()) return true;
   const answered = new AbortController();
   void answer.then(() => answered.abort());
   const { response } = await showMessageBox({

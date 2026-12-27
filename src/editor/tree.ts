@@ -1,6 +1,6 @@
 // The file list on the left. A folder is read when it is opened, so a big one costs nothing until then.
 import type { Entry } from '../core/api.ts';
-import { basename, dirname, isWithin, join, noteName, validName } from '../core/paths.ts';
+import { basename, dirname, fileKind, isWithin, join, noteName, validName } from '../core/paths.ts';
 import type { Key } from '../core/i18n.ts';
 import { showContextMenu, type MenuItem } from './contextMenu.ts';
 import { openNameInput, type NameInput } from './nameInput.ts';
@@ -17,6 +17,8 @@ export interface Tree {
   select(path: string, keyboard: 'follows' | 'stays'): void;
   /** The language is another one. */
   relabel(): void;
+  /** Asks for the name of a new note in dir. */
+  newNote(dir: string): Promise<void>;
   /** For the smoke test: see treeAction in debug.ts. */
   act(action: TreeAction, path: string, name?: string): Promise<string | null>;
 }
@@ -30,6 +32,8 @@ export interface TreeRequests extends OsRequests {
   rename(from: string, to: string): Promise<Key | null>;
   /** Asks the person first, and tells them a failure. */
   trash(path: string): Promise<Key | null>;
+  /** The list is shown anew. seesNote: there is a note in the folders that have been read; true as long as nothing is known. */
+  listed(seesNote: boolean): void;
 }
 
 interface Row { entry: Entry; element: HTMLElement }
@@ -140,6 +144,7 @@ export function createTree(host: HTMLElement, say: (key: Key) => string, on: Tre
     add('', 0);
     host.replaceChildren(...elements);
     mark();
+    on.listed(!read.get('') || [...read.values()].some((entries) => entries?.some((e) => !e.dir && fileKind(e.name) === 'markdown')));
   }
 
   /** Shows which row is selected and which one the keyboard is on. */
@@ -403,6 +408,7 @@ export function createTree(host: HTMLElement, say: (key: Key) => string, on: Tre
       nameList();
       render();
     },
+    newNote: async (dir) => { await askNew('newNote', dir); },
     act: async (action, path, name = '') => {
       if (action === 'delete') return remove(path);
       const asked = await (action === 'rename' ? askRename(path) : askNew(action, path));

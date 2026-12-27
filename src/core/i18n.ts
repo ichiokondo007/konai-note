@@ -13,6 +13,7 @@ const ja = {
   revealInFolder: 'フォルダで表示',
   revealFailed: 'フォルダで表示できませんでした',
   newNote: '新規ノート',
+  newNoteHint: 'ここにノートを作るには、メニューの［ファイル］→［新規ノート］（Ctrl+N）を選びます。',
   newFolder: '新規フォルダ',
   rename: '名前の変更',
   delete: '削除',
@@ -84,6 +85,7 @@ const ja = {
   goToLine: '行へ移動',
   go: '移動',
   menuFile: 'ファイル',
+  menuNewNote: '新規ノート',
   menuSave: '保存',
   menuQuit: '終了',
   menuEdit: '編集',
@@ -118,6 +120,7 @@ const ja = {
   showFrontMatter: 'ソースで見る',
   unprotected: '保護（サンドボックス）なしで動いています。README の「sandbox」を見てください',
   fullPathNeeded: '持ち運び版（portable）は、打たれた場所が分かりません。フォルダやファイルは、フルパスで渡してください。',
+  notFound: '「{path}」が見つかりません。打ったパスを確かめるか、フォルダを開いてください。',
 } as const;
 
 export type Key = keyof typeof ja;
@@ -135,6 +138,7 @@ const en: Record<Key, string> = {
   revealInFolder: 'Show in folder',
   revealFailed: 'It could not be shown in its folder',
   newNote: 'New note',
+  newNoteHint: 'To make a note here, choose File > New Note (Ctrl+N).',
   newFolder: 'New folder',
   rename: 'Rename',
   delete: 'Delete',
@@ -206,6 +210,7 @@ const en: Record<Key, string> = {
   goToLine: 'Go to line',
   go: 'Go',
   menuFile: 'File',
+  menuNewNote: 'New Note',
   menuSave: 'Save',
   menuQuit: 'Quit',
   menuEdit: 'Edit',
@@ -240,6 +245,7 @@ const en: Record<Key, string> = {
   showFrontMatter: 'Show Source',
   unprotected: 'Running without protection (the sandbox). See “sandbox” in the README',
   fullPathNeeded: 'The portable app cannot tell where it was called from. Give the full path of the folder or file.',
+  notFound: '“{path}” was not found. Check the path that was typed, or open a folder.',
 };
 
 /** For the tests; the app asks t. */

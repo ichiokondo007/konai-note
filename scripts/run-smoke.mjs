@@ -122,9 +122,13 @@ const STEPS = {
     return [[dir], [join(dir, 'docs', 'api.md')], () => {
       rmSync(settingsOf('open'));
       return [];
-    }, ['--no-sandbox', dir], ['.']];
+    }, ['--no-sandbox', dir], ['.'], ['docs/typo.md']];
   },
-  files: () => [[project('files', { 'docs/api.md': '# API\n', 'deep/inner/old.md': '', 'slow/a.md': '', 'top.md': NOTE })]],
+  files: () => {
+    const nothing = project('nothing', { 'x': '' });
+    rmSync(join(nothing, 'x'));
+    return [[project('files', { 'docs/api.md': '# API\n', 'deep/inner/old.md': '', 'slow/a.md': '', 'top.md': NOTE })], [nothing]];
+  },
   save: () => {
     const first = project('save', {
       'docs/api.md': '# API\n',

@@ -690,8 +690,8 @@ async function files(debug, js, wc, logged) {
   await act('newNote', 'deep/inner', 'v1.2');
   await expectSoon('files:never-opened-folder', async () => [disk('deep/inner'), (await tree()).filter((p) => p.startsWith('deep'))], [['old.md', 'v1.2.md'], ['deep', 'deep/inner', 'deep/inner/old.md', 'deep/inner/v1.2.md']]);
   await act('newFolder', 'notes', 'box');
-  await act('newNote', 'notes/box', 'in.txt');
-  await expectSoon('files:folder-then-note', async () => [disk('notes/box'), await file(), (await tree()).filter((p) => p.startsWith('notes'))], [['in.txt'], 'notes/box/in.txt', ['notes', 'notes/box', 'notes/box/in.txt']]);
+  await act('newNote', 'notes/box', 'Mr.Smith');
+  await expectSoon('files:folder-then-note', async () => [disk('notes/box'), await file(), (await tree()).filter((p) => p.startsWith('notes'))], [['Mr.Smith.md'], 'notes/box/Mr.Smith.md', ['notes', 'notes/box', 'notes/box/Mr.Smith.md']]);
   // Made by something else, after the list has read the project's folder.
   fs.mkdirSync(path.join(dir, 'made', 'later'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'made', 'later', 'x.md'), '# X\n');
@@ -2656,19 +2656,74 @@ async function openUnprotected(debug, js, wc) {
   await shot(wc, 'unprotected');
   await click(wc, OTHER_LANGUAGE);
   await expectSoon('open:unprotected:english', () => js(UNPROTECTED), 'Running without protection (the sandbox). See “sandbox” in the README');
+  // On the disk, too, one after the other: the next start reads it there.
+  await expectSoon('open:unprotected:english:kept', () => kept()?.lang, 'en');
   await click(wc, OTHER_LANGUAGE);
-  await expectSoon('open:unprotected:japanese', () => js(`document.documentElement.lang`), 'ja');
+  await expectSoon('open:unprotected:japanese', async () => [await js(`document.documentElement.lang`), kept()?.lang], ['ja', 'ja']);
 }
 
 /** The portable app is given `.`: it cannot know what that is, does not open its own folder, and says so. */
 async function openPortable(debug, js, wc) {
   const said = () => js(`document.querySelector('.notice p')?.textContent`);
   await expectSoon('open:portable', async () => [await said(), await js('window.konaiNote.opened()')],
-    ['持ち運び版（portable）は、打たれた場所が分かりません。フォルダやファイルは、フルパスで渡してください。', { root: null, rootName: '', file: null, fullPathNeeded: true, sandboxed: true }]);
+    ['持ち運び版（portable）は、打たれた場所が分かりません。フォルダやファイルは、フルパスで渡してください。', { root: null, rootName: '', file: null, fullPathNeeded: true, notFound: null, sandboxed: true }]);
   await click(wc, OTHER_LANGUAGE);
   await expectSoon('open:portable:english', said, 'The portable app cannot tell where it was called from. Give the full path of the folder or file.');
+  // On the disk, too, one after the other: the next start reads it there.
+  await expectSoon('open:portable:english:kept', () => kept()?.lang, 'en');
   await click(wc, OTHER_LANGUAGE);
-  await expectSoon('open:portable:japanese', () => js(`document.documentElement.lang`), 'ja');
+  await expectSoon('open:portable:japanese', async () => [await js(`document.documentElement.lang`), kept()?.lang], ['ja', 'ja']);
+}
+
+/** What is named on the command line is not there: that is said, and not only an empty window shown. */
+async function openNotFound(debug, js, wc) {
+  const said = () => js(`document.querySelector('.notice p')?.textContent`);
+  await expectSoon('open:not-found', async () => [await said(), await js(`document.querySelector('.notice button')?.textContent`)], ['「docs/typo.md」が見つかりません。打ったパスを確かめるか、フォルダを開いてください。', 'フォルダを開く']);
+  await click(wc, OTHER_LANGUAGE);
+  await expectSoon('open:not-found:english', said, '“docs/typo.md” was not found. Check the path that was typed, or open a folder.');
+  await click(wc, OTHER_LANGUAGE);
+  await expectSoon('open:not-found:japanese', () => js(`document.documentElement.lang`), 'ja');
+}
+
+/** An empty folder: how to make a note is said, and File > New Note does it. */
+async function firstNote(debug, js, wc) {
+  const dir = path.join(process.env.KONAI_NOTE_TEMP, 'nothing');
+  const editing = () => js(`(() => { const input = document.querySelector('.tree .edit input'); return !!input && document.activeElement === input; })()`);
+  const name = async (typed) => { await wc.insertText(typed); press(wc, 'Enter'); };
+  const HINT = 'ここにノートを作るには、メニューの［ファイル］→［新規ノート］（Ctrl+N）を選びます。';
+  const file = async () => (await debug('state')).file;
+  await expectSoon('files:none:hint', () => js(NOTICE), HINT);
+  await shot(wc, 'no-notes');
+  await click(wc, OTHER_LANGUAGE);
+  await expectSoon('files:none:hint:english', () => js(NOTICE), 'To make a note here, choose File > New Note (Ctrl+N).');
+  await click(wc, OTHER_LANGUAGE);
+  await expectSoon('files:none:hint:japanese', () => js(NOTICE), HINT);
+  // Another kind of file does not count, and takes the place of the hint while it is open.
+  fs.writeFileSync(path.join(dir, 'x.ts'), 'x');
+  await debug('open', 'x.ts');
+  await expectSoon('files:none:other-file', async () => [await js(NOTICE), await js(`document.querySelector('.content pre')?.textContent`)], [null, 'x']);
+  await debug('treeAction', 'delete', 'x.ts');
+  await expectSoon('files:none:hint:again', () => js(NOTICE), HINT);
+
+  // With the list put away: it is needed for the name.
+  press(wc, 'L', ['control', 'shift']);
+  await expectSoon('files:none:list-away', () => js(`document.querySelector('.side').classList.contains('closed')`), true);
+  await click(wc, '.content .notice button');
+  await expectSoon('files:none:button', editing, true);
+  press(wc, 'Escape');
+  await expectSoon('files:none:button:escape', editing, false);
+  menuItem(wc, 'ファイル', '新規ノート');
+  await expectSoon('files:new-note:menu', editing, true);
+  await name('plan.final');
+  await expectSoon('files:new-note:menu:made', async () => [fs.readdirSync(dir), await file(), await js(NOTICE), await js(`document.activeElement === document.querySelector('.content .ProseMirror')`)], [['plan.final.md'], 'plan.final.md', null, true]);
+  // Beside the open note, and with the keyboard in it.
+  await debug('treeAction', 'newFolder', '', 'docs');
+  await debug('treeAction', 'newNote', 'docs', 'a');
+  await js(`document.querySelector('.content .ProseMirror').focus()`);
+  press(wc, 'N', ['control']);
+  await expectSoon('files:new-note:key', editing, true);
+  await name('b');
+  await expectSoon('files:new-note:key:made', async () => [fs.readdirSync(path.join(dir, 'docs')).sort(), await file()], [['a.md', 'b.md'], 'docs/b.md']);
 }
 
 /** The file of the settings is broken, and there is no argument. */
@@ -3101,8 +3156,8 @@ async function looks(debug, js, wc) {
 /** What each start of a step checks. */
 const steps = {
   roundtrip: [roundtrip],
-  open: [openFolder, openFile, openNothing, openUnprotected, openPortable],
-  files: [files],
+  open: [openFolder, openFile, openNothing, openUnprotected, openPortable, openNotFound],
+  files: [files, firstNote],
   save: [
     saving,
     leaving('close', (win) => win.close()),

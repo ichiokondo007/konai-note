@@ -15,7 +15,7 @@ export type FileContent =
 export type View = 'preview' | 'source' | 'split';
 
 /** What the menu bar asks of the page. */
-export const MENU_ACTIONS = ['openFolder', 'save', 'undo', 'redo', 'find', 'toggleSide', 'preview', 'source', 'split', 'nextView', 'textLarger', 'textSmaller', 'textNormal'] as const;
+export const MENU_ACTIONS = ['newNote', 'openFolder', 'save', 'undo', 'redo', 'find', 'toggleSide', 'preview', 'source', 'split', 'nextView', 'textLarger', 'textSmaller', 'textNormal'] as const;
 export type MenuAction = (typeof MENU_ACTIONS)[number];
 
 export function isMenuAction(v: unknown): v is MenuAction {
@@ -27,9 +27,10 @@ export interface FetchedImage { bytes: Uint8Array; type: string }
 
 /**
  * root is the folder's absolute path in the OS's form, only to be shown; null when no folder is open. fullPathNeeded: the command line named something that cannot be
- * found, because it is not known where that was typed. sandboxed is of the app, not of the folder.
+ * found, because it is not known where that was typed. notFound: what it named, as it was typed, when nothing is there.
+ * sandboxed is of the app, not of the folder.
  */
-export interface Opened { root: string | null; rootName: string; file: string | null; fullPathNeeded: boolean; sandboxed: boolean }
+export interface Opened { root: string | null; rootName: string; file: string | null; fullPathNeeded: boolean; notFound: string | null; sandboxed: boolean }
 
 /**
  * A failure rejects. Its message is for the developer only (Electron puts its own words before it, and it may hold

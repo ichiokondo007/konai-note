@@ -2,7 +2,7 @@
 // shown on the right at a time.
 import type { MenuAction, Opened, View } from '../core/api.ts';
 import { crepeLabels, type Key } from '../core/i18n.ts';
-import { basename, fileKind, isWithin } from '../core/paths.ts';
+import { basename, dirname, fileKind, isWithin } from '../core/paths.ts';
 import type { SaveState } from '../core/saving.ts';
 import { nextView } from '../core/view.ts';
 import { dropFiles, findIn, installDebug, pasteFile, typeAtEnd } from './debug.ts';
@@ -11,6 +11,7 @@ import { listenToKeys } from './keys.ts';
 import { createLanguage } from './language.ts';
 import { createLastingLine } from './lastingLine.ts';
 import { createMessageLine } from './messageLine.ts';
+import { createNewNoteHint } from './newNoteHint.ts';
 import { openNote, type Note, type ViewState } from './note.ts';
 import { osActions } from './osActions.ts';
 import { painted } from './painted.ts';
@@ -72,6 +73,10 @@ export async function startShell(app: HTMLElement): Promise<void> {
   const views = createViewButtons(language, (view) => void chooseView(view));
   const content = element('div', 'content');
   const main = element('main', 'main', element('div', 'main-top', fileName, views.notice, views.element, toggle), content);
+  const hint = createNewNoteHint(content, say, () => void newNote());
+  let seesNote = true;
+  // Not while a file is on its way.
+  const showHint = (): void => hint.show(shown === NOTHING && !seesNote && !content.querySelector('.host'));
   /** Of the note that is open. */
   let saveState: SaveState | null = null;
   const stateText = element('span', 'save-state');
@@ -121,6 +126,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   function relabel(): Promise<void> {
     tree?.relabel();
     if (!tree) showWelcome();
+    showHint();
     return keepingFocus(content, noteNow, () => inTurn('viewFailed', async () => {
       await shown.note?.relabel();
       // A message in the place of a file.
@@ -185,6 +191,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     showSaveState();
     showViews(null);
     content.replaceChildren();
+    showHint();
   }
 
   // --- The views of a note ---
@@ -242,7 +249,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
     fileName.textContent = basename(path);
     showPath(path);
     const host = element('div', 'host');
-    content.append(host);
+    // Also in the place of the hint.
+    content.replaceChildren(host);
     try {
       shown = { file: path, ...await fill(host, path) };
       // A notice that came while it was being opened found no note to tell.
@@ -356,6 +364,14 @@ export async function startShell(app: HTMLElement): Promise<void> {
     return null;
   }
 
+  /** Asks for its name in the list: beside the open note, or in the project's folder. */
+  async function newNote(): Promise<void> {
+    if (!tree) return pickFolder();
+    // The input is in the list.
+    if (!settings.now.sidebar) toggleSide();
+    await tree.newNote(shown.note ? dirname(shown.note.path) : '');
+  }
+
   function create(path: string, dir: boolean): Promise<Key | null> {
     return change('createFailed', async () => {
       await api.create(path, dir);
@@ -398,9 +414,15 @@ export async function startShell(app: HTMLElement): Promise<void> {
   }
 
   /** What the welcome says. */
-  let welcome: Key = 'welcome';
+  let welcome = (): string => say('welcome');
   function showWelcome(): void {
-    frame.replaceChildren(noticeView(say(welcome), { label: say('openFolder'), run: () => { void pickFolder(); } }), status);
+    frame.replaceChildren(noticeView(welcome(), { label: say('openFolder'), run: () => { void pickFolder(); } }), status);
+  }
+
+  function listed(sees: boolean): void {
+    if (sees === seesNote) return;
+    seesNote = sees;
+    showHint();
   }
 
   /** The right side must be empty by now. */
@@ -409,7 +431,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
     wanted = null;
     watchLine.show(false);
     unprotectedLine.show(!opened.sandboxed);
-    welcome = opened.fullPathNeeded ? 'fullPathNeeded' : 'welcome';
+    const { fullPathNeeded, notFound } = opened;
+    welcome = () => (notFound === null ? say(fullPathNeeded ? 'fullPathNeeded' : 'welcome') : say('notFound', { path: notFound }));
     if (opened.root === null) return showWelcome();
     project.textContent = opened.rootName;
     project.title = opened.root;
@@ -417,7 +440,9 @@ export async function startShell(app: HTMLElement): Promise<void> {
     const old = list;
     list = element('div', 'tree');
     old.replaceWith(list);
-    tree = createTree(list, say, { open, openNew, create, rename, trash, openWithOs, revealInFolder });
+    seesNote = true;
+    showHint();
+    tree = createTree(list, say, { open, openNew, create, rename, trash, openWithOs, revealInFolder, listed });
     frame.replaceChildren(panes, status);
     await tree.refresh();
     if (opened.file !== null) await show(opened.file);
@@ -452,6 +477,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
 
   function act(action: MenuAction): void {
     switch (action) {
+      case 'newNote': void newNote(); break;
       case 'openFolder': void pickFolder(); break;
       case 'save': void shown.note?.save(); break;
       case 'undo':
