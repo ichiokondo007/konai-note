@@ -241,6 +241,9 @@ try {
   const long = [BEFORE, ...Array.from({ length: 400 }, (_, i) => `C:\\a long PATH\\folder ${i}`), ';'].join(';');
   over(`all that may be in a PATH, ${long.length} characters`, folder, value(long), after(long));
   over('no PATH at all', folder, null, value(folder));
+  // The very same text: the one case in which it could be taken for ours, and be taken out.
+  const theirs = value(`C:\\a;${folder};C:\\b`);
+  over('there before, the same', folder, theirs, theirs);
   // All in one: each of them alone would do for a second entry.
   const written = `"%USERPROFILE%\\${relative(realpathSync.native(homedir()), folder).toUpperCase()}\\"`;
   const before = value(`C:\\a;${written};C:\\b`);
