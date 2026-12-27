@@ -37,8 +37,9 @@ export interface Opened { root: string | null; rootName: string; file: string | 
 /**
  * A failure rejects. Its message is for the developer only (Electron puts its own words before it, and it may hold
  * absolute paths): the page must not match on it or show it, but say what failed in its own words.
+ * OsFile is what a file is called where this is used (the browser's File): it is not known here.
  */
-export interface KonaiNoteApi {
+export interface KonaiNoteApi<OsFile> {
   settings(): Promise<Settings>;
   /**
    * Holds for the whole app at once (the colours of the page come from there, too), also when it rejects because it
@@ -94,7 +95,7 @@ export interface KonaiNoteApi {
   /** Where a file of the OS is in the opened folder; null when it is not in it. */
   relativePath(absolute: string): Promise<string | null>;
   /** The absolute path of a file that was dropped or pasted; '' when it is not on the disk (a screenshot). */
-  pathOf(file: File): string;
+  pathOf(file: OsFile): string;
   /** The paths that were changed, by this app or anything else, from follow on. */
   onChanged(cb: (paths: string[]) => void): void;
   /** The changes in the opened folder cannot be followed any more: the folder is gone, or the OS does not go on. */

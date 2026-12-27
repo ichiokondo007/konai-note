@@ -194,7 +194,7 @@ async function showAbout(): Promise<void> {
 }
 
 /** The handlers of window.konaiNote, one for each method that asks something of this process. */
-const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'onFollowLost' | 'onMenu' | 'onFlush'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi[K]> } = {
+const handlers: { [K in Exclude<keyof KonaiNoteApi<never>, 'pathOf' | 'onChanged' | 'onFollowLost' | 'onMenu' | 'onFlush'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi<never>[K]> } = {
   settings: async () => settings.now,
   saveSettings: async (value) => {
     const before = settings.now;

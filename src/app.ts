@@ -9,7 +9,7 @@ import { ignoreStillPointer } from './editor/stillPointer.ts';
 import { followTheme } from './editor/theme.ts';
 
 declare global {
-  interface Window { konaiNote: KonaiNoteApi }
+  interface Window { konaiNote: KonaiNoteApi<File> }
 }
 
 // Before anything is shown.

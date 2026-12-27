@@ -2,7 +2,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { isMenuAction, type KonaiNoteApi } from '../core/api.ts';
 
-const api: KonaiNoteApi = {
+const api: KonaiNoteApi<File> = {
   settings: () => ipcRenderer.invoke('settings'),
   saveSettings: (settings) => ipcRenderer.invoke('saveSettings', settings),
   opened: () => ipcRenderer.invoke('opened'),
