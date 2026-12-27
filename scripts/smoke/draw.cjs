@@ -303,6 +303,8 @@ exports.drawInNote = (tools) => async (debug, js, wc, logged) => {
   await expectSoon('draw:note:made-after-all', async () => [await shown(), await message()], [[NOT_DRAWN, NOT_DRAWING, LOST, 60], ''], TRIES);
   await redraw('draw:note:not-a-drawing', 1);
   await expectSoon('draw:note:not-a-drawing', message, '図を読めません', TRIES);
+  await redraw('draw:note:nothing-drawn', 0);
+  await expectSoon('draw:note:nothing-drawn', message, 'まだ描かれていません', TRIES);
   put('asset/konai/empty.konai', drawing(2));
   await expectSoon('draw:note:drawn-now', shown, [20, NOT_DRAWING, LOST, 60], TRIES);
   put('asset/konai/empty.konai', drawing(0));

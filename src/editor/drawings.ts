@@ -35,7 +35,7 @@ export function createDrawings(message: MessageLine, showing: () => unknown): Dr
   });
 
   async function redraw({ drawing }: Drawing): Promise<void> {
-    message.clear(['drawNone', 'drawFailed', 'imageNotDrawing']);
+    message.clear(['drawNone', 'drawFailed', 'imageNotDrawing', 'imageNotDrawn']);
     const asked = showing();
     const how = await api.redraw(drawing).catch((cause: unknown) => {
       console.error(cause);
@@ -47,6 +47,7 @@ export function createDrawings(message: MessageLine, showing: () => unknown): Dr
     else if (how === 'failed') message.show('drawFailed');
     // Its old picture may still be there, and nothing else would say why that stays.
     else if (how === 'notDrawing') message.show('imageNotDrawing');
+    else if (how === 'empty') message.show('imageNotDrawn');
   }
 
   return {
