@@ -20,7 +20,10 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   const lock = (folder) => {
     if (LOCKS) {
       fs.chmodSync(path.join(dir, folder), 0o555);
-      return () => fs.chmodSync(path.join(dir, folder), 0o755);
+      const open = () => fs.chmodSync(path.join(dir, folder), 0o755);
+      // Also when a check throws: the runner could not remove the folder.
+      process.once('exit', open);
+      return open;
     }
     for (const name of ['write', 'writeBytes', 'createFile']) {
       answers[name] = async (e, rel, ...rest) => (path.posix.dirname(rel) === folder ? 'noPermission' : real[name](e, rel, ...rest));
