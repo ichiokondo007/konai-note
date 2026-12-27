@@ -22,11 +22,11 @@ const LONGEST_MS = 10_000;
  * process may be busy. What was seen less long ago may be half of a `git pull`.
  */
 const LATE_MS = 5000;
-/** How long one that has failed is left alone; twice as long each time that it fails again, up to the second. */
+/** One that has failed is tried again after this time, and after twice as long each time that it fails again, up to the second. */
 const AGAIN_MS = 60_000;
 const AGAIN_AT_MOST_MS = 60 * 60_000;
 
-/** For one folder: another one gets its own. None of these rejects. */
+/** For one folder: another one gets its own. None of these rejects. What has failed is tried again by itself: see AGAIN_MS. */
 export interface DrawingPictures {
   /** As they were told last. */
   readonly all: Drawing[];
@@ -74,6 +74,9 @@ interface Pair {
   writable: boolean;
 }
 
+/** When the next try is, and how long that was waited for. */
+interface Again { wait: number; until: number }
+
 /**
  * What is known of a drawing: by looks, and by the picture that was written here. What else is seen while that is made may
  * be half of a change.
@@ -95,8 +98,11 @@ interface Known {
    * it, a change counts as one.
    */
   at: number;
-  /** The last failure, with what it was of (sameAs), and until when that is left alone. null: none, or it was made since. */
-  failed: { why: 'none' | 'failed'; hash: string; of: string; wait: number; until: number } | null;
+  /**
+   * The last failure, with what it was of (sameAs). again: null when there was no konai-draw, see absent. null: none, or it
+   * was made since, or needs no picture any more.
+   */
+  failed: { why: 'none' | 'failed'; hash: string; of: string; again: Again | null } | null;
 }
 
 const sha256 = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
@@ -111,6 +117,8 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
   const over = new AbortController();
   const known = new Map<string, Known>();
   let told: Drawing[] = [];
+  /** There was no konai-draw at the last try: the same for all drawings. null: not so, or one was made since. */
+  let absent: Again | null = null;
   /** What onDrawFailed was given since the last picture was made. */
   const toldWhy = new Set<string>();
 
@@ -124,6 +132,11 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
   /** Since when something has changed that was not looked at in quiet yet, and more may come; null: there is nothing. */
   let stirred: number | null = null;
   let cancel = (): void => {};
+
+  /** For what has failed: nothing else may come that has it tried again. */
+  let cancelAgain = (): void => {};
+  /** Not before this: the folder could not be read. */
+  let unreadUntil = -Infinity;
 
   function tell(): void {
     if (over.signal.aborted) return;
@@ -233,6 +246,7 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
         continue;
       }
       toldWhy.clear();
+      absent = null;
       // These belong together, whatever comes: no look is needed to know that.
       Object.assign(known.get(drawing) ?? {}, { png: sha256(marked), since: pair.hash, at: -Infinity });
       return put === 'written' ? 'made' : 'same';
@@ -257,10 +271,33 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
         return 'failed' as const;
       });
       if (!over.signal.aborted) noteFailure(drawing, how, askers.length > 0);
+      if (how === 'none') leaveAbsent();
       for (const answer of askers) answer(how ?? 'failed');
     }
     atWork = null;
     tell();
+    planAgain();
+  }
+
+  /** There is no konai-draw: those that have failed for that before are not tried one by one, unless they are asked for. */
+  function leaveAbsent(): void {
+    for (const [drawing, askers] of waiting) if (askers.length === 0 && known.get(drawing)?.failed?.why === 'none') waiting.delete(drawing);
+  }
+
+  /** A try before its time changes nothing about the next one. */
+  function after(before: Again | null): Again {
+    if (before && now() < before.until) return before;
+    const wait = before ? Math.min(2 * before.wait, AGAIN_AT_MOST_MS) : AGAIN_MS;
+    return { wait, until: now() + wait };
+  }
+
+  /** One timer, for the first that is to be tried again. None while one is made, or after a notice: what follows plans again. */
+  function planAgain(): void {
+    cancelAgain();
+    cancelAgain = () => {};
+    if (over.signal.aborted || atWork !== null || stirred !== null) return;
+    const untils = [...known.values()].flatMap(({ failed }) => (failed ? [(failed.again ?? absent)?.until ?? now()] : []));
+    if (untils.length > 0) cancelAgain = later(() => void lookSoon(), Math.max(Math.max(Math.min(...untils), unreadUntil) - now(), 0));
   }
 
   function noteFailure(drawing: string, how: Redrawn | null, isAsked: boolean): void {
@@ -274,11 +311,8 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
     const before = one.failed;
     const { hash } = making;
     const of = sameAs(making);
-    const isAgain = before?.why === 'failed' && how === 'failed' && before.of === of;
-    // That a person tries it does not put off the next try.
-    if (isAsked && isAgain) return;
-    const wait = isAgain ? Math.min(2 * before.wait, AGAIN_AT_MOST_MS) : AGAIN_MS;
-    one.failed = { why: how, hash, of, wait, until: now() + wait };
+    if (how === 'none') absent = after(absent);
+    one.failed = { why: how, hash, of, again: how === 'none' ? null : after(before?.of === of ? before.again : null) };
     // One that fails each time is not told again for each other one that is made between.
     if (isAsked || (before?.why === how && before.hash === hash) || toldWhy.has(how)) return;
     toldWhy.add(how);
@@ -288,16 +322,21 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
   function work(): void {
     if (waiting.size > 0) atWork ??= makeAll();
     tell();
+    planAgain();
+  }
+
+  function isNeeded(one: Known, pair: Pair): boolean {
+    // Where it cannot be read, or no picture can be written, the person is to hear of it.
+    if (pair.state === 'unreadable' || (pair.state === 'drawn' && !pair.writable)) return true;
+    return pair.state === 'drawn' && isOld(one, pair);
   }
 
   /** Whether a look has the picture made. isEager: what has failed is not left alone, nor what may be about to fail. */
   function isTurn(drawing: string, one: Known, pair: Pair, isEager: boolean): boolean {
     if (waiting.has(drawing) || (!isEager && drawing === current && making && sameAs(making) === sameAs(pair))) return false;
     // No program is started where there is none: that may be tried each time.
-    if (!isEager && one.failed?.why === 'failed' && one.failed.of === sameAs(pair) && now() < one.failed.until) return false;
-    // Where it cannot be read, or no picture can be written, the person is to hear of it.
-    if (pair.state === 'unreadable' || (pair.state === 'drawn' && !pair.writable)) return true;
-    return pair.state === 'drawn' && isSettled(one) && isOld(one, pair);
+    if (!isEager && one.failed?.again && one.failed.of === sameAs(pair) && now() < one.failed.again.until) return false;
+    return isNeeded(one, pair) && (pair.state === 'unreadable' || !pair.writable || isSettled(one));
   }
 
   /** The next look is eager: see isTurn. */
@@ -312,11 +351,19 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
       for (const drawing of drawings) {
         const pair = await readPair(drawing);
         if (over.signal.aborted) return;
-        if (pair === null) known.delete(drawing);
-        else if (isTurn(drawing, note(drawing, pair), pair, isEager)) waiting.set(drawing, []);
+        if (pair === null) {
+          known.delete(drawing);
+          continue;
+        }
+        const one = note(drawing, pair);
+        if (isTurn(drawing, one, pair, isEager)) waiting.set(drawing, []);
+        // Repaired by someone else. While more may come, it may be half of that.
+        else if (stirred === null && !isNeeded(one, pair)) one.failed = null;
       }
+      unreadUntil = -Infinity;
     } catch (cause) {
       console.error(cause);
+      unreadUntil = now() + AGAIN_MS;
     }
     work();
   }
@@ -356,6 +403,7 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
       }
       // Whatever else changes: it may be of the same `git pull`, which goes on.
       if (stirred !== null) waitForQuiet();
+      planAgain();
     },
     lookAtAll: () => {
       eager = true;
@@ -373,6 +421,7 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
     stop: async () => {
       over.abort();
       cancel();
+      cancelAgain();
       for (const answer of [...waiting.values()].flat()) answer('failed');
       waiting.clear();
       await atWork;
