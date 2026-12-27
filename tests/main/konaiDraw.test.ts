@@ -3,7 +3,7 @@ import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -14,7 +14,7 @@ import { createPackageFromFiles } from '@electron/asar';
 import { build } from 'esbuild';
 // @ts-expect-error: the scripts have no types.
 import { bundles } from '../../scripts/bundles.mjs';
-import { createKonaiDraw, type KonaiDraw } from '../../src/main/konaiDraw.ts';
+import { createKonaiDraw, type Found, type KonaiDraw } from '../../src/main/konaiDraw.ts';
 
 const windows = process.platform === 'win32';
 const FAKE = path.resolve(import.meta.dirname, '../../scripts/smoke/fakeDraw.cjs');
@@ -55,8 +55,8 @@ async function bench(t: TestContext) {
   const drawing = path.join(dir, '図 1.konai');
   await fs.writeFile(drawing, JSON.stringify({ type: 'konai-draw', version: 2, elements: [{}, {}, {}] }));
 
-  /** Makes the program dir/name of this code, in place of the one before. */
-  async function program(name: string, code: string): Promise<string> {
+  /** Makes the program dir/name of this code, in place of the one before. Only by time can it be told from that. */
+  async function program(name: string, code: string, time = new Date()): Promise<string> {
     const file = path.join(dir, name);
     await fs.mkdir(path.dirname(file), { recursive: true });
     if (windows) {
@@ -64,14 +64,13 @@ async function bench(t: TestContext) {
       // The one before may be held for a moment after its end.
       await fs.rm(file, { force: true, maxRetries: 20, retryDelay: 50 });
       await fs.copyFile(launcher, file);
-      // The copy has the time of the launcher.
-      await fs.utimes(file, new Date(), new Date());
-    } else await fs.writeFile(file, `#!${process.execPath}\n${code}`, { mode: 0o755 });
+    } else await fs.writeFile(file, `#!${process.execPath}\n${code}`.padEnd(4000), { mode: 0o755 });
+    await fs.utimes(file, time, time);
     return file;
   }
   return {
     dir, temp, log, drawing, program,
-    fake: (name: string, how: string, more = '') => program(name, `process.env.FAKE_DRAW = ${JSON.stringify(how)}; process.env.FAKE_DRAW_LOG = ${JSON.stringify(log)}; require(${JSON.stringify(FAKE)}); ${more}`),
+    fake: (name: string, how: string, more = '', time?: Date) => program(name, `process.env.FAKE_DRAW = ${JSON.stringify(how)}; process.env.FAKE_DRAW_LOG = ${JSON.stringify(log)}; require(${JSON.stringify(FAKE)}); ${more}`, time),
     starts: (what?: Start['what']): Start[] => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Start) : [])
       .filter((start) => what === undefined || start.what === what),
   };
@@ -118,6 +117,12 @@ async function nothingLeft({ starts, temp }: Bench): Promise<void> {
   assert.deepEqual(await fs.readdir(temp), []);
 }
 
+/** What keeps the fake from ending before the file go is there. */
+const waitFor = (go: string): string => `const waiting = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(go)})) clearInterval(waiting); }, 10); setTimeout(() => clearInterval(waiting), 60000).unref();`;
+
+/** What keeps the fake running after it was given a drawing, as a window does. */
+const STAYS = "if (!process.argv.includes('--konai-render')) setTimeout(() => {}, 60000);";
+
 /** After this a test fails rather than to give even more time. */
 const LONGEST_MS = 60_000;
 
@@ -131,6 +136,13 @@ async function withEnough({ starts }: Bench, what: Start['what'], work: (ms: num
 
 const none = { kind: 'none' } as const;
 
+/** Without how long the answer took: the computer may be busy. */
+function told(found: Found | { kind: 'stopped' }) {
+  if (!('slow' in found)) return found;
+  const { slow: _slow, ...rest } = found;
+  return rest;
+}
+
 /** With much time, where that is not what the test is about: the computer may be busy. */
 const drawWith = (o: Parameters<typeof createKonaiDraw>[0]): KonaiDraw => createKonaiDraw({ aboutMs: LONGEST_MS, renderMs: LONGEST_MS, ...o });
 
@@ -139,8 +151,8 @@ test('find: konai-draw that answers is ready; it is asked once, and leaves nothi
   const file = await b.fake(name, 'new');
   const draw = drawWith({ places: () => [file], root: () => b.temp });
   const ready = { kind: 'ready', program: { command: file, args: [] } };
-  assert.deepEqual(await Promise.all([draw.find(), draw.find(), draw.look(file)]), [ready, ready, ready]);
-  assert.deepEqual(await draw.find(), ready);
+  assert.deepEqual((await Promise.all([draw.find(), draw.find(), draw.look(file), draw.find({ again: true })])).map(told), [ready, ready, ready, ready]);
+  assert.deepEqual(told(await draw.find()), ready);
   assert.equal(b.starts().length, 1);
   const [{ args, cwd }] = b.starts() as [Start];
   assert.equal(cwd, realpathSync.native(os.homedir()));
@@ -169,7 +181,7 @@ test('find: passes over what is not there, no file, no program, or not konai-dra
   assert.deepEqual(await drawWith({ places: () => [], root: () => null }).find(), none);
   const file = await b.fake(name, 'new');
   const draw = drawWith({ places: () => [...others, file], root: () => null });
-  assert.deepEqual(await draw.find(), { kind: 'ready', program: { command: file, args: [] } });
+  assert.deepEqual(told(await draw.find()), { kind: 'ready', program: { command: file, args: [] } });
   for (const one of others) assert.deepEqual(await draw.look(one), none, one);
   await nothingLeft(b);
 });
@@ -193,18 +205,18 @@ test('find: one that is ready comes before an old one, and that before one witho
     const it = await drawWith({ places: () => places, root: () => null, aboutMs }).find();
     // With too little time the old one gives no answer either.
     if (it.kind === 'noAnswer') continue;
-    assert.deepEqual(it, { kind: 'old', program: { command: old, args: [] } });
+    assert.deepEqual(told(it), { kind: 'old', program: { command: old, args: [] } });
     break;
   }
   await nothingLeft(b);
 });
 
-test('find: one that never answers is ended with all it has started, and asked again the next time', async (t) => {
+test('find: one that never answers is ended with all it has started', async (t) => {
   const b = await bench(t);
   const file = await b.fake(name, 'hang');
   await withEnough(b, 'about', async (aboutMs) => {
     const draw = drawWith({ places: () => [file], root: () => null, aboutMs });
-    assert.deepEqual(await draw.find(), { kind: 'noAnswer', program: { command: file, args: [] } });
+    assert.deepEqual(await draw.find(), { kind: 'noAnswer', program: { command: file, args: [] }, slow: true });
     assert.equal(await draw.open(b.drawing), 'noAnswer');
     assert.equal(await draw.render(b.drawing, new AbortController().signal), 'failed');
   });
@@ -246,7 +258,7 @@ test('a folder that is opened while konai-draw is asked counts as well', async (
   const b = await bench(t);
   const go = path.join(b.dir, 'go');
   // It does not end before go is there.
-  const file = await b.fake(path.join('project', name), 'new', `while (!require('node:fs').existsSync(${JSON.stringify(go)}));`);
+  const file = await b.fake(path.join('project', name), 'new', waitFor(go));
   let root: string | null = null;
   const draw = drawWith({ places: () => [file], root: () => root });
   const both = Promise.all([draw.open(b.drawing), draw.render(b.drawing, new AbortController().signal)]);
@@ -257,10 +269,142 @@ test('a folder that is opened while konai-draw is asked counts as well', async (
   assert.equal(b.starts().length, 1);
 });
 
-test('Windows: konai-draw.exe that ends with 1 is an old one, also when what it said is lost', async (t) => {
+test('Windows: konai-draw*.exe that ends with 1 is an old one, also when what it said is lost', async (t) => {
   const b = await bench(t);
-  const file = await b.fake('konai-draw.exe', 'silent');
-  assert.equal((await drawWith({ places: () => [file], root: () => null }).find()).kind, windows ? 'old' : 'none');
+  const kindOf = async (name: string) => (await drawWith({ places: () => [], root: () => null }).look(await b.fake(name, 'silent'))).kind;
+  for (const name of ['konai-draw.exe', 'konai-draw-0.9.3-windows-x64.exe', 'Konai-Draw 0.9.3.EXE']) assert.equal(await kindOf(name), windows ? 'old' : 'none', name);
+  for (const name of ['my-konai-draw.exe', 'konai-note.exe']) assert.equal(await kindOf(name), 'none', name);
+});
+
+test('what a program is, is remembered whatever it is, until its file is another or it is asked for anew', async (t) => {
+  const time = new Date(1_700_000_000_000);
+  for (const [before, kind] of [['hang', 'noAnswer'], ['silent', 'none'], ['old', 'old'], ['new', 'ready']] as const) {
+    const b = await bench(t);
+    // Not by the name konai-draw.exe: with that, one that is silent is an old one on Windows.
+    const file = await b.fake(otherName, before, '', time);
+    const now = before === 'old' ? 'new' : 'old';
+    const nowKind = before === 'old' ? 'ready' : 'old';
+    const draw = createKonaiDraw({ places: () => [file], root: () => null, aboutMs: before === 'hang' ? 1000 : LONGEST_MS });
+    assert.equal((await draw.find()).kind, kind);
+    // Of the same time and size, so that it can only be told by asking.
+    await b.fake(otherName, now, '', time);
+    const { length } = b.starts();
+    assert.equal((await draw.find()).kind, kind);
+    if (before === 'hang') {
+      assert.equal(await draw.render(b.drawing, new AbortController().signal), 'failed');
+      assert.equal(b.starts().length, length);
+      continue;
+    }
+    assert.equal(b.starts().length, length);
+    assert.equal((await draw.find({ again: true })).kind, nowKind);
+    assert.equal((await draw.find()).kind, nowKind);
+    await b.fake(otherName, before, '', time);
+    assert.equal((await draw.look(file)).kind, kind);
+    assert.equal((await draw.find()).kind, kind);
+  }
+});
+
+test('one that gave no answer is asked anew by look and by find again', async (t) => {
+  const b = await bench(t);
+  const time = new Date(1_700_000_000_000);
+  const go = path.join(b.dir, 'go');
+  for (const anew of [(draw: KonaiDraw, _file: string) => draw.find({ again: true }), (draw: KonaiDraw, file: string) => draw.look(file)]) {
+    await fs.rm(go, { force: true });
+    // It takes its time only as long as go is not there.
+    const file = await b.fake(name, 'new', waitFor(go), time);
+    let kind = '';
+    for (let aboutMs = 1000; kind !== 'ready'; aboutMs *= 2) {
+      assert.ok(aboutMs <= LONGEST_MS, 'it gives no answer');
+      await fs.rm(go, { force: true });
+      const draw = createKonaiDraw({ places: () => [file], root: () => null, aboutMs });
+      assert.equal((await draw.find()).kind, 'noAnswer');
+      await fs.writeFile(go, '');
+      assert.equal((await draw.find()).kind, 'noAnswer');
+      kind = (await anew(draw, file)).kind;
+    }
+  }
+});
+
+test('an installer is never started', async (t) => {
+  const b = await bench(t);
+  const installers: string[] = [];
+  for (const name of ['konai-draw-0.9.5-windows-x64-setup.exe', 'konai-draw Setup 0.9.3.exe', 'SETUP.exe']) installers.push(await b.fake(name, 'new'));
+  const { signal } = new AbortController();
+  const isRefused = async (file: string): Promise<void> => {
+    const draw = drawWith({ places: () => [file], root: () => null });
+    assert.deepEqual(await draw.look(file), { kind: 'installer' }, file);
+    assert.deepEqual([await draw.find(), await draw.find({ again: true })], [none, none], file);
+    assert.deepEqual([await draw.open(b.drawing), await draw.render(b.drawing, signal)], ['none', 'none'], file);
+  };
+  for (const file of installers) await isRefused(file);
+  assert.deepEqual(await drawWith({ places: () => [], root: () => null }).look(path.join(b.dir, 'gone-setup.exe')), none);
+  assert.deepEqual(b.starts(), []);
+  // Only the name of the file counts, not that of its folder.
+  const file = await b.fake(path.join('setup', name), 'new');
+  assert.equal((await drawWith({ places: () => [...installers, file], root: () => null }).find()).kind, 'ready');
+  const { length } = b.starts();
+  const [hidden, named] = [path.join(b.dir, 'hidden.exe'), path.join(b.dir, 'named-setup.exe')];
+  try {
+    await fs.symlink(installers[0]!, hidden, 'file');
+    await fs.symlink(file, named, 'file');
+  } catch (err) {
+    if (!windows) throw err;
+    return t.skip('no right to make symlinks');
+  }
+  for (const link of [hidden, named]) await isRefused(link);
+  assert.equal(b.starts().length, length);
+});
+
+test('slow: the answer took more than five seconds', async (t) => {
+  const b = await bench(t);
+  const file = await b.fake(name, 'new');
+  const began = performance.now();
+  const quick = await drawWith({ places: () => [file], root: () => null }).find();
+  if (performance.now() - began < 5000) assert.ok('slow' in quick && !quick.slow);
+  await b.fake(name, 'new', 'setTimeout(() => {}, 5500);');
+  const draw = drawWith({ places: () => [file], root: () => null });
+  for (const found of [await draw.find(), await draw.find()]) assert.ok('slow' in found && found.slow);
+});
+
+test('look and open: stopped at once by the signal, and what konai-draw answers after that is remembered', async (t) => {
+  for (const how of ['look', 'open'] as const) {
+    const b = await bench(t);
+    const go = path.join(b.dir, 'go');
+    const file = await b.fake(path.join('a', name), 'old', waitFor(go));
+    const next = await b.fake(path.join('b', name), 'new');
+    const draw = drawWith({ places: () => [file, next], root: () => null });
+    const ask = async (signal: AbortSignal) => (how === 'open' ? draw.open(b.drawing, signal) : (await draw.look(file, signal)).kind);
+    assert.equal(await ask(AbortSignal.abort()), 'stopped');
+    const stop = new AbortController();
+    const asked = ask(stop.signal);
+    await until('the question', () => b.starts().length > 0);
+    stop.abort();
+    // It does not end before go is there.
+    assert.equal(await asked, 'stopped');
+    assert.equal(b.starts().length, 1);
+    await fs.writeFile(go, '');
+    await until('the end of the question', () => readdirSync(b.temp).length === 0);
+    // The next one would be asked at once, if at all.
+    await sleep(200);
+    assert.equal(b.starts().length, 1);
+    assert.equal((await draw.find()).kind, 'ready');
+    assert.deepEqual(b.starts().map(({ what }) => what), ['about', 'about']);
+  }
+});
+
+test('open: a signal that comes after the start changes nothing', async (t) => {
+  const b = await bench(t);
+  const file = await b.fake(name, 'new', STAYS);
+  const draw = drawWith({ places: () => [file], root: () => null });
+  const stop = new AbortController();
+  assert.equal(await draw.open(b.drawing, stop.signal), 'opened');
+  stop.abort();
+  await until('the start', () => b.starts('open').length > 0);
+  const { pid } = b.starts('open')[0]!;
+  await sleep(200);
+  assert.ok(runs(pid));
+  process.kill(pid);
+  await until('the end', () => !runs(pid));
 });
 
 test('what a program says it is, is checked', async (t) => {
@@ -354,9 +498,6 @@ test('render: the signal does not wait for the answer of konai-draw', async (t) 
   await finding;
   await nothingLeft(b);
 });
-
-/** What keeps the fake running after it was given a drawing, as a window does. */
-const STAYS = "if (!process.argv.includes('--konai-render')) setTimeout(() => {}, 60000);";
 
 test('open: the drawing is the one argument, and its window is not waited for', async (t) => {
   const b = await bench(t);
@@ -521,7 +662,7 @@ test('fixed: that program and no other, with its own arguments and environment',
   const other = await b.fake(name, 'new');
   const fixed = { command: realpathSync.native(process.execPath), args: [FAKE], env: { FAKE_DRAW: 'old', FAKE_DRAW_LOG: b.log } };
   const draw = drawWith({ places: () => [other], root: () => null, fixed });
-  assert.deepEqual(await draw.find(), { kind: 'old', program: fixed });
+  assert.deepEqual(told(await draw.find()), { kind: 'old', program: fixed });
   assert.ok(await draw.render(b.drawing, new AbortController().signal) instanceof Uint8Array);
   assert.deepEqual(b.starts().map(({ env }) => env['FAKE_DRAW']), ['old', 'old']);
 });
