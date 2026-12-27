@@ -89,3 +89,34 @@ test('settings: a file broken meanwhile gets what holds here', async (t) => {
   await settings.change({ fontSize: 20 });
   assert.deepEqual(openSettings(file, DEFAULTS).now, { ...DEFAULTS, theme: 'dark', view: 'split', fontSize: 20 });
 });
+
+test('settings: a file that cannot be read just now is left alone, and what was chosen goes in later', async (t) => {
+  const file = path.join(await folder(t), 'settings.json');
+  let refused: string | null = null;
+  const a = openSettings(file, DEFAULTS, async (p) => {
+    if (refused) throw Object.assign(new Error('refused on purpose'), { code: refused });
+    return fs.readFile(p, 'utf8');
+  });
+  await a.change({ theme: 'light' });
+  await openSettings(file, DEFAULTS).change({ theme: 'dark', sideWidth: 300 });
+  const before = await fs.readFile(file, 'utf8');
+  for (const code of ['EBUSY', 'EPERM', 'EACCES']) {
+    refused = code;
+    await assert.rejects(a.change({ fontSize: a.now.fontSize + 1 }), { code });
+    assert.equal(await fs.readFile(file, 'utf8'), before);
+  }
+  assert.equal(a.now.fontSize, DEFAULTS.fontSize + 3);
+  // As at closing: the place of the window is told, and is the same one.
+  refused = null;
+  await a.change({ window: a.now.window });
+  assert.deepEqual(openSettings(file, DEFAULTS).now, { ...DEFAULTS, theme: 'dark', sideWidth: 300, fontSize: DEFAULTS.fontSize + 3 });
+});
+
+test('settings: a file that is gone meanwhile is made again of what holds here', async (t) => {
+  const file = path.join(await folder(t), 'settings.json');
+  const settings = openSettings(file, DEFAULTS);
+  await settings.change({ theme: 'dark' });
+  await fs.rm(file);
+  await settings.change({ sidebar: false });
+  assert.deepEqual(openSettings(file, DEFAULTS).now, { ...DEFAULTS, theme: 'dark', sidebar: false });
+});

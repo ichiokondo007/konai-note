@@ -16,8 +16,8 @@ export interface SettingsFile {
   settled(): Promise<void>;
 }
 
-/** A file that is not there or broken gives defaults, and is left as it is until something changes. */
-export function openSettings(file: string, defaults: Settings): SettingsFile {
+/** A file that is not there or broken gives defaults, and is left as it is until something changes. readText: for the tests. */
+export function openSettings(file: string, defaults: Settings, readText = (path: string): Promise<string> => readFile(path, 'utf8')): SettingsFile {
   let read: unknown = null;
   try {
     read = JSON.parse(readFileSync(file, 'utf8'));
@@ -28,15 +28,24 @@ export function openSettings(file: string, defaults: Settings): SettingsFile {
   /** What was changed here and is not in the file yet. */
   let unwritten: Partial<Settings> = {};
 
+  /** Empty when there is no file. One that cannot be read just now may have what another app has written: that is an error. */
+  async function textNow(): Promise<string> {
+    try {
+      return await readText(file);
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return '';
+      throw cause;
+    }
+  }
+
   async function write(): Promise<void> {
     const mine = unwritten;
     if (Object.keys(mine).length === 0) return;
     unwritten = {};
     try {
-      let text = '';
+      const text = await textNow();
       let there: unknown = null;
       try {
-        text = await readFile(file, 'utf8');
         there = JSON.parse(text);
       } catch {
         // Not there, or broken: what holds here is written.
