@@ -21,7 +21,7 @@ const codeOf = (err: unknown): unknown => (err instanceof Error && 'code' in err
 const isMissing = (err: unknown): boolean => codeOf(err) === 'ENOENT' || codeOf(err) === 'ENOTDIR';
 
 /** p's result; null when it fails because nothing is there. */
-async function orNull<T>(p: Promise<T>): Promise<T | null> {
+export async function orNull<T>(p: Promise<T>): Promise<T | null> {
   try {
     return await p;
   } catch (err) {
@@ -30,7 +30,8 @@ async function orNull<T>(p: Promise<T>): Promise<T | null> {
   }
 }
 
-function contains(dir: string, p: string): boolean {
+/** Whether p is dir or in it, by how both are written. */
+export function contains(dir: string, p: string): boolean {
   const rel = path.relative(dir, p);
   return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
@@ -143,7 +144,8 @@ export async function relativePath(root: string, absolute: string): Promise<stri
   }
 }
 
-async function locateChangeable(root: string, rel: string): Promise<Place> {
+/** See changeablePath. */
+export async function locateChangeable(root: string, rel: string): Promise<Place> {
   const place = await locateEntry(root, rel);
   for (const p of [path.relative(root, place.abs), place.real]) {
     if (p.split(path.sep).some((part) => part.toLowerCase() === '.git')) throw new Error('.git is not to be changed');
@@ -157,7 +159,7 @@ export async function changeablePath(root: string, rel: string): Promise<string>
 }
 
 /** changeablePath for a file to be written: also fails unless `may` (mayWrite.ts) takes it, and the file it leads to. */
-async function writablePath(root: string, rel: string, may: (path: string, real: string) => boolean): Promise<string> {
+export async function writablePath(root: string, rel: string, may: (path: string, real: string) => boolean): Promise<string> {
   const { abs, real } = await locateChangeable(root, rel);
   if (!may(rel, path.basename(real))) throw new Error('not a file to write');
   return abs;
@@ -266,16 +268,21 @@ export async function writeBytes(root: string, rel: string, bytes: Uint8Array): 
   await writeAtomic(abs, bytes);
 }
 
-/**
- * writeBytes for a new file, a note or a picture in asset/: false, and nothing written, when the name is taken by then.
- * No one sees half a file: it gets its name when all of it is on the disk.
- */
+/** writeBytes for a new file, a note or a picture in asset/: see createAt. */
 export async function createFile(root: string, rel: string, bytes: Uint8Array): Promise<boolean> {
   const abs = await writablePath(root, rel, (path, real) => isNoteFile(path, real) || isAssetPicture(path, real));
   await fs.mkdir(path.dirname(abs), { recursive: true });
+  return createAt(abs, bytes);
+}
+
+/**
+ * Makes a new file: false, and nothing written, when the name is taken by then. No one sees half a file: it gets its name
+ * when all of it is on the disk. abs is taken as it is, as in writeAtomic.
+ */
+export async function createAt(abs: string, data: string | Uint8Array): Promise<boolean> {
   const tmp = tmpBeside(abs);
   try {
-    await fs.writeFile(tmp, bytes, { flag: 'wx', flush: true });
+    await fs.writeFile(tmp, data, { flag: 'wx', flush: true });
     // Not a rename: that would replace what is there.
     await fs.link(tmp, abs).catch((err: unknown) => {
       if (codeOf(err) === 'EEXIST') throw err;
