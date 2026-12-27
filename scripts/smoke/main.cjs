@@ -1531,6 +1531,20 @@ async function outside(debug, js, wc, logged) {
   await expectSoon('outside:folder', tree, ['api.md']);
   put('texts/more.md', '');
   await expectSoon('outside:folder:followed', tree, ['api.md', 'more.md']);
+
+  // --- The folder itself is moved away and put back. Windows may keep it where it is, as it is being followed ---
+  if (process.platform === 'win32') return;
+  await debug('open', 'more.md');
+  const lost = () => js(`document.querySelector('.watch-lost').checkVisibility()`);
+  await expectSoon('outside:folder:lost:not-yet', async () => [await file(), await lost()], ['more.md', false]);
+  fs.renameSync(path.join(dir, 'texts'), path.join(dir, 'away'));
+  await expectSoon('outside:folder:lost', lost, true);
+  fs.renameSync(path.join(dir, 'away'), path.join(dir, 'texts'));
+  await click(wc, '.watch-lost button');
+  await expectSoon('outside:folder:again', async () => [await lost(), await bar(), await text()], [false, null, '']);
+  put('texts/more.md', '戻った\n');
+  put('texts/last.md', '');
+  await expectSoon('outside:folder:again:followed', async () => [await text(), await tree()], ['戻った\n', ['api.md', 'last.md', 'more.md']]);
 }
 
 async function view(debug, js, wc, logged) {
