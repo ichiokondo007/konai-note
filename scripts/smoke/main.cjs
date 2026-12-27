@@ -23,6 +23,7 @@ const { latePicture, latePictureAtTheEnd } = require('./latePicture.cjs');
 const { daily } = require('./daily.cjs');
 const { pictureInPanes } = require('./pictureInPanes.cjs');
 const { windowChecks } = require('./window.cjs');
+const { drags } = require('./drags.cjs');
 const { framesCanCall, guarded } = require('./guarded.cjs');
 
 const step = process.env.KONAI_NOTE_STEP;
@@ -3361,7 +3362,7 @@ const steps = {
     failedSave({ answers, check, click, dialog, expectSoon, menuItem, noteTools, press, shot, sleep, until }),
   ],
   outside: [outside],
-  images: [images, imagesBlocked, emptyParagraphs],
+  images: [images, imagesBlocked, emptyParagraphs, drags({ check, expectSoon, noteTools, press, until })],
   view: [view, changingView({ answers, check, expectSoon, kept, menuItem, noteTools, until }), pictureInPanes({ answers, check, expectSoon, noteTools, until })],
   daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }), daily({ answers, check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],

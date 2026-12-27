@@ -166,7 +166,7 @@ const STEPS = {
   },
   images: () => {
     const { dir, blocked, empty } = imageFiles();
-    return [[dir], [blocked], [empty]];
+    return [[dir], [blocked], [empty], [project('drags', { 'asset/plan.svg': DRAWING, 'picture.md': 'one\n\n![p](asset/plan.svg)\n\ntwo\n\nthree\n', 'table.md': '| a | b |\n| - | - |\n| x | y |\n| v | w |\n' })]];
   },
   view: () => {
     const fixtures = 'tests/fixtures/roundtrip';
