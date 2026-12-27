@@ -1,6 +1,6 @@
 // The panes of a note, and going from one view to another: the preview, the source, or both side by side. The file
-// and the saving are not known here (note.ts): what goes in and out is the content, which is the file's text without
-// its byte order mark, and with LF.
+// (noteFile.ts) and the saving (noteSaving.ts) are not known here: what goes in and out is the content, which is the
+// file's text without its byte order mark, and with LF.
 import type { View } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
 import type { CrepeLabels } from '../core/labels.ts';
