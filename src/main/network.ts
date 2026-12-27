@@ -22,6 +22,12 @@ function formOf(url: string): string | null {
   }
 }
 
+/** Whether two addresses are the same place, whatever part of it (`#…`) they name. */
+export function sameAddress(a: string, b: string): boolean {
+  const form = formOf(a);
+  return form !== null && form === formOf(b);
+}
+
 /** pageFiles are the addresses (`file:`) of all that the page is made of. */
 export function createGuard(pageFiles: string[]): Guard {
   const own = new Set(pageFiles.map(formOf));

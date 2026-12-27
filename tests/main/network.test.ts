@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createGuard } from '../../src/main/network.ts';
+import { createGuard, sameAddress } from '../../src/main/network.ts';
 
 const PAGE = 'file:///C:/Program%20Files/konai/src/index.html';
 const URL_A = 'https://example.com/a.png';
@@ -38,4 +38,9 @@ test('guard: the same address in another form', () => {
 test('guard: files are for the main process, the page has its own ones and the pictures of the folder', () => {
   const guard = createGuard([PAGE]);
   assert.deepEqual([PAGE, 'file:///etc/passwd', 'file://server/share/x.png', 'konai-asset://p/a.png'].map((url) => [guard.mayPass(url, true), guard.mayPass(url, false)]), [[true, true], [false, true], [false, true], [true, true]]);
+});
+test('sameAddress: one place, in any form, and whatever part of it is named', () => {
+  assert.equal(sameAddress(PAGE, 'file:///c:/Program Files/konai/src/index.html#a%20b'), true);
+  for (const url of ['file:///C:/Program%20Files/konai/src/index.htm', `${PAGE}?x`, 'https://example.com/', '', 'nonsense']) assert.equal(sameAddress(url, PAGE), false, url);
+  assert.equal(sameAddress('nonsense', 'nonsense'), false);
 });

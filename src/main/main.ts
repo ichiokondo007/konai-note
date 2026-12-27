@@ -1,6 +1,6 @@
 // The main process: the window, and what the page may ask for (window.konaiNote, see core/api.ts).
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, shell } from 'electron';
-import type { IpcMainEvent, MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, Menu, nativeTheme, net, protocol, shell } from 'electron';
+import type { MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
 import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -13,8 +13,10 @@ import { needsFullPath, target, typedIn } from './args.ts';
 import type { Target } from './args.ts';
 import { askThrough } from './ask.ts';
 import { fetchImage } from './fetchImage.ts';
+import { createIpc } from './ipc.ts';
 import { createLeftovers } from './leftovers.ts';
-import { createGuard } from './network.ts';
+import { createGuard, sameAddress } from './network.ts';
+import { limitPermissions } from './permissions.ts';
 import * as projectFs from './projectFs.ts';
 import { isSandboxed } from './protection.ts';
 import { keepQuiet } from './quiet.ts';
@@ -40,6 +42,11 @@ const page = pathToFileURL(path.join(__dirname, '..', 'src', 'index.html')).href
 /** All that may be loaded: the page is made of these files (src/index.html). */
 const guard = createGuard([page, ...['app.css', 'app.js'].map((name) => pathToFileURL(path.join(__dirname, name)).href)]);
 keepQuiet(guard);
+const isPage = (url: string): boolean => sameAddress(url, page);
+app.on('session-created', (session) => limitPermissions(session, isPage));
+/** Those of the app's own window. */
+const own = new WeakSet<WebContents>();
+const ipc = createIpc((contents) => own.has(contents), isPage);
 const ask = askThrough(guard);
 const say = (key: Key, vars?: Record<string, string>): string => t(settings.now.lang, key, vars);
 
@@ -226,7 +233,7 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'on
   relativePath: async (absolute) => projectFs.relativePath(openRoot(), str(absolute)),
 };
 for (const [name, handler] of Object.entries(handlers)) {
-  ipcMain.handle(name, (_e, ...args: unknown[]) => handler(...args));
+  ipc.handle(name, handler);
 }
 
 // The pictures of the opened folder, for <img>: konai-asset://p/<path>, each part of the path percent-encoded.
@@ -306,9 +313,7 @@ function flush(contents: WebContents): { answer: Promise<boolean>; stop(): void 
   let stop = (): void => {};
   const answer = new Promise<boolean>((resolve) => {
     // The answer to an earlier question, come too late, is not about what was typed since.
-    const onFlushed = (_e: IpcMainEvent, answered: unknown, saved: unknown): void => { if (answered === id) resolve(saved === true); };
-    ipcMain.on('flushed', onFlushed);
-    stop = () => { ipcMain.removeListener('flushed', onFlushed); };
+    stop = ipc.on('flushed', (answered, saved) => { if (answered === id) resolve(saved === true); });
   });
   contents.send('flush', id);
   return { answer, stop };
@@ -393,6 +398,7 @@ function createWindow(): void {
       spellcheck: false,
     },
   });
+  own.add(win.webContents);
   win.loadURL(page);
   // This app never navigates away from its own page or opens other windows.
   win.webContents.on('will-navigate', (e) => e.preventDefault());
@@ -415,7 +421,7 @@ app.whenReady().then(() => {
   reportStart(process.env, {
     stdout: process.stdout,
     // Nothing comes with it, and what does is not looked at.
-    onReady: (then) => { ipcMain.once('ready', () => { then().catch((cause: unknown) => console.error(cause)); }); },
+    onReady: (then) => { const stop = ipc.on('ready', () => { stop(); then().catch((cause: unknown) => console.error(cause)); }); },
     startedAt: () => process.getCreationTime(),
     root: () => current?.root ?? null,
     sandboxed: () => openedNow().sandboxed,
