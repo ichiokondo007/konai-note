@@ -36,8 +36,8 @@ export interface PaneOptions {
   labels: CrepeLabels;
   /** The URL that shows a picture, for what the Markdown has. */
   domUrl?: (src: string) => string;
-  /** Enter was pressed on this picture: gives whether it is one to load, and loads it. */
-  pressPicture?: (src: string) => boolean;
+  /** Enter was pressed on this picture: when it is one to load, loads it, and gives whether it is there then. */
+  pressPicture?: (src: string) => Promise<boolean> | null;
   /** Files were pasted, dropped or chosen: gives the pictures to put in for them. */
   takeFiles?: TakeFiles;
 }

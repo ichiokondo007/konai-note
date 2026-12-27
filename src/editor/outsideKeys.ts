@@ -2,6 +2,7 @@
 // arrow keys select a picture on their way by themselves, but for → before one in a line.
 import { Mark } from '@milkdown/kit/prose/model';
 import { NodeSelection, Plugin, TextSelection, type EditorState } from '@milkdown/kit/prose/state';
+import type { EditorView } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
 
 /**
@@ -18,8 +19,17 @@ function pictureAfter({ selection, storedMarks }: EditorState): number | null {
   return isEdge && !Mark.sameSet(storedMarks ?? $head.marks(), nodeAfter.marks) ? null : $head.pos;
 }
 
-/** press gives whether the picture that a note has written as src is one to load; then it is on its way. */
-export function outsideKeys(press: (src: string) => boolean) {
+/**
+ * The cursor goes behind the picture in a line that was loaded just now: selected, it would be replaced by what is typed
+ * next. Not when the person has gone elsewhere meanwhile.
+ */
+function goBehind(view: EditorView, picture: NodeSelection): void {
+  if (view.isDestroyed || !picture.node.isInline || !view.state.selection.eq(picture)) return;
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, picture.to)));
+}
+
+/** press loads the picture that a note has written as src, and gives whether it is there then; null: it is not one to load. */
+export function outsideKeys(press: (src: string) => Promise<boolean> | null) {
   /** The key that has loaded a picture is still down: it must not go on and put a paragraph after that. */
   let held = false;
   return $prose(() => new Plugin({
@@ -38,7 +48,10 @@ export function outsideKeys(press: (src: string) => boolean) {
           if (e.key !== 'Enter') return false;
           if (!e.repeat) {
             const { selection } = view.state;
-            held = view.editable && selection instanceof NodeSelection && typeof selection.node.attrs.src === 'string' && press(selection.node.attrs.src);
+            const picture = view.editable && selection instanceof NodeSelection && typeof selection.node.attrs.src === 'string' ? selection : null;
+            const loaded = picture && press(picture.node.attrs.src);
+            held = loaded !== null;
+            void loaded?.then((there) => { if (there) goBehind(view, picture!); });
           }
           if (held) e.preventDefault();
           return held;

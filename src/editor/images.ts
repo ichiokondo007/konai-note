@@ -83,8 +83,8 @@ ${line(detail ? 47 : 55, 14, 'text', text)}${line(70, 12, 'detail', detail)}</sv
 export interface Images {
   /** The URL that shows the picture a note has written as src. */
   domUrl(src: string): string;
-  /** Loads the outside picture that a note has written as src, if that is one to load. Gives whether it is. */
-  press(src: string): boolean;
+  /** Loads the outside picture that a note has written as src: gives whether it is there then. null: it is not one to load. */
+  press(src: string): Promise<boolean> | null;
   /** What is in pane can be changed, or not any more: Tab goes to the outside pictures only when it cannot. */
   named(pane: HTMLElement): void;
   /**
@@ -161,9 +161,8 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
     return null;
   }
 
-  const loading = new Set<string>();
-  async function load(src: string): Promise<void> {
-    loading.add(src);
+  const loading = new Map<string, Promise<boolean>>();
+  async function load(src: string): Promise<boolean> {
     show(src, waiting(src, 'imageLoading'));
     const address = src.startsWith('//') ? `https:${src}` : src;
     const image = await window.konaiNote.fetchImage(address).catch((cause: unknown) => {
@@ -171,14 +170,16 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
       return null;
     });
     loading.delete(src);
-    if (closed) return;
+    if (closed) return false;
     show(src, image ? { url: URL.createObjectURL(new Blob([new Uint8Array(image.bytes)], { type: image.type })), key: null } : waiting(src, 'imageFailed'));
+    return image !== null;
   }
 
-  function press(src: string): boolean {
-    const isWaiting = (outside.get(src)?.key ?? null) !== null;
-    if (isWaiting && !loading.has(src)) void load(src);
-    return isWaiting;
+  function press(src: string): Promise<boolean> | null {
+    if ((outside.get(src)?.key ?? null) === null) return null;
+    const loaded = loading.get(src) ?? load(src);
+    loading.set(src, loaded);
+    return loaded;
   }
 
   /** An outside picture that is not there is a button, with a name that says what a press does. */
