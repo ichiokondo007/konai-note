@@ -1,4 +1,5 @@
-// Runs the smoke steps, each against a throwaway profile of its own. KONAI_NOTE_STEPS picks some of them (all by default);
+// Runs the smoke steps, each against a throwaway profile of its own. KONAI_NOTE_STEPS picks some of them (a,b), or all
+// but some (-a,b); all by default.
 // KONAI_NOTE_SHOTS=<folder> saves pictures of the window there. KONAI_NOTE_TIMEOUT_MS is how long one start may take.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -358,8 +359,20 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
+/** The steps that KONAI_NOTE_STEPS names. One that there is not would be a check left out without a word. */
+function chosen(named = '') {
+  const all = Object.keys(STEPS);
+  if (named === '') return all;
+  const names = named.replace(/^-/, '').split(',');
+  const unknown = names.filter((name) => !all.includes(name));
+  if (unknown.length > 0) throw new Error(`KONAI_NOTE_STEPS: there is no step ${unknown.join(', ')}`);
+  const steps = named.startsWith('-') ? all.filter((step) => !names.includes(step)) : names;
+  if (steps.length === 0) throw new Error(`KONAI_NOTE_STEPS: ${named} leaves no step`);
+  return steps;
+}
+
 try {
-  for (const step of (process.env.KONAI_NOTE_STEPS || Object.keys(STEPS).join()).split(',')) {
+  for (const step of chosen(process.env.KONAI_NOTE_STEPS)) {
     if (stopped) break;
     console.log(`--- ${step} ---`);
     for (const [index, args] of STEPS[step]().entries()) {

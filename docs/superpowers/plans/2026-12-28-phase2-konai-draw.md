@@ -10,9 +10,9 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-26-konai-note-design.md`（4.2、4.3、6.2、6.3 のフェーズ 2、8.2）
 
-## 先に決めてほしいこと（PM へ）
+## 決めたこと（2026-12-28、PM）
 
-どれも、答えが無ければ「おすすめ」で進める。
+どれも「おすすめ」のとおりに決まった。
 
 1. **2 つ目の図を開いたとき、konai-draw はどう開くか。** おすすめ：今のウィンドウで開く（保存していない変更があれば聞く）。konai-draw はウィンドウも自動保存も 1 つの作りなので、いちばん小さい変更で済む。新しいウィンドウで開く形は、自動保存とメニューの作り直しになる。
 2. **一覧でフォルダを押したとき。** 設計書は「画像の入ったフォルダを選ぶと、右にサムネイル」。そのまま作ると、`docs/` を開きたいだけのときも、ノートがサムネイルに替わる。おすすめ：開閉の印（▸）を押したときは開閉だけ。名前を押したときは、開閉に加えて、画像があればサムネイル。
@@ -378,16 +378,17 @@ chooseKonaiDraw(): Promise<Found['kind'] | null>;
 
 ### Task 6: 図を開く
 
-**Files:** Modify `src/editor/images.ts`、`outsideKeys.ts`、`drawings.ts`、`fileView.ts`、`rightSide.ts`、`src/core/i18n.ts`。Test smoke の段 `draw`。
+**Files:** Modify `src/editor/images.ts`、`outsideKeys.ts`、`drawings.ts`、`fileView.ts`、`pictureGrid.ts`、`rightSide.ts`、`src/core/i18n.ts`。Test smoke の段 `draw`。
 
-**Interfaces — Consumes:** Task 4 の `Drawings.of`、Task 5 の `openDrawing` と、その知らせ。
+**Interfaces — Consumes:** Task 4 の `Drawings.of`、Task 7 の `pictureGrid.ts`、Task 5 の `openDrawing` と、その知らせ。
 
 - プレビューと、［並べる］の右で、図をダブルクリックすると konai-draw で開く。枠でも同じ。右クリックに［konai-draw で開く］、描かれていない図の枠に「ダブルクリックで konai-draw を開く」を足す。
 - キーボードでは、図を選んで Enter。`outsideKeys.ts` は、キーを受けるかどうかをその場で決めるので、`Drawings.of`（すぐ答える）を使う。
 - 対になる `.konai` が無い画像は、今までどおり。
 - 一覧で `.konai` を押すと、右に絵（あれば）と［konai-draw で開く］。`asset/konai/` の外の `.konai` は、開くのは `asset/konai/` の図だけという決まりのため、［フォルダで表示］だけにする。
+- サムネイルから開いた 1 枚の画面（Task 7）に、図のときだけ［編集］を足す。同じ道で開く。
 
-- [ ] **Step 1: 失敗する smoke を書く**：ダブルクリックで 1 度だけ届く。返事の前にもう 1 度しても、2 つ起動しない。ふつうの画像では何も届かない。Enter で届き、ふつうの画像の Enter は今までどおり。ダブルクリックしてもノートのファイルは変わらない。`.konai` を一覧で押したときの 2 通り。
+- [ ] **Step 1: 失敗する smoke を書く**：ダブルクリックで 1 度だけ届く。返事の前にもう 1 度しても、2 つ起動しない。ふつうの画像では何も届かない。Enter で届き、ふつうの画像の Enter は今までどおり。ダブルクリックしてもノートのファイルは変わらない。`.konai` を一覧で押したときの 2 通り。1 枚の画面の［編集］は、図だけにあり、押すと届く。
 - [ ] **Step 2:** FAIL を見る。
 - [ ] **Step 3:** 実装する。
 - [ ] **Step 4:** smoke の全段と `npm test` → PASS。
@@ -398,10 +399,10 @@ chooseKonaiDraw(): Promise<Found['kind'] | null>;
 **Files:** Create `src/editor/pictureGrid.ts`。Modify `src/editor/tree.ts`（印と名前の押し分け）、`rightSide.ts`、`shell.ts`、`src/style.css`、`src/core/i18n.ts`。Test smoke の段 `draw`、`settings`（英語と暗い色）。
 
 - 名前を押したフォルダに画像が 1 つでもあれば、右がサムネイルになる。前のノートは、ほかのファイルを開くときと同じ道で、保存してから閉じる。画像が無ければ、右は変わらない。
-- カード：絵（`loading="lazy"`）と名前。図には印（✎）。押すと 1 枚の画面：［← 一覧へ］、名前、図だけ［編集］（Task 6 の道）。矢印キーと Enter でも動き、スクリーンリーダーに名前と「図」が読まれる。
+- カード：絵（`loading="lazy"`）と名前。図には印（✎）。押すと 1 枚の画面：［← 一覧へ］と名前。［編集］は、開く道ができる Task 6 で足す。矢印キーと Enter でも動き、スクリーンリーダーに名前と「図」が読まれる。
 - 外での追加・削除・変更に付いてくる。変わったカードだけを読み直す。まだ描かれていない図も、枠のカードで出す。
 
-- [ ] **Step 1: 失敗するテストを書く**：画像のあるフォルダとないフォルダ、印と名前の押し分け。打ちかけのノートは保存されてから替わり、保存できないときは替わらない。200 枚の画像で、見えている分だけが読まれる。図のカードだけに印と［編集］。一覧を出している間に、画像が足される、消される、変わる、フォルダごと消える。
+- [ ] **Step 1: 失敗するテストを書く**：画像のあるフォルダとないフォルダ、印と名前の押し分け。打ちかけのノートは保存されてから替わり、保存できないときは替わらない。200 枚の画像で、見えている分だけが読まれる。図のカードだけに印。一覧を出している間に、画像が足される、消される、変わる、フォルダごと消える。
 - [ ] **Step 2:** FAIL を見る。
 - [ ] **Step 3:** 実装する。
 - [ ] **Step 4:** smoke の全段と `npm test` → PASS。明るい色と暗い色の画面を見る（`KONAI_NOTE_SHOTS`）。
@@ -444,8 +445,8 @@ copiedPicture(html: string): Promise<string | null>;
 
 1. **draw が動いていないとき**：note で `/konai-draw` → `通し`。draw が `通し.konai` を開いたことは、`KONAI_APP_DATA` の `live.json` で、draw が動いている間に見る（実体のパスで比べる。note が起動した draw には、開発者ツールの口が無い）。draw を終わらせる。
 2. **draw が動いているとき**：draw を `outside.mjs` で先に起動しておき、note で同じ図をダブルクリックする。draw の画面が `通し.konai` になる。draw のプロセスは 1 つのまま。
-3. draw の画面で、配る版にもある `window.__konaiDebug.applyOps` で四角を 1 つ描く（`outside.mjs` は、マウスとキーを送れない）。保存しないまま、もう 1 度 note でダブルクリック → 四角が残っている。
-4. 図のファイルに、外から丸を 1 つ足す（AI が直したときと同じ）。draw がつながり、自動保存が、四角と丸の両方をファイルに書く → ノートの画像が、枠から絵に替わる。`asset/通し.png` は PNG で、`markOf` が今の図のハッシュ。Ctrl+S は draw のメニューのキーなので、外からは送れない。人が見る 1 行（下の `docs/e2e.md`）で確かめる。
+3. draw の画面で、配る版にもある `window.__konaiDebug.applyOps` で四角を 1 つ描く。保存しないまま、もう 1 度 note でダブルクリック → 四角が残っている。
+4. 図のファイルに、外から丸を 1 つ足す（AI が直したときと同じ）。draw がつながり、自動保存が、四角と丸の両方をファイルに書く → ノートの画像が、枠から絵に替わる。`asset/通し.png` は PNG で、`markOf` が今の図のハッシュ。`outside.mjs` は画面に本物のキーを送れるが、Ctrl+S は draw のメニューのキーなので、届かないと見ている。人が見る 1 行（下の `docs/e2e.md`）で確かめる。
 5. 終わりに、起動したもの（切り離された draw も）を、`KONAI_APP_DATA` のパスで見分けて終わらせ、1 つも残らない。
 
 - CI：konai-draw のリポジトリを、A が入った commit で固定して取り、`npm ci`、フォルダの形のパッケージだけを作って通す。両 OS。足す時間は、OS ごとに 3 分まで。超えるなら、できたものをキャッシュする。
@@ -480,4 +481,6 @@ copiedPicture(html: string): Promise<string | null>;
 
 ## 順番
 
-Task 1 → 2 → 3 → 4 は、今すぐ始められる。A1〜A3 を、その間に konai-draw 側で進める。A が入ったら、Task 5 → 6 → 7 → 8 → 9。
+Task 1 → 2 → 3 → 4 → 7 → 8 → 5 → 6 → 9。番号は変えない。
+
+8 までは、今の konai-draw 0.9.3 で作れる。5、6、9 は、A が konai-draw の main に入ったという PM の知らせを待つ（始める時期は未定。A2 は、konai-draw 側の設計で見直されることがある）。

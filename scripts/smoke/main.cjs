@@ -521,8 +521,10 @@ async function openFolder(debug, js, wc, logged) {
   const detail = about[0]?.detail ?? '';
   const git = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
   const [, commit = ''] = /（(.*)）$/.exec(detail) ?? [];
-  const isBuilt = git.status === 0 ? commit.length >= 7 && git.stdout.startsWith(commit) : commit === 'dev';
-  check('open:about:build', detail === `バージョン ${version}（${commit}）` && isBuilt, `${detail}, built from ${git.stdout}`);
+  // For a pull request, CI builds a commit that GitHub has made, and names that of the branch (ci.yml).
+  const built = process.env.KONAI_NOTE_COMMIT || git.stdout;
+  const isBuilt = built ? commit.length >= 7 && built.startsWith(commit) : commit === 'dev';
+  check('open:about:build', detail === `バージョン ${version}（${commit}）` && isBuilt, `${detail}, built from ${built}`);
   dialog.showMessageBox = showMessageBox;
 
   // Of two asked for at once, the last one stays.
