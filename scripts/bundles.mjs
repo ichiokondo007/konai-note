@@ -5,9 +5,10 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-/** The first 7 characters of the commit this is built from; `dev` where neither GitHub Actions nor Git tells it. */
+/** The first 7 characters of the commit this is built from; `dev` where neither GitHub Actions (ci.yml) nor Git tells it. */
 function commit() {
-  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA.slice(0, 7);
+  const told = process.env.KONAI_NOTE_COMMIT || process.env.GITHUB_SHA;
+  if (told) return told.slice(0, 7);
   const git = spawnSync('git', ['rev-parse', '--short=7', 'HEAD'], { cwd: root, encoding: 'utf8' });
   return (git.status === 0 && git.stdout.trim()) || 'dev';
 }
