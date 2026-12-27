@@ -10,16 +10,12 @@ import {
 import { rewrap, unwrap } from '../core/text.ts';
 import { canShow, viewFor } from '../core/view.ts';
 import { barView } from './barView.ts';
+import { createComposition } from './composition.ts';
 import { createFailedBar, type FailedBar } from './failedBar.ts';
 import { createImages, type ImagesHost } from './images.ts';
 import type { EditorPane } from './preview.ts';
 import type { SourcePane } from './source.ts';
 import { createViews } from './views.ts';
-
-/** The editor takes the last of a conversion in a moment after its end (ProseMirror: 20 ms). */
-const SETTLE_MS = 50;
-/** How long leaving a note waits for a conversion to end. */
-const COMPOSITION_LIMIT_MS = 500;
 
 export type BarAction = 'reload' | 'keep' | 'save';
 
@@ -106,7 +102,6 @@ export interface NoteHost extends ImagesHost {
 }
 
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 /** The main process has said why. */
 class NotWritten extends Error {
@@ -144,7 +139,6 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
   let asked: Question | null = null;
   /** Goes up with everything that is typed. */
   let edits = 0;
-  let composing = false;
   /** What is to be done when the conversion is over. */
   let afterComposition: { save: SaveRequest | null; check: boolean } = { save: null, check: false };
   let timer = 0;
@@ -161,11 +155,12 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
       return path;
     },
   }, on);
+  const composition = createComposition(root, compositionOver);
   const views = await createViews(host, root, { view: firstView, content }, images, {
     say: on.say,
     labels: on.labels,
     onChange: changed,
-    composing: () => composing,
+    composing: () => composition.isOn,
     onDropBeside: () => on.onRefused('dropOnSource'),
     onFrontMatter: on.onFrontMatter,
     onMaking: (value) => {
@@ -183,7 +178,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
   }
   const text = (): string => textOf(views.content());
   const isDirty = (): boolean => text() !== disk;
-  const saving = (seen: Question | null) => ({ dirty: isDirty(), composing, bar, seen });
+  const saving = (seen: Question | null) => ({ dirty: isDirty(), composing: composition.isOn, bar, seen });
   /** The file as it is now, also when it has grown past what is opened: the note has no more than 3 bytes a letter. */
   const readFile = (mine: string): Promise<FileContent> => api.read(path, 3 * Math.max(disk.length, mine.length));
 
@@ -356,7 +351,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     // Nor before a picture that is being saved is in it.
     await images.settled();
     // The editor must not be replaced under a conversion.
-    if (composing) {
+    if (composition.isOn) {
       afterComposition.check = true;
       return;
     }
@@ -387,7 +382,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
   async function reload(discarding: boolean): Promise<void> {
     // Read as any file that is opened: too large is too large.
     const now = await api.read(path);
-    if (!discarding && (composing || isDirty())) return checkFile();
+    if (!discarding && (composition.isOn || isDirty())) return checkFile();
     if (now.kind === 'missing') return showBar({ kind: 'missing' });
     if (now.kind !== 'text') {
       // Nothing more can be typed that would go with it.
@@ -399,8 +394,8 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     const view = canShow(byteLength(now.text), views.view) ? views.view : 'source';
     const moved = view !== views.view;
     const typedIn = views.pane;
-    if (!await views.show(view, next.content, () => discarding || !(composing || images.busy || isDirty()))) return checkFile();
-    if (views.pane !== typedIn) conversionGone();
+    if (!await views.show(view, next.content, () => discarding || !(composition.isOn || images.busy || isDirty()))) return checkFile();
+    if (views.pane !== typedIn) composition.paneGone();
     forced ||= moved;
     wrapped = next.wrapped;
     clearTimeout(timer);
@@ -423,7 +418,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
 
   /** The content, when the panes can be made anew. */
   async function readyContent(): Promise<string> {
-    await endComposition();
+    await composition.end();
     await images.settled();
     // Making a preview may stop the page for seconds, and the window may be closed meanwhile. What cannot be saved
     // stays in the note, and that has been said.
@@ -435,7 +430,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
   async function remake(content: string, show: (still: () => boolean) => Promise<boolean>): Promise<boolean> {
     const typedIn = views.pane;
     if (!await show(() => !closed && !images.busy && views.content() === content)) return false;
-    if (views.pane !== typedIn) conversionGone();
+    if (views.pane !== typedIn) composition.paneGone();
     return true;
   }
 
@@ -462,37 +457,11 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     }
   }
 
-  // --- Conversion of Japanese input ---
-  let settling = 0;
-  views.root.addEventListener('compositionstart', () => {
-    clearTimeout(settling);
-    composing = true;
-  });
   function compositionOver(): void {
-    clearTimeout(settling);
-    composing = false;
     const { save, check: toCheck } = afterComposition;
     afterComposition = { save: null, check: false };
     if (toCheck) void checkInTurn();
     if (save) void inTurn(() => saveFor(save));
-  }
-  /** The pane that was typed in is gone, and a conversion in it as well; it may not have told its end. */
-  function conversionGone(): void {
-    if (composing) compositionOver();
-  }
-  function compositionEnds(): void {
-    clearTimeout(settling);
-    settling = window.setTimeout(compositionOver, SETTLE_MS);
-  }
-  views.root.addEventListener('compositionend', compositionEnds);
-  // An input that is taken away in a conversion never tells its end; the next ordinary key does.
-  views.root.addEventListener('keydown', (e) => { if (composing && !e.isComposing && e.keyCode !== 229) compositionEnds(); }, { capture: true });
-
-  async function endComposition(): Promise<void> {
-    if (!composing) return;
-    // The browser ends the conversion with what is there.
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    for (let waited = 0; composing && waited < COMPOSITION_LIMIT_MS; waited += SETTLE_MS) await sleep(SETTLE_MS);
   }
 
   async function destroy(): Promise<void> {
@@ -524,7 +493,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     },
     pause: () => inTurn(() => saveFor({ cause: 'pause', seen: null })),
     flush: async () => {
-      await endComposition();
+      await composition.end();
       await images.settled();
       const before = edits;
       try {
@@ -532,7 +501,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
           if (!await saveAll()) throw new Error('the note was changed outside, and the person has not answered yet');
         });
       } catch (cause) {
-        if (edits === before && !composing) failedBar?.focus();
+        if (edits === before && !composition.isOn) failedBar?.focus();
         throw cause;
       }
     },
