@@ -100,9 +100,15 @@ require('../../out/main.cjs');
 const root = path.join(__dirname, '..', '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
+/** The name of the last check. */
+let checked = 'the start';
+/** What the last `until` caught, when its time was up without what it waited for. */
+let swallowed = null;
 const check = (name, ok, reason) => {
-  console.log(ok ? `ok ${name}` : `FAIL ${name} — ${reason}`);
+  console.log(ok ? `ok ${name}` : `FAIL ${name} — ${reason}${swallowed ? ` (thrown while waiting: ${swallowed})` : ''}`);
   if (!ok) failures++;
+  checked = name;
+  swallowed = null;
 };
 
 // Where to type in each file: in an ordinary paragraph, and in what the file is about. The block typed in is the
@@ -227,15 +233,23 @@ async function roundtrip(debug) {
 
 /**
  * Waits until what `get` gives passes `test` (5 s at most, by default), and gives the last one. When `get` throws,
- * something it reads is not there yet (a file is being put in its place, a pane is being made); the last time, it is thrown.
+ * something it reads is not there yet (a file is being put in its place, a pane is being made); the last time, it is
+ * thrown. A mistake in the check itself is thrown at once.
  */
 async function until(get, test, tries = 50) {
+  swallowed = null;
+  let caught = null;
   for (let i = 0; ; i++) {
     try {
       const value = await get();
-      if (i >= tries || test(value)) return value;
+      const passed = test(value);
+      if (passed || i >= tries) {
+        swallowed = passed ? null : caught;
+        return value;
+      }
     } catch (err) {
-      if (i >= tries) throw err;
+      if (i >= tries || err instanceof ReferenceError || err instanceof SyntaxError) throw err;
+      caught = err;
     }
     await sleep(100);
   }
@@ -272,20 +286,29 @@ async function click(wc, selector, button = 'left', hold = 0) {
 
 /**
  * CodeMirror says this when it needs more than 6 rounds to find out what is on the screen, as after a far jump in a long
- * text: it guesses the heights of the lines it has not drawn, and scrolls when it knows better. It stops there, and asks
- * for no other round itself; the scrolling it did brings one at the next frame. The source does not say that there always
- * was some, so this is let go only when the editors on the page are seen to come to rest after it.
+ * text: it guesses the heights of the lines it has not drawn, and scrolls when it knows better. Then it stops, and has
+ * nothing scheduled: another round comes at the next frame only when it scrolled in this one, and otherwise not before
+ * something else happens. So this is let go only when the editors on the page are seen to come to rest after it.
  */
 const LOOP = 'Measure loop restarted more than 5 times';
 /**
- * Notes in the page what comes of each LOOP: `true` when for two frames all that is on the screen was drawn, and the
- * cursor in the line it is in; `gone` when no editor is left that was there; what is wrong when that takes over 5 s.
+ * Notes in the page what comes of each LOOP. `at rest`: from one frame to the next, twice, nothing was scrolled, no other
+ * LOOP came, all that is on the screen was drawn, and the cursor was in its line. `gone`: the editors were closed before,
+ * and had said it only once since they were last at rest. Anything else is what was wrong after 120 frames (not after a
+ * time: the page may stand still for long). CodeMirror does not say which editor it was, so all that are there are watched.
+ * A cursor whose line is off the screen is not looked at: that it can be gone to is what sourceAtRest checks.
  */
 const WATCH_LOOPS = `(() => {
-  window.__loops = [];
+  const ends = window.__loops = [];
+  /** How often each editor may have said it since it was last at rest. */
+  const said = new WeakMap();
+  const scrollers = (editor) => [editor.querySelector('.cm-scroller'), editor.closest('.note-scroll')].filter(Boolean);
+  const place = (editor) => scrollers(editor).map((e) => e.scrollTop + '/' + e.scrollHeight).join();
   const wrong = (editor) => {
-    const box = editor.querySelector('.cm-scroller').getBoundingClientRect();
-    const seen = (r) => r.height > 0 && r.bottom > box.top && r.top < box.bottom;
+    // The scroller of a code block in the preview is as tall as the block: what is seen of it ends with the note's.
+    const boxes = scrollers(editor).map((e) => e.getBoundingClientRect());
+    const [top, bottom] = [Math.max(0, ...boxes.map((r) => r.top)), Math.min(innerHeight, ...boxes.map((r) => r.bottom))];
+    const seen = (r) => r.height > 0 && Math.min(r.bottom, bottom) > Math.max(r.top, top);
     if ([...editor.querySelectorAll('.cm-gap')].some((e) => seen(e.getBoundingClientRect()))) return 'not drawn';
     const content = editor.querySelector('.cm-content');
     const cursor = editor.querySelector('.cm-cursor-primary')?.getBoundingClientRect();
@@ -301,16 +324,21 @@ const WATCH_LOOPS = `(() => {
     warn(...args);
     if (args[0] !== '${LOOP}') return;
     const editors = [...document.querySelectorAll('.cm-editor')];
-    const place = window.__loops.push('waiting') - 1;
-    const end = performance.now() + 5000;
-    let still = 0;
+    for (const e of editors) said.set(e, (said.get(e) ?? 0) + 1);
+    const mine = ends.push('waiting') - 1;
+    let [frames, still, places, loops] = [0, 0, null, ends.length];
     const look = () => {
       const left = editors.filter((e) => e.isConnected);
-      const why = left.map(wrong).find(Boolean) ?? null;
+      const now = left.map(place).join(' ');
+      const why = left.map(wrong).find(Boolean) ?? (now === places && loops === ends.length ? null : 'never still');
+      [places, loops] = [now, ends.length];
       still = why ? 0 : still + 1;
-      if (left.length === 0) window.__loops[place] = 'gone';
-      else if (still === 2) window.__loops[place] = true;
-      else if (performance.now() > end) window.__loops[place] = why;
+      if (editors.some((e) => !e.isConnected && said.get(e) > 1)) ends[mine] = 'closed before it was at rest';
+      else if (left.length === 0) ends[mine] = 'gone';
+      else if (still === 2) {
+        ends[mine] = 'at rest';
+        for (const e of left) said.set(e, 0);
+      } else if (++frames === 120) ends[mine] = why ?? 'never still';
       else requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
@@ -3272,9 +3300,10 @@ app.whenReady().then(async () => {
   // Chromium says this now and then when a note is opened: Crepe's handle beside a block (floating-ui) moves while the
   // text gets its size, and is told of that one frame later. Nothing is lost by it.
   const LATE = 'ResizeObserver loop completed with undelivered notifications.';
-  let loops = 0;
+  /** For each LOOP, the check before it. */
+  const loops = [];
   wc.on('console-message', (e) => {
-    if (e.message === LOOP) loops++;
+    if (e.message === LOOP) loops.push(checked);
     else if (e.message !== LATE && (e.level === 'error' || e.level === 'warning')) problems.push(`${e.level}: ${e.message}`);
   });
   const js = (code) => wc.executeJavaScript(code);
@@ -3291,9 +3320,12 @@ app.whenReady().then(async () => {
   check('the page starts', up, problems.join(' | '));
   if (up) await js(WATCH_LOOPS);
   if (up) await run((name, ...args) => js(`window.__konaiNoteDebug.${name}(...${JSON.stringify(args)})`), js, wc, logged);
-  if (loops > 0) {
-    const ends = await until(() => js('window.__loops'), (all) => all.length >= loops && !all.includes('waiting'), 60).catch((err) => [String(err)]);
-    if (ends.length < loops || !ends.every((end) => end === true || end === 'gone')) problems.push(`warning: ${LOOP}: ${loops} times, and then: ${ends}`);
+  if (loops.length > 0) {
+    const ends = await until(() => js('window.__loops'), (all) => all.length >= loops.length && !all.includes('waiting'), 60).catch((err) => [String(err)]);
+    const counts = (all) => [...new Set(all)].map((one) => `${one} (${all.filter((other) => other === one).length})`).join(', ');
+    const said = `${LOOP}: ${loops.length} times, after ${counts(loops)}; then ${counts(ends)}`;
+    if (ends.length >= loops.length && ends.every((end) => end === 'at rest' || end === 'gone')) console.log(`ok let go: ${said}`);
+    else problems.push(`warning: ${said}`);
   }
   check('the page has no errors or warnings', problems.length === 0, problems.join(' | '));
   // The runner fails a run without this line: it ended before all was checked.
