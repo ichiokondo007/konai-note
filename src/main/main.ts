@@ -13,6 +13,7 @@ import { needsFullPath, target, typedIn } from './args.ts';
 import type { Target } from './args.ts';
 import { askThrough } from './ask.ts';
 import { fetchImage } from './fetchImage.ts';
+import { createLeftovers } from './leftovers.ts';
 import { createGuard } from './network.ts';
 import * as projectFs from './projectFs.ts';
 import { isSandboxed } from './protection.ts';
@@ -88,13 +89,21 @@ function openRoot(): string {
   return current.root;
 }
 
+/** To the page, when it is there. */
+const tell = (channel: string, ...args: unknown[]): void => BrowserWindow.getAllWindows()[0]?.webContents.send(channel, ...args);
+
+const clearLeftovers = createLeftovers({
+  trash: (abs) => shell.trashItem(abs),
+  // The watcher says nothing of these names.
+  onGone: (paths) => tell('changed', paths),
+});
+
 let stopWatching = (): void => {};
 /**
  * Tells the page the changes in the opened folder; false when that does not work. Only when the page asks for it, which
  * it does when all is shown: on Linux it goes through all the folders, and nothing else is done here meanwhile.
  */
 function follow(): boolean {
-  const tell = (channel: string, ...args: unknown[]): void => BrowserWindow.getAllWindows()[0]?.webContents.send(channel, ...args);
   stopWatching();
   let followed = true;
   stopWatching = watch(openRoot(), (paths) => tell('changed', paths), () => {
@@ -188,7 +197,13 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'on
     return openedNow();
   },
   follow: async () => follow(),
-  list: async (dir) => projectFs.list(openRoot(), str(dir)),
+  list: async (dir) => {
+    const root = openRoot();
+    const entries = await projectFs.list(root, str(dir));
+    // Not before the list is on its way.
+    setImmediate(() => void clearLeftovers(root, entries));
+    return entries;
+  },
   read: async (rel, held) => projectFs.read(openRoot(), str(rel), held === undefined ? undefined : num(held)),
   write: async (rel, text) => projectFs.write(openRoot(), str(rel), str(text)),
   writeBytes: async (rel, data) => projectFs.writeBytes(openRoot(), str(rel), bytes(data)),

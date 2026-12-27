@@ -886,6 +886,23 @@ async function files(debug, js, wc, logged) {
   answers.trash = trash;
   await act('delete', 'docs');
   await expectSoon('files:delete-folder', async () => [disk('.').includes('docs/'), await file(), (await tree()).filter((p) => p.startsWith('docs'))], [false, null, []]);
+
+  // --- What a crash has left beside a note goes to the trash when its folder is listed, and nothing else does ---
+  const left = (n) => `.konai-note-0b7c5b0e-1d5f-4a53-9a0e-00000000000${n}.tmp`;
+  const box = path.join(dir, 'left');
+  fs.mkdirSync(path.join(box, left(3)), { recursive: true });
+  const others = ['.konai-note-x.tmp', `a${left(4)}`, 'note.md', left(2)];
+  for (const name of [left(1), ...others]) fs.writeFileSync(path.join(box, name), 'typed');
+  const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+  // The second one may be in use by another konai-note.
+  for (const name of [left(1), left(3), ...others.slice(0, 3)]) fs.utimesSync(path.join(box, name), old, old);
+  await debug('open', 'left/note.md');
+  const kept = [...others, left(3)].sort();
+  await expectSoon('files:leftovers', async () => [fs.readdirSync(box).sort(), (await tree()).filter((p) => p.startsWith('left/')).sort()], [kept, kept.map((name) => `left/${name}`)]);
+  if (process.platform === 'linux') {
+    const trashed = path.join(process.env.XDG_DATA_HOME, 'Trash', 'files', left(1));
+    await expectSoon('files:leftovers:in-the-trash', () => fs.existsSync(trashed) && fs.readFileSync(trashed, 'utf8'), 'typed');
+  }
 }
 
 /** What both steps about saving use. */

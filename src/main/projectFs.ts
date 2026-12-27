@@ -204,7 +204,8 @@ async function replaceFile(tmp: string, file: string): Promise<void> {
   await fs.rename(tmp, file);
 }
 
-const tmpBeside = (file: string): string => path.join(path.dirname(file), `.konai-note-${randomUUID()}.tmp`);
+/** Another form needs another pattern in leftovers.ts. */
+export const tmpBeside = (file: string): string => path.join(path.dirname(file), `.konai-note-${randomUUID()}.tmp`);
 
 /** Written beside the file and put in its place: no one sees half a file, and a failure leaves the old one. */
 async function writeAtomic(abs: string, data: string | Uint8Array): Promise<void> {
