@@ -1,0 +1,71 @@
+// Which picture belongs to which drawing of konai-draw, and when the picture is made again.
+// `asset/name.png` is made from `asset/konai/name.konai`; any other picture is only a picture.
+import { validName } from './paths.ts';
+
+export const DRAWINGS = 'asset/konai';
+
+/** The drawing a picture is made from; null when it is not a .png right in asset/. */
+export function drawingOf(picture: string): string | null {
+  const name = /^asset\/([^/]+)\.png$/.exec(picture)?.[1];
+  return name === undefined ? null : `${DRAWINGS}/${name}.konai`;
+}
+
+/** The picture of a drawing; null when it is not a .konai right in asset/konai/. */
+export function pictureOf(drawing: string): string | null {
+  const name = /^asset\/konai\/([^/]+)\.konai$/.exec(drawing)?.[1];
+  return name === undefined ? null : `asset/${name}.png`;
+}
+
+/** The name without an extension, from what was typed; null when it cannot be used. */
+export function drawingName(typed: string): string | null {
+  const name = typed.trim().replace(/\.(konai|png)$/i, '');
+  // The file systems of Linux take 255 bytes for a name, and `.konai` is the longer of the two endings.
+  return validName(name) && new TextEncoder().encode(`${name}.konai`).length <= 255 ? name : null;
+}
+
+/** A new drawing, written as konai-draw writes one. */
+export const EMPTY_DRAWING = JSON.stringify({
+  type: 'konai-draw',
+  version: 2,
+  elements: [],
+  appState: { viewBackgroundColor: '#ffffff', zoom: 1, scrollX: 0, scrollY: 0 },
+  files: {},
+}, null, 2);
+
+export type DrawingContent = { kind: 'drawn'; content: string } | { kind: 'empty' } | { kind: 'notDrawing' };
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Only what of a drawing makes its picture: without the zoom and the scroll, and written anew, so that spaces, line ends
+ * and a byte order mark do not show. Its SHA-256, taken in main, is the drawing's hash.
+ */
+export function drawingContent(text: string): DrawingContent {
+  let data: unknown;
+  try {
+    data = JSON.parse(text.replace(/^\uFEFF/, ''));
+  } catch {
+    return { kind: 'notDrawing' };
+  }
+  if (!isObject(data) || data['type'] !== 'konai-draw' || !Array.isArray(data['elements'])) return { kind: 'notDrawing' };
+  // konai-draw makes no picture of nothing.
+  if (data['elements'].length === 0) return { kind: 'empty' };
+  const appState = data['appState'];
+  if (isObject(appState)) {
+    const { zoom: _zoom, scrollX: _x, scrollY: _y, ...seen } = appState;
+    data['appState'] = seen;
+  }
+  return { kind: 'drawn', content: JSON.stringify(data) };
+}
+
+/**
+ * Whether to make the picture. drawing is the hash of the drawing as it is; picture is null when there is no PNG, and
+ * else what its mark says. live: while note was running, the drawing changed and the PNG did not.
+ */
+export function mustMake(drawing: string, picture: { mark: string | null } | null, live: boolean): boolean {
+  if (picture === null) return true;
+  // A PNG with no mark may be a person's own: only a change to its drawing replaces it.
+  return picture.mark === null ? live : picture.mark !== drawing;
+}
