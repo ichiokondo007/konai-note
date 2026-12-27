@@ -229,13 +229,13 @@ try {
   }
 
   const full = 'C:\\0123456789;'.repeat(2500).slice(0, 32700);
-  over('too long for one more: refused', folder, value(full), value(full), 3);
+  over('too long for one more: refused', folder, value(full), value(full), 4);
   const binary = { type: REG_BINARY, data: Buffer.from('C:\\a\0', 'utf16le').toString('base64') };
   over('of another type: refused', folder, binary, binary, 3);
   const cut = value('C:\\a\0C:\\b');
   over('a NUL inside: refused', folder, cut, cut, 3);
   const strange = join(temp, 'a;b', 'konai-note');
-  over('a folder with a ;: refused', strange, value('C:\\a'), value('C:\\a'), 3);
+  over('a folder with a ;: refused', strange, value('C:\\a'), value('C:\\a'), 5);
 
   over('for all users', folder, value('C:\\a'), after('C:\\a'), 0, '/allusers');
   check('the PATH of the machine is what it was', same(machinePath(), machine), show(machinePath()));

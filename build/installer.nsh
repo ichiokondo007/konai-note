@@ -11,7 +11,8 @@
 # - What was added is kept in ${KONAI_KEY}: electron-builder deletes its own key during an update.
 #
 # /ADDTOPATH=1 and /ADDTOPATH=0 choose without the page. A silent install without it keeps the earlier choice, or
-# changes nothing. Exit code 3 of a silent install: installed, but the PATH could not be changed.
+# changes nothing. Exit codes of a silent install that is done, but could not change the PATH: 3 it could not be read or
+# written, 4 it would be too long, 5 the folder's name cannot be in a PATH.
 
 !include LogicLib.nsh
 !include FileFunc.nsh
@@ -72,7 +73,7 @@ Function ${KONAI_UN}konaiPathApply
     StrCpy $0 0
     Goto done
   ${EndIf}
-  System::Call 'advapi32::RegQueryValueExW(p r0, w "Path", p 0, *i .r3, p 0, *i 0 .r2) i .r4'
+  System::Call 'advapi32::RegQueryValueExW(p r0, w "Path", p 0, *i .r3, p 0, *i 0 r2) i .r4'
   ${If} $4 = 2
     StrCpy $konaiAbsent 1
     StrCpy $2 2
@@ -90,7 +91,7 @@ Function ${KONAI_UN}konaiPathApply
     Goto done
   ${EndIf}
   ${If} $konaiAbsent = 0
-    System::Call 'advapi32::RegQueryValueExW(p r0, w "Path", p 0, *i .r3, p r1, *i r2 .r2) i .r4'
+    System::Call 'advapi32::RegQueryValueExW(p r0, w "Path", p 0, *i .r3, p r1, *i r2 r2) i .r4'
     ${If} $4 <> 0
       Goto done
     ${EndIf}
@@ -206,7 +207,7 @@ Function ${KONAI_UN}konaiPathApply
     ${Else}
       # Windows joins the PATH of the machine and this one, with %VARIABLES% filled in. Too long together, neither works.
       System::Call 'kernel32::ExpandEnvironmentStringsW(p r5, p 0, i 0) i .r9'
-      System::Call 'advapi32::RegGetValueW(p 0x80000002, w "SYSTEM\CurrentControlSet\Control\Session Manager\Environment", w "Path", i 0xFFFF, p 0, p 0, *i 0 .r4) i .r8'
+      System::Call 'advapi32::RegGetValueW(p 0x80000002, w "SYSTEM\CurrentControlSet\Control\Session Manager\Environment", w "Path", i 0xFFFF, p 0, p 0, *i 0 r4) i .r8'
       ${If} $8 = 0
         IntOp $4 $4 / 2
         IntOp $9 $9 + $4
@@ -401,7 +402,13 @@ FunctionEnd
     System::Store L
     ${If} $konaiResult != ""
       ${If} ${Silent}
-        SetErrorLevel 3
+        ${If} $konaiResult == "long"
+          SetErrorLevel 4
+        ${ElseIf} $konaiResult == "folder"
+          SetErrorLevel 5
+        ${Else}
+          SetErrorLevel 3
+        ${EndIf}
       ${ElseIf} $konaiResult == "long"
         !insertmacro konaiTell "konai-note は入りましたが、フォルダを PATH に足していません。PATH が長すぎて、足すと Windows で使えなくなります。" "konai-note is installed, but its folder is not in the PATH: the PATH would become too long for Windows."
       ${ElseIf} $konaiResult == "folder"
