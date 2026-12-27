@@ -60,11 +60,11 @@ const loaded = Annotation.define<true>();
 export interface SourceOptions {
   say(key: Key): string;
   /** Files were pasted or dropped: gives the pictures to write for them. */
-  takeFiles(files: Iterable<File>): Promise<NoteImage[]>;
+  addPictures(files: Iterable<File>): Promise<NoteImage[]>;
 }
 
 /** text is the file's without its byte order mark, and with LF; the front matter is in it, to be edited as well. */
-export function createSource(host: HTMLElement, text: string, { say, takeFiles }: SourceOptions): SourcePane {
+export function createSource(host: HTMLElement, text: string, { say, addPictures }: SourceOptions): SourcePane {
   const root = document.createElement('div');
   root.className = 'source';
   host.append(root);
@@ -81,7 +81,7 @@ export function createSource(host: HTMLElement, text: string, { say, takeFiles }
   async function putFiles(files: File[], from: number, to = from): Promise<void> {
     const place = { from, to };
     places.add(place);
-    const images = await takeFiles(files);
+    const images = await addPictures(files);
     places.delete(place);
     if (gone || images.length === 0) return;
     const insert = images.map(imageMarkdown).join('\n\n');

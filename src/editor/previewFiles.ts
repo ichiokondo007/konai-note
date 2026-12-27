@@ -14,7 +14,7 @@ import { isUnwritten } from './emptyParagraphs.ts';
 import { filesOf } from './files.ts';
 
 /** Gives the pictures to put in for files, once they are where they belong. */
-export type TakeFiles = (files: Iterable<File>) => Promise<NoteImage[]>;
+export type AddPictures = (files: Iterable<File>) => Promise<NoteImage[]>;
 
 /**
  * Where the files that are being saved will go: in the place of what is from there to there. It moves with the text
@@ -137,12 +137,12 @@ function dropPlace(view: EditorView, { clientX, clientY }: DragEvent): number {
 }
 
 /** Before crepe.create(). */
-export function takeFilesWith(crepe: Crepe, takeFiles: TakeFiles): void {
-  async function take(view: EditorView, files: File[], place: Omit<Place, 'id'>): Promise<void> {
+export function addPicturesWith(crepe: Crepe, addPictures: AddPictures): void {
+  async function putFiles(view: EditorView, files: File[], place: Omit<Place, 'id'>): Promise<void> {
     const id = Symbol();
     const change = (what: Change): void => view.dispatch(view.state.tr.setMeta(filesKey, what));
     change({ add: { id, ...place } });
-    const images = await takeFiles(files);
+    const images = await addPictures(files);
     if (view.isDestroyed) return;
     if (images.length > 0) putImages(view, images, filesKey.getState(view.state)!.find((p) => p.id === id)!);
     else change({ remove: id });
@@ -165,13 +165,13 @@ export function takeFilesWith(crepe: Crepe, takeFiles: TakeFiles): void {
         const { from, to, ranges } = view.state.selection;
         // Of several cells, none is emptied.
         const place = from < to && ranges.length === 1 ? { from, to, caret: from } : placeAt(view, from, from);
-        if (files.length > 0) void take(view, files, place);
+        if (files.length > 0) void putFiles(view, files, place);
         return files.length > 0;
       },
       handleDrop: (view, event) => {
         // A picture that is moved in the note comes with a file of it.
         const files = view.dragging ? [] : [...event.dataTransfer?.files ?? []];
-        if (files.length > 0) void take(view, files, placeAt(view, dropPlace(view, event), null));
+        if (files.length > 0) void putFiles(view, files, placeAt(view, dropPlace(view, event), null));
         return files.length > 0;
       },
     }));

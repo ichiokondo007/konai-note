@@ -128,11 +128,11 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
   /** The text last read from the file or written to it. */
   let disk = fileText;
   /** What the views show of a file's text, and what the rest of it is. */
-  function takeApart(fileText: string) {
+  function splitFile(fileText: string) {
     const { bom, eol, frontMatter, body } = unwrap(fileText);
     return { wrapped: { bom, eol }, content: frontMatter + body };
   }
-  const { content, ...opened } = takeApart(fileText);
+  const { content, ...opened } = splitFile(fileText);
   let { wrapped } = opened;
   /** A content, and the text of the file for it. */
   let known = { content, text: fileText };
@@ -394,7 +394,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
       views.root.inert = true;
       return on.onUnreadable();
     }
-    const next = takeApart(now.text);
+    const next = splitFile(now.text);
     // It may have become too large for the view it is in.
     const view = canShow(byteLength(now.text), views.view) ? views.view : 'source';
     const moved = view !== views.view;
@@ -495,7 +495,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     for (let waited = 0; composing && waited < COMPOSITION_LIMIT_MS; waited += SETTLE_MS) await sleep(SETTLE_MS);
   }
 
-  async function takeAway(): Promise<void> {
+  async function destroy(): Promise<void> {
     closed = true;
     clearTimeout(timer);
     failedBar?.close();
@@ -548,16 +548,16 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     focus: () => views.pane.focus(),
     close: async () => {
       await note.flush();
-      await takeAway();
+      await destroy();
     },
-    discard: takeAway,
+    discard: destroy,
     giveUp: async (ask) => {
       let given = false;
       await enqueue(async () => {
         // It may have been saved by now.
         if (bar?.kind !== 'failed' || !await ask(bar.gone)) return;
         given = true;
-        await takeAway();
+        await destroy();
       });
       return given;
     },

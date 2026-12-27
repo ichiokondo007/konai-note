@@ -91,7 +91,7 @@ export interface Images {
    * Makes the pasted or dropped files pictures of the note, in their order, and gives what to write for them. Those
    * that cannot be are left out, and the person is told why. Never rejects.
    */
-  take(files: Iterable<File>): Promise<NoteImage[]>;
+  add(files: Iterable<File>): Promise<NoteImage[]>;
   /** Resolves when nothing is on its way into the note any more. */
   settled(): Promise<void>;
   readonly busy: boolean;
@@ -224,9 +224,9 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
     }
   }, { capture: true });
 
-  const taking = new Set<Promise<unknown>>();
+  const adding = new Set<Promise<unknown>>();
 
-  async function takeAll(files: File[]): Promise<NoteImage[]> {
+  async function addAll(files: File[]): Promise<NoteImage[]> {
     on.onRefused(null);
     const images: NoteImage[] = [];
     const refused: Key[] = [];
@@ -271,16 +271,16 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
         if (src !== undefined) img.src = domUrl(src);
       }
     },
-    take: (files) => {
-      const taken = takeAll([...files]);
+    add: (files) => {
+      const added = addAll([...files]);
       // Until the one who asked has written them into the note, too.
-      const written = taken.then(() => new Promise((resolve) => { setTimeout(resolve); }));
-      taking.add(written);
-      void written.then(() => taking.delete(written));
-      return taken;
+      const written = added.then(() => new Promise((resolve) => { setTimeout(resolve); }));
+      adding.add(written);
+      void written.then(() => adding.delete(written));
+      return added;
     },
-    settled: async () => { while (taking.size > 0) await Promise.all(taking); },
-    get busy() { return taking.size > 0; },
+    settled: async () => { while (adding.size > 0) await Promise.all(adding); },
+    get busy() { return adding.size > 0; },
     relabel: () => {
       notFound = placeholder(on.say('imageNotFound'));
       for (const [src, { key }] of outside) if (key) show(src, waiting(src, key));

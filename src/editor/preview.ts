@@ -10,7 +10,7 @@ import { emptyParagraphs, isUnwritten, sameInFile } from './emptyParagraphs.ts';
 import { fullWidthSlash } from './fullWidthSlash.ts';
 import { keepDefinitions } from './keepDefinitions.ts';
 import { outsideKeys } from './outsideKeys.ts';
-import { takeFilesWith, type TakeFiles } from './previewFiles.ts';
+import { addPicturesWith, type AddPictures } from './previewFiles.ts';
 import { tableTab } from './tableTab.ts';
 import { undoCursor } from './undoCursor.ts';
 
@@ -39,7 +39,7 @@ export interface PaneOptions {
   /** Enter was pressed on this picture: when it is one to load, loads it, and gives whether it is there then. */
   pressPicture?: (src: string) => Promise<boolean> | null;
   /** Files were pasted, dropped or chosen: gives the pictures to put in for them. */
-  takeFiles?: TakeFiles;
+  addPictures?: AddPictures;
 }
 
 /**
@@ -101,11 +101,11 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
       [Crepe.Feature.ImageBlock]: {
         proxyDomURL: options.domUrl,
         // The button of an empty picture. '' leaves it empty.
-        onUpload: options.takeFiles && (async (file) => (await options.takeFiles!([file]))[0]?.link ?? ''),
+        onUpload: options.addPictures && (async (file) => (await options.addPictures!([file]))[0]?.link ?? ''),
       },
     },
   });
-  if (options.takeFiles) takeFilesWith(crepe, options.takeFiles);
+  if (options.addPictures) addPicturesWith(crepe, options.addPictures);
   if (options.pressPicture) crepe.editor.use(outsideKeys(options.pressPicture));
   crepe.editor.config(fullWidthSlash);
   crepe.editor.use(keepDefinitions).use(emptyParagraphs).use(undoCursor).use(tableTab);

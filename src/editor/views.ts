@@ -63,7 +63,7 @@ interface Preview {
   frontMatter: string;
   /** Takes it out of `loading`, where it was made out of sight. */
   uncover(): void;
-  takeDown(): Promise<void>;
+  destroy(): Promise<void>;
 }
 
 /** root is an empty element for the panes; the pictures shown there are those of images. */
@@ -100,12 +100,12 @@ export async function createViews(
     loading.className = 'loading';
     scroller.append(loading);
     try {
-      const pane = await createPane(loading, body, { labels: on.labels(), domUrl: images.domUrl, pressPicture: images.press, takeFiles: images.take });
+      const pane = await createPane(loading, body, { labels: on.labels(), domUrl: images.domUrl, pressPicture: images.press, addPictures: images.add });
       return {
         pane, content, frontMatter, first: '',
         uncover: () => { loading.className = ''; },
         // An editor that cannot be taken down must not keep what comes next from being shown.
-        takeDown: async () => {
+        destroy: async () => {
           loading.className = 'loading';
           await pane.destroy().catch((cause: unknown) => console.error(cause));
           loading.remove();
@@ -162,7 +162,7 @@ export async function createViews(
     preview = next;
     next.uncover();
     showFrontMatterLine();
-    void old?.takeDown();
+    void old?.destroy();
   }
 
   function showFrontMatterLine(): void {
@@ -171,7 +171,7 @@ export async function createViews(
   }
 
   function dropPreview(): void {
-    void preview?.takeDown();
+    void preview?.destroy();
     preview = null;
   }
 
@@ -209,7 +209,7 @@ export async function createViews(
       const next = await (preview ? makePreview(shown) : makeSaying(shown, () => !gone && view === 'split'));
       if (!next) return;
       took = performance.now() - start;
-      if (gone || view !== 'split') return void next.takeDown();
+      if (gone || view !== 'split') return void next.destroy();
       next.pane.setReadonly(true);
       images.named(next.pane.root);
       const { scrollTop } = scroller;
@@ -241,7 +241,7 @@ export async function createViews(
 
   // --- Going to a view ---
   function makeSource(text: string): SourcePane {
-    const pane = createSource(root, text, { say: on.say, takeFiles: images.take });
+    const pane = createSource(root, text, { say: on.say, addPictures: images.add });
     // The left one.
     root.prepend(pane.root);
     pane.onChange(() => {
@@ -262,7 +262,7 @@ export async function createViews(
       const coming = await makeSaying(text, still);
       if (!coming) return false;
       if (!still()) {
-        await coming.takeDown();
+        await coming.destroy();
         return false;
       }
       const { pane } = coming;
@@ -344,7 +344,7 @@ export async function createViews(
       clearTimeout(timer);
       findBar.close();
       dropSource();
-      await preview?.takeDown();
+      await preview?.destroy();
     },
   };
 }
