@@ -91,6 +91,8 @@ export interface Images {
   /** Resolves when nothing is on its way into the note any more. */
   settled(): Promise<void>;
   readonly busy: boolean;
+  /** The note is in another folder now: the pictures on the page are looked for from there. */
+  moved(): void;
   /** The language is another one: what is shown from now on has it, and the outside pictures on the page too. */
   relabel(): void;
   destroy(): void;
@@ -104,12 +106,19 @@ export interface ImagesHost {
 
 let opened = 0;
 
-/** The pictures under root, for as long as the note is open. noteFile gives its path by now. */
-export function createImages(root: HTMLElement, noteFile: () => string, on: ImagesHost): Images {
+/** The path of the note, which may get another one: as it is now, and as it is when no change of it is on its way. */
+export interface NotePlace { now(): string; settled(): Promise<string> }
+
+/** The pictures under root, for as long as the note is open. */
+export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost): Images {
   // The page keeps a picture by its address, also when the file has changed: another address for each opened note.
   const version = ++opened;
   /** What is shown now for each outside picture, by what is written in the note. key: what it says; null: it is there. */
   const outside = new Map<string, { url: string; key: Key | null }>();
+  /** What is written in the note for each picture of the project, by the URL that shows it. */
+  const inside = new Map<string, string>();
+  /** The URL of those that were not found, in the place of which something else is shown. */
+  const lost = new WeakMap<HTMLImageElement, string>();
   let closed = false;
   let notFound = placeholder(on.say('imageNotFound'));
 
@@ -164,7 +173,10 @@ export function createImages(root: HTMLElement, noteFile: () => string, on: Imag
     if (!(target instanceof HTMLImageElement)) return;
     const src = outsideOf(target);
     if (src !== null) show(src, waiting(src, 'imageFailed'));
-    else if (target.src.startsWith('konai-asset:')) target.src = notFound;
+    else if (target.src.startsWith('konai-asset:')) {
+      lost.set(target, target.getAttribute('src')!);
+      target.src = notFound;
+    }
   }, { capture: true });
 
   const taking = new Set<Promise<unknown>>();
@@ -175,7 +187,7 @@ export function createImages(root: HTMLElement, noteFile: () => string, on: Imag
     const refused: Key[] = [];
     for (const file of files) {
       try {
-        const from = noteFile();
+        const from = await place.settled();
         const link = await linkFor(from, file);
         images.push({ name: basename(resolveLink(from, link)!), link });
       } catch (cause) {
@@ -187,16 +199,31 @@ export function createImages(root: HTMLElement, noteFile: () => string, on: Imag
     return images;
   }
 
+  function domUrl(src: string): string {
+    if (isExternal(src)) {
+      if (!outside.has(src)) outside.set(src, waiting(src, 'imageOutside'));
+      return outside.get(src)!.url;
+    }
+    // The whole picture is in the note.
+    if (/^data:image\//i.test(src)) return src;
+    const path = resolveLink(place.now(), src);
+    if (path === null) return notFound;
+    const url = `${assetUrl(path)}?${version}`;
+    inside.set(url, src);
+    return url;
+  }
+
   return {
-    domUrl: (src) => {
-      if (isExternal(src)) {
-        if (!outside.has(src)) outside.set(src, waiting(src, 'imageOutside'));
-        return outside.get(src)!.url;
+    domUrl,
+    moved: () => {
+      // Two ways to write one picture may part now: all are read before one is written.
+      const before = new Map(inside);
+      inside.clear();
+      for (const img of root.querySelectorAll('img')) {
+        const shown = img.getAttribute('src') ?? '';
+        const src = before.get(shown === notFound ? lost.get(img) ?? '' : shown);
+        if (src !== undefined) img.src = domUrl(src);
       }
-      // The whole picture is in the note.
-      if (/^data:image\//i.test(src)) return src;
-      const path = resolveLink(noteFile(), src);
-      return path === null ? notFound : `${assetUrl(path)}?${version}`;
     },
     take: (files) => {
       const taken = takeAll([...files]);

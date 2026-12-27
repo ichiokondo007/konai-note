@@ -29,6 +29,8 @@ export interface FailedBar {
   readonly asking: boolean;
   /** Puts the keyboard on the first button, which tries again. */
   focus(): void;
+  /** The person has tried again, and it failed for the same reason: says so, each time in other words (the time). */
+  again(): void;
   /** Gives up asking. */
   close(): void;
 }
@@ -42,6 +44,7 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
     { label: say('discard'), run: on.discard },
   ]);
   element.classList.add('failed');
+  const text = element.querySelector('span')!;
   const [first, , another] = element.querySelectorAll('button');
   let asking = false;
   let input: NameInput | null = null;
@@ -49,6 +52,7 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
   async function askName(): Promise<void> {
     if (asking) return;
     asking = true;
+    const pressedAt = document.activeElement;
     const api = window.konaiNote;
     const own = on.path();
     const dir = await api.writableDir(dirname(own)).catch((cause: unknown) => {
@@ -57,8 +61,11 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
     });
     // The folder may be gone; it is made again.
     const names = await api.list(dir).then((entries) => entries.map((e) => e.name), () => []);
-    if (!element.isConnected) {
+    const at = document.activeElement;
+    // Not when the person has gone back into the note meanwhile: the rest of what they type would be the name.
+    if (!element.isConnected || (at !== pressedAt && !element.contains(at))) {
       asking = false;
+      on.asked();
       return;
     }
     const value = uniqueName(basename(own), new Set(dir === dirname(own) ? [...names, basename(own)] : names));
@@ -66,6 +73,12 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
     // Not a span: beside the input, not over it.
     const where = document.createElement('div');
     where.textContent = say('saveAsWhere', { folder: dir === '' ? say('topFolder') : dir });
+    if (dir !== dirname(own)) {
+      const warning = document.createElement('div');
+      warning.className = 'warning';
+      warning.textContent = say('saveAsLinks');
+      where.append(warning);
+    }
     const place = document.createElement('div');
     element.replaceChildren(where, place);
     input = openNameInput(place, {
@@ -98,6 +111,10 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
     element,
     get asking() { return asking; },
     focus: () => { if (!asking) first!.focus(); },
+    again: () => {
+      const time = new Date().toLocaleTimeString(document.documentElement.lang);
+      text.textContent = `${say('notSaved', { why: say(REASONS[reason]) })} — ${say('savedNotAgain', { time })}`;
+    },
     close: () => input?.close(),
   };
 }

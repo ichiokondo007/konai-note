@@ -49,6 +49,13 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
     await keys('End');
   };
   const notice = (rel) => wc.send('changed', [rel]);
+  /** Counts what the page asks for by this name, until stop. */
+  const counted = (name) => {
+    const answer = answers[name];
+    let calls = 0;
+    answers[name] = (...args) => { calls++; return answer(...args); };
+    return { count: () => calls, stop: () => { answers[name] = answer; } };
+  };
   const failLogged = (name) => logged(`${name}:logged`, /not written: |write on purpose/);
 
   // --- Typing goes on under the bar, and a later save takes it away ---
@@ -85,9 +92,16 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   await expectSoon('save:stuck:from-the-note', onButton, BUTTONS[3]);
   for (let i = 0; i < 3; i++) press(wc, 'Tab', ['shift']);
   await expectSoon('save:stuck:again:on', onButton, BUTTONS[0]);
+  const tries = counted('write');
+  const AGAIN = /^このノートを保存できません（ファイルが読み取り専用です）。.* — もう一度試しましたが、保存できませんでした（\d+:\d+:\d+）$/;
   enter();
-  await sleep(300);
-  await expectSoon('save:stuck:again:fails', async () => [await bar(), await onButton()], ['failed', BUTTONS[0]]);
+  await expectSoon('save:stuck:again:fails', async () => [tries.count(), await bar(), await onButton(), AGAIN.test(await said())], [1, 'failed', BUTTONS[0], true]);
+  // Another answer to another try: the time is in it.
+  const first = await said();
+  await sleep(1100);
+  enter();
+  await expectSoon('save:stuck:again:fails-again', async () => [tries.count(), AGAIN.test(await said()), await said() !== first], [2, true, true]);
+  tries.stop();
   fs.chmodSync(path.join(dir, 'docs', 'a.md'), 0o644);
   answers.write = real.write;
   enter();
@@ -116,7 +130,7 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   await click(wc, row('docs/b.md'));
   await expectSoon('save:stuck:leave', async () => [await file(), await message(), await onButton()], ['docs/windows.md', CHOOSE, BUTTONS[0]]);
   await choose(BUTTONS[2]);
-  await expectSoon('save:stuck:name', async () => [await input(), await said()], [['windows.md', 'windows'], '新しい名前（場所：一番上のフォルダ）。Enter で保存、Esc でやめる']);
+  await expectSoon('save:stuck:name', async () => [await input(), await said()], [['windows.md', 'windows'], '新しい名前（場所：一番上のフォルダ）。Enter で保存、Esc でやめる元と違うフォルダなので、ノートの中のリンクと画像は見つからなくなります']);
   await shot(wc, 'bar-name');
   enter();
   await expectSoon('save:stuck:name:goes-on', async () => [await file(), await bar(), disk('windows.md'), disk('docs/windows.md').includes('X')], ['docs/b.md', null, wanted, false]);
@@ -132,7 +146,7 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   await expectSoon('save:stuck:beside:bar', said, NO_PERMISSION.replace('フォルダに書き込む権限がありません', 'ディスクに空きがありません'));
   await js(`document.querySelector('.bar button').focus()`);
   await choose(BUTTONS[2]);
-  await expectSoon('save:stuck:beside', input, ['b-2.md', 'b-2']);
+  await expectSoon('save:stuck:beside', async () => [await input(), await said()], [['b-2.md', 'b-2'], '新しい名前（場所：docs）。Enter で保存、Esc でやめる']);
   await keys('Escape');
   await expectSoon('save:stuck:beside:escape', async () => [await buttons(), await onButton(), await bar()], [BUTTONS, BUTTONS[2], 'failed']);
   enter();
@@ -164,7 +178,37 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   menuItem(wc, '編集', '元に戻す');
   await expectSoon('save:stuck:beside:undo', () => disk('docs/別.md').length < '# Bにほへ\n'.length, true);
   await failLogged('save:stuck:beside');
+
+  // --- Back in the note before the name could be asked for: what is typed is not the name ---
+  await debug('open', 'docs/b.md');
+  await toNote();
+  await wc.insertText('と');
+  await until(bar, Boolean);
+  let letList = null;
+  answers.list = async (...args) => {
+    if (!letList) await new Promise((resolve) => { letList = resolve; });
+    return real.list(...args);
+  };
+  await click(wc, '.bar button:nth-of-type(3)');
+  await until(() => letList, Boolean);
+  await toNote();
+  letList();
+  await sleep(300);
+  await wc.insertText('ち');
+  await expectSoon('save:stuck:late-name', async () => [await input(), await active(), await text(), await buttons()], [null, 'note', '# Bにとち\n', BUTTONS]);
+  answers.list = real.list;
+  await click(wc, '.bar button:nth-of-type(3)');
+  await expectSoon('save:stuck:late-name:asks-again', input, ['b-2.md', 'b-2']);
+  await keys('Escape');
+  await failLogged('save:stuck:late-name');
+
+  // --- Trying again goes on to where one wanted to go as well ---
+  await click(wc, row('README.md'));
+  await expectSoon('save:stuck:again-leave', onButton, BUTTONS[0]);
   answers.write = real.write;
+  enter();
+  await expectSoon('save:stuck:again-leave:goes-on', async () => [await file(), disk('docs/b.md'), await active()], ['README.md', '# Bにとち\n', 'tree']);
+  await failLogged('save:stuck:again-leave');
 
   // --- In another folder the links lead elsewhere: the pictures are looked for from there ---
   unlock = lock('docs');
@@ -177,7 +221,39 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   await until(input, Boolean);
   enter();
   await expectSoon('save:stuck:pictures', async () => [await file(), (await pictures()).map((src) => src.slice(0, 11)), await active()], ['pic.md', ['data:image/'], 'note']);
+  // The editor is the same one, with its history.
+  menuItem(wc, '編集', '元に戻す');
+  await expectSoon('save:stuck:pictures:undo', async () => [(await text()).includes('Z'), disk('pic.md').includes('Z')], [false, false]);
   await failLogged('save:stuck:pictures');
+
+  // --- Typed and pasted while the new file is being made: in the new one, with links from there ---
+  await debug('open', 'docs/a.md');
+  const oldText = disk('docs/a.md');
+  await type('前');
+  await until(bar, Boolean);
+  await js(`document.querySelectorAll('.bar button')[2].click()`);
+  await until(input, Boolean);
+  const { createFile } = answers;
+  let letMake = null;
+  answers.createFile = async (e, rel, ...rest) => {
+    if (rel === 'late.md') await new Promise((resolve) => { letMake = resolve; });
+    return createFile(e, rel, ...rest);
+  };
+  await wc.insertText('late');
+  enter();
+  await until(() => letMake, Boolean);
+  await toNote();
+  await debug('paste', [...fs.readFileSync(path.join(dir, 'asset', 'a.png'))], 'late.png');
+  await type('途中');
+  // Longer than the pause before a save: that comes while the file is not there yet.
+  await sleep(1200);
+  const early = disk('late.md');
+  letMake();
+  await expectSoon('save:stuck:meanwhile', async () => [early, await file(), disk('late.md')?.includes('途中'), disk('late.md')?.match(/\]\(.*\)/)?.[0], disk('docs/a.md') === oldText, await status(), await bar()],
+    [null, 'late.md', true, '](asset/late.png)', true, '保存済み', null]);
+  await expectSoon('save:stuck:meanwhile:shown', () => js(`document.querySelector('.content img')?.naturalWidth`), 1);
+  answers.createFile = createFile;
+  await failLogged('save:stuck:meanwhile');
 
   // --- Giving up: asked first; the file stays as it is ---
   const asked = [];
@@ -194,6 +270,13 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   await choose(BUTTONS[3]);
   await expectSoon('save:stuck:discard', async () => [await file(), await text(), disk('docs/b.md'), await bar(), await status(), await active()], ['docs/b.md', b, b, null, '保存済み', 'note']);
   await failLogged('save:stuck:discard');
+  // Nothing of it is written later, when that would work.
+  unlock();
+  const late = counted('write');
+  await sleep(2000);
+  check('save:stuck:discard:for-good', late.count() === 0 && disk('docs/b.md') === b, `${late.count()} writes, ${JSON.stringify(disk('docs/b.md'))}`);
+  late.stop();
+  unlock = lock('docs');
   // And on to what was wanted; but not when the person has typed since.
   await type('捨');
   await until(bar, Boolean);

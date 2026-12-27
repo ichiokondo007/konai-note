@@ -124,6 +124,7 @@ html, body {
 .bar button:hover { background: var(--hover); }
 /* Its buttons stay together, under the text. */
 .bar.failed > span { flex-basis: 100%; }
+.bar .warning { color: var(--error); }
 .bar .edit { flex: 1 1 320px; }
 .bar .edit input { height: 26px; margin: 0; }
 .bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

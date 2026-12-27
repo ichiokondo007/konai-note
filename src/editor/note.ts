@@ -3,7 +3,6 @@
 import type { FileContent, View } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
 import type { CrepeLabels } from '../core/labels.ts';
-import { dirname } from '../core/paths.ts';
 import {
   outsideChange, sameBar, saveStep, saveWait, standing, staysFailed, writeStep,
   type Bar, type FailureReason, type Outside, type Question, type SaveState, type WriteFailure,
@@ -94,6 +93,8 @@ export interface NoteHost extends ImagesHost {
   onFrontMatter(): void;
   /** The note was saved under another name, and is that file from now on. Comes before the state of it. */
   onMoved(path: string): void;
+  /** The person tries again: see save. */
+  onRetry(): void;
   /** The person wants the text in the clipboard. */
   onCopy(): void;
   /** The person wants to give up what cannot be saved: see giveUp. */
@@ -120,6 +121,8 @@ class NotWritten extends Error {
 export async function openNote(host: HTMLElement, file: string, fileText: string, wanted: View, on: NoteHost): Promise<Note> {
   const api = window.konaiNote;
   let path = file;
+  /** A new file is being made for the note: a link that is written meanwhile must be right in that one. */
+  let moving: Promise<unknown> | null = null;
   host.classList.add('note');
 
   /** The text last read from the file or written to it. */
@@ -151,7 +154,13 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
   let forced = firstView !== wanted;
   let making = false;
   const root = document.createElement('div');
-  const images = createImages(root, () => path, on);
+  const images = createImages(root, {
+    now: () => path,
+    settled: async () => {
+      await moving;
+      return path;
+    },
+  }, on);
   const views = await createViews(host, root, { view: firstView, content }, images, {
     say: on.say,
     labels: on.labels,
@@ -215,7 +224,16 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
       if (request.cause === 'key' || !afterComposition.save) afterComposition.save = request;
     }
     else if (step === 'overwrite') await write(bar!.kind as Outside);
-    else if (step === 'write') await write(standing(bar));
+    else if (step === 'write') {
+      const before = bar;
+      try {
+        await write(standing(bar));
+      } catch (cause) {
+        // The same bar as before would leave the person wondering.
+        if (request.cause === 'key' && bar === before) failedBar?.again();
+        throw cause;
+      }
+    }
     // Changed and changed back.
     else if (bar?.kind === 'failed') showBar(null);
     else showState();
@@ -285,7 +303,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     failedBar = bar?.kind === 'failed' ? createFailedBar(bar.why, {
       say: on.say,
       path: () => path,
-      retry: () => void note.save(),
+      retry: on.onRetry,
       copy: on.onCopy,
       saveAs: async (to) => {
         let failure: 'taken' | FailureReason | null = null;
@@ -314,19 +332,22 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     await images.settled();
     const content = views.content();
     const mine = textOf(content);
-    const made = await api.createFile(to, new TextEncoder().encode(mine)).catch((cause: unknown) => {
+    const making = api.createFile(to, new TextEncoder().encode(mine)).catch((cause: unknown) => {
       console.error(cause);
       return 'other' as const;
+    }).then((made) => {
+      if (made === true) path = to;
+      return made;
     });
+    moving = making;
+    const made = await making;
+    moving = null;
     if (made !== true) return made === false ? 'taken' : made;
-    const elsewhere = dirname(to) !== dirname(path);
-    path = to;
+    images.moved();
     on.onMoved(to);
     // What was typed meanwhile is saved there as well: its pause comes, or has come and waits for its turn.
     onDisk(content, mine);
     showBar(null);
-    // The links to pictures lead to other places from there.
-    if (elsewhere) await relabel().catch((cause: unknown) => console.error(cause));
     return null;
   }
 

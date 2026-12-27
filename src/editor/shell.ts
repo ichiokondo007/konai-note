@@ -156,6 +156,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
    * name, or giving up), unless they have typed or done something else since.
    */
   let goOn: (() => Promise<void>) | null = null;
+  /** Saves the person has asked for that are on their way. */
+  let trying = 0;
   function open(path: string): Promise<void> {
     wanted = path;
     goOn = null;
@@ -321,7 +323,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
         showSaveState();
         // What the person was told of the note is over.
         if (state === 'saved') message.clear(NOTE_MESSAGES);
-        if (state === 'saved' || state === 'unsaved') goOn = null;
+        // Saved by itself: the person may be busy with something else by now.
+        if (state === 'unsaved' || (state === 'saved' && trying === 0)) goOn = null;
       },
       onView: showViews,
       onFrontMatter: () => void showFrontMatter(),
@@ -338,6 +341,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
         tree?.select(to, 'stays');
         void goOn?.();
       },
+      onRetry: () => void save(note),
       onCopy: () => {
         api.copyText(note.text()).then(() => message.show('textCopied'), (cause: unknown) => message.tell('copyFailed', cause));
       },
@@ -349,6 +353,14 @@ export async function startShell(app: HTMLElement): Promise<void> {
       }),
     });
     return note;
+  }
+
+  /** The person has asked for it: when that was the way out, what they wanted before goes on. */
+  async function save(note: Note): Promise<void> {
+    trying++;
+    await note.save();
+    trying--;
+    if (shown.note === note && note.bar === null) void goOn?.();
   }
 
   /** After asking: what cannot be saved is dropped, and the file is shown as it is, or what the person wanted before. */
@@ -528,7 +540,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     switch (action) {
       case 'newNote': void newNote(); break;
       case 'openFolder': void pickFolder(); break;
-      case 'save': void shown.note?.save(); break;
+      case 'save': if (shown.note) void save(shown.note); break;
       case 'undo':
       case 'redo': stepHistory(action); break;
       case 'find': shown.note?.find(); break;
