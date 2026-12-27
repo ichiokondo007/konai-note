@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { MAX_HELD_BYTES, MAX_TEXT_BYTES, changeablePath, create, createFile, entryPath, existingPath, inside, list, openablePath, pictureFile, read, relativePath, rename, write, writeBytes } from '../../src/main/projectFs.ts';
+import { MAX_HELD_BYTES, MAX_TEXT_BYTES, changeablePath, create, createFile, entryPath, existingPath, inside, list, namesAnother, openablePath, pictureFile, read, relativePath, rename, write, writeBytes } from '../../src/main/projectFs.ts';
 
 const base = await fs.mkdtemp(path.join(os.tmpdir(), 'konai-note-test-'));
 let n = 0;
@@ -104,6 +104,23 @@ test('nothing under .git is changed, and it can be read', async (t) => {
   // Only that name: these are ordinary files.
   await write(root, '.gitignore', 'x');
   await write(root, '.github', 'x');
+});
+
+test('namesAnother: what Windows would take for another name, only there', () => {
+  const bad = ['.git.', '.git ', '.git. .', '.GIT...', '.git./config', 'a/.git ', 'a./b.md', 'a\\b.', 'a.md:x', 'a.md::$DATA', '.git::$INDEX_ALLOCATION', 'c:a', '...', ' '];
+  const good = ['', 'a.md', '.git', '.gitignore', 'a/b.c/d', '..a/...md', ' a', 'x/../a.md', './a.md', '..'];
+  assert.deepEqual([...bad, ...good].filter((rel) => namesAnother(rel, 'win32')), bad);
+  assert.deepEqual([...bad, ...good].filter((rel) => namesAnother(rel, 'linux')), []);
+});
+test('on Windows, nothing is reached by another name for it', { skip: process.platform !== 'win32' }, async () => {
+  await fs.mkdir(path.join(root, '.git'));
+  await put('a.md', 'x');
+  for (const rel of ['.git.', '.git ', '.git./x', '.git::$INDEX_ALLOCATION', 'a.md.', 'a.md:s']) {
+    for (const act of [changeablePath(root, rel), openablePath(root, rel), existingPath(root, rel), write(root, rel, ''), writeBytes(root, rel, new Uint8Array()), createFile(root, rel, new Uint8Array()), create(root, rel, false), rename(root, rel, 'b.md'), rename(root, 'a.md', rel), read(root, rel)]) {
+      await assert.rejects(act, { message: 'outside the project' }, rel);
+    }
+  }
+  assert.equal(await get('a.md'), 'x');
 });
 
 test('a symlink that leads out is not followed', async (t) => {

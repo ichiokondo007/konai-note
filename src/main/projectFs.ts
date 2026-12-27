@@ -33,11 +33,20 @@ function contains(dir: string, p: string): boolean {
   return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
+/**
+ * Whether Windows would take a part of rel for another name: it leaves out dots and spaces at the end (`.git.` is `.git`),
+ * and what follows a `:` is a stream of the file before it. No file of the project is reached by such a name.
+ */
+export function namesAnother(rel: string, platform: NodeJS.Platform): boolean {
+  return platform === 'win32' && rel.split(/[\\/]/).some((part) => part !== '.' && part !== '..' && /[. ]$|:/.test(part));
+}
+
 /** Where a path in the project is: abs as asked for, and real with the symlinks followed, seen from the real root. */
 interface Place { abs: string; real: string }
 
 async function locate(root: string, rel: string): Promise<Place | null> {
   if (rel.includes('\0') || path.posix.isAbsolute(rel) || path.win32.isAbsolute(rel)) return null;
+  if (namesAnother(rel, process.platform)) return null;
   const abs = path.resolve(root, rel);
   if (!contains(path.resolve(root), abs)) return null;
   const realRoot = await fs.realpath(root);
@@ -61,7 +70,8 @@ async function locate(root: string, rel: string): Promise<Place | null> {
 
 /**
  * rel as an absolute path in the project, whether something is there or not. null when it is absolute (in the
- * POSIX or the Windows form), has a NUL, or leads out of the project — by `..` or through a symlink.
+ * POSIX or the Windows form), has a NUL, or leads out of the project — by `..` or through a symlink —, and on Windows
+ * when it would be that of something else (namesAnother).
  */
 export async function inside(root: string, rel: string): Promise<string | null> {
   return (await locate(root, rel))?.abs ?? null;
