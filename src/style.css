@@ -189,7 +189,8 @@ html, body {
 /* The find bar lies over what scrolls. */
 .text-viewer { height: 100%; position: relative; }
 .text-scroll { height: 100%; overflow: auto; }
-.text { box-sizing: border-box; min-height: 100%; margin: 0; padding: 16px 20px; font: 13px/1.6 ui-monospace, Consolas, "Noto Sans Mono CJK JP", monospace; tab-size: 4; outline: none; }
+/* Room at the top for the find bar, which lies over the first line in a narrow window. */
+.text { box-sizing: border-box; min-height: 100%; margin: 0; padding: 44px 20px 16px; font: 13px/1.6 ui-monospace, Consolas, "Noto Sans Mono CJK JP", monospace; tab-size: 4; outline: none; }
 .notice { height: 100%; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--muted); }
 .notice p { margin: 0; }
 .notice button { height: 32px; padding: 0 16px; color: var(--on-button); background: var(--button); }

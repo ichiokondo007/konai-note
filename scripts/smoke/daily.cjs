@@ -22,14 +22,22 @@ exports.daily = ({ answers, check, click, expectSoon, language, menuItem, noteTo
   const current = () => js(`(() => {
     const [range] = CSS.highlights.get('find-current') ?? [];
     if (!range) return null;
-    const [r, box] = [range.getBoundingClientRect(), document.querySelector('.text-scroll').getBoundingClientRect()];
-    return [range.toString(), r.top >= box.top && r.bottom <= box.bottom && r.left >= box.left && r.right <= box.right];
+    const [r, box, bar] = ['', '.text-scroll', '.find-bar'].map((of) => (of ? document.querySelector(of) : range).getBoundingClientRect());
+    return [range.toString(), r.top >= box.top && r.bottom <= box.bottom && r.left >= box.left && r.right <= box.right && (r.top >= bar.bottom || r.right <= bar.left)];
   })()`);
   press(wc, 'Enter');
   await expectSoon('daily:find:next', find, ['value', '2 / 201', 2, true]);
   press(wc, 'Enter', ['shift']);
   press(wc, 'Enter', ['shift']);
   await expectSoon('daily:find:before', async () => [...await find(), await current()], ['value', '201 / 201', 2, true, ['Value', true]]);
+  // The first line, in a window where the bar is as wide as the text.
+  const size = win.getSize();
+  win.setSize(640, size[1]);
+  await until(() => js('innerWidth'), (width) => width === 640);
+  press(wc, 'Enter');
+  await expectSoon('daily:find:narrow', async () => [(await find())[1], await current()], ['1 / 201', ['value', true]]);
+  win.setSize(...size);
+  await until(() => js('innerWidth'), (width) => width !== 640);
   // At the far end of a long line.
   await js(`(() => { const i = document.querySelector('.find-bar input'); i.select(); })()`);
   await wc.insertText('farthest');
