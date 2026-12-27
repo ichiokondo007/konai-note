@@ -1,12 +1,12 @@
 // The main process: the window, and what the page may ask for (window.konaiNote, see core/api.ts).
 import { app, BrowserWindow, clipboard, dialog, Menu, nativeTheme, net, protocol, session, shell } from 'electron';
-import type { MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
+import type { MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
 import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import type { KonaiNoteApi, MenuAction, Opened } from '../core/api.ts';
+import type { KonaiNoteApi, Opened } from '../core/api.ts';
 import { langOf, t, type Key, type Lang } from '../core/i18n.ts';
 import { checkSettings, DEFAULTS } from '../core/settings.ts';
 import { shownName } from '../core/shownName.ts';
@@ -18,6 +18,7 @@ import { askThrough } from './ask.ts';
 import { fetchImage } from './fetchImage.ts';
 import { createIpc } from './ipc.ts';
 import { createLeftovers } from './leftovers.ts';
+import { buildMenu } from './menu.ts';
 import { createGuard, sameAddress } from './network.ts';
 import { onDisk } from './onDisk.ts';
 import { limitPermissions } from './permissions.ts';
@@ -113,6 +114,8 @@ const clearLeftovers = createLeftovers({
   onGone: (paths) => tell('changed', paths),
 });
 
+const showMenu = (lang: Lang): void => Menu.setApplicationMenu(buildMenu(lang, (action) => tell('menu', action), () => void showAbout()));
+
 let stopWatching = (): void => {};
 /**
  * Tells the page the changes in the opened folder; false when that does not work. Only when the page asks for it, which
@@ -200,7 +203,7 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi<never>, 'pathOf' | 'onChanged
     const before = settings.now;
     const saved = settings.change({ ...checkSettings(value, before), lastRoot: before.lastRoot, window: before.window });
     const { lang, theme } = settings.now;
-    if (lang !== before.lang) Menu.setApplicationMenu(buildMenu(lang));
+    if (lang !== before.lang) showMenu(lang);
     nativeTheme.themeSource = theme;
     await saved;
   },
@@ -273,59 +276,6 @@ async function asset(request: Request): Promise<Response> {
     // No folder is open, a broken %xx, or a file that cannot be read.
     return notFound();
   }
-}
-
-function buildMenu(lang: Lang): Menu {
-  const ask = (action: MenuAction) => () => BrowserWindow.getAllWindows()[0]?.webContents.send('menu', action);
-  // For keys the page takes itself: here they are only shown.
-  const shown = (accelerator: string): MenuItemConstructorOptions => ({ accelerator, registerAccelerator: false });
-  const role = (key: Key, name: MenuItemConstructorOptions['role']): MenuItemConstructorOptions => ({ label: t(lang, key), role: name });
-  return Menu.buildFromTemplate([
-    {
-      label: t(lang, 'menuFile'),
-      submenu: [
-        { label: t(lang, 'menuNewNote'), ...shown('CmdOrCtrl+N'), click: ask('newNote') },
-        { label: t(lang, 'openFolderMenu'), accelerator: 'CmdOrCtrl+O', click: ask('openFolder') },
-        { label: t(lang, 'menuSave'), ...shown('CmdOrCtrl+S'), click: ask('save') },
-        { type: 'separator' },
-        role('menuQuit', 'quit'),
-      ],
-    },
-    {
-      label: t(lang, 'menuEdit'),
-      submenu: [
-        // Not the roles: they know the browser's history, and a note has its editor's own.
-        { label: t(lang, 'menuUndo'), ...shown('CmdOrCtrl+Z'), click: ask('undo') },
-        { label: t(lang, 'menuRedo'), ...shown('CmdOrCtrl+Shift+Z'), click: ask('redo') },
-        { type: 'separator' },
-        role('menuCut', 'cut'),
-        role('menuCopy', 'copy'),
-        role('menuPaste', 'paste'),
-        role('menuSelectAll', 'selectAll'),
-        { type: 'separator' },
-        { label: t(lang, 'find'), ...shown('CmdOrCtrl+F'), click: ask('find') },
-      ],
-    },
-    {
-      label: t(lang, 'menuView'),
-      submenu: [
-        { label: t(lang, 'viewPreview'), click: ask('preview') },
-        { label: t(lang, 'viewSource'), click: ask('source') },
-        { label: t(lang, 'viewSplit'), click: ask('split') },
-        { label: t(lang, 'nextView'), ...shown('CmdOrCtrl+/'), click: ask('nextView') },
-        { type: 'separator' },
-        { label: t(lang, 'toggleSide'), ...shown('CmdOrCtrl+Shift+L'), click: ask('toggleSide') },
-        { type: 'separator' },
-        { label: t(lang, 'textLarger'), ...shown('CmdOrCtrl+Plus'), click: ask('textLarger') },
-        { label: t(lang, 'textSmaller'), ...shown('CmdOrCtrl+-'), click: ask('textSmaller') },
-        { label: t(lang, 'textNormal'), ...shown('CmdOrCtrl+0'), click: ask('textNormal') },
-      ],
-    },
-    {
-      label: t(lang, 'menuHelp'),
-      submenu: [{ label: t(lang, 'about'), click: () => void showAbout() }],
-    },
-  ]);
 }
 
 let flushes = 0;
@@ -440,7 +390,7 @@ app.whenReady().then(async () => {
   // The page has its colours by this as well (prefers-color-scheme): from its first moment, nothing has to tell it.
   nativeTheme.themeSource = theme;
   nativeTheme.on('updated', () => { for (const win of BrowserWindow.getAllWindows()) win.setBackgroundColor(backgroundColor()); });
-  Menu.setApplicationMenu(buildMenu(lang));
+  showMenu(lang);
   if (launchArgs().length === 0 && lastRoot !== null && statKind(lastRoot) === 'dir') current = { root: lastRoot, file: null };
   openedFolder();
   await cutOff(session.defaultSession);
