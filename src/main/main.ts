@@ -1,8 +1,10 @@
 // The main process: puts its parts together, and starts the app with its window.
 import { app, BrowserWindow, Menu, nativeTheme, session } from 'electron';
 import type { WebContents } from 'electron';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { drawPlaces } from '../core/drawPlaces.ts';
 import { langOf, t, type Key, type Lang } from '../core/i18n.ts';
 import { DEFAULTS } from '../core/settings.ts';
 import { SMALLEST } from '../core/windowPlace.ts';
@@ -10,9 +12,11 @@ import { windowTitle } from '../core/windowTitle.ts';
 import { askThrough } from './ask.ts';
 import { allowPictures, answerPictures } from './asset.ts';
 import { answerPage } from './calls.ts';
-import { saveBeforeClosing } from './closing.ts';
+import { endBeforeQuitting, saveBeforeClosing } from './closing.ts';
 import { createDialogs } from './dialogs.ts';
+import { createDrawingPictures, type DrawingPictures } from './drawingPictures.ts';
 import { createIpc } from './ipc.ts';
+import { createKonaiDraw, type Program } from './konaiDraw.ts';
 import { buildMenu } from './menu.ts';
 import { createGuard, sameAddress } from './network.ts';
 import { createOpenedFolder } from './openedFolder.ts';
@@ -43,13 +47,37 @@ const dialogs = createDialogs(APP_NAME, theWindow, say);
 /** To the page, when it is there. */
 const tell = (channel: string, ...args: unknown[]): void => theWindow()?.webContents.send(channel, ...args);
 
+let fixedDraw: Program | undefined;
+// The smoke test: never the one of this computer. Not in the app that ships (scripts/bundles.mjs).
+KONAI_NOTE_DEBUG: fixedDraw = process.env.KONAI_NOTE_DRAW ? JSON.parse(process.env.KONAI_NOTE_DRAW) : undefined;
+const openRoot = (): string | null => folder.now().root;
+const konaiDraw = createKonaiDraw({
+  places: () => drawPlaces({ platform: process.platform, env: process.env, home: homedir(), chosen: settings.now.konaiDraw, root: openRoot() }),
+  root: openRoot,
+  fixed: fixedDraw,
+});
+/** Those of the opened folder. */
+let pictures: DrawingPictures | null = null;
+
 const folder = createOpenedFolder({
   // This one is opened at the next start.
   onOpened: (root) => {
+    void pictures?.stop();
+    pictures = root === null ? null : createDrawingPictures({
+      root,
+      render: konaiDraw.render,
+      onDrawings: (all) => tell('drawings', all),
+      onDrawFailed: (why) => tell('drawFailed', why),
+    });
+    // Those of the folder before are none of this one.
+    tell('drawings', []);
     showTitle(null);
     if (root !== null) settings.change({ lastRoot: root }).catch((cause: unknown) => console.error(cause));
   },
-  onChanged: (paths) => tell('changed', paths),
+  onChanged: (paths) => {
+    tell('changed', paths);
+    pictures?.changed(paths);
+  },
   onFollowLost: () => tell('followLost'),
 });
 const showMenu = (lang: Lang): void => Menu.setApplicationMenu(buildMenu(lang, (action) => tell('menu', action), () => void dialogs.showAbout()));
@@ -61,6 +89,7 @@ function showTitle(file: string | null): void {
 
 answerPage({
   ipc, folder, dialogs, ask: askThrough(guard), say,
+  pictures: () => pictures,
   settings: () => settings,
   onShowing: showTitle,
   onLanguage: showMenu,
@@ -117,3 +146,5 @@ app.whenReady().then(async () => {
   });
 });
 app.on('window-all-closed', () => app.quit());
+// Nothing of konai-draw stays behind, and no picture is left half written.
+endBeforeQuitting(app, () => Promise.all([pictures?.stop(), konaiDraw.end()]));

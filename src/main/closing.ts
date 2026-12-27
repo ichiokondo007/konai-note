@@ -1,5 +1,6 @@
-// Closing the window: the page saves before it, and the person is asked when that cannot be done or takes long.
-import type { BrowserWindow, WebContents } from 'electron';
+// Closing the window: the page saves before it, and the person is asked when that cannot be done or takes long. And the
+// end of the app after it.
+import type { App, BrowserWindow, WebContents } from 'electron';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Flushed } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
@@ -10,6 +11,8 @@ import type { Ipc } from './ipc.ts';
 const ANSWER_MS = 3000;
 /** and again after this, when they go on waiting. */
 const ANSWER_AGAIN_MS = 5000;
+/** How long the app may go on after its window. More than konaiDraw.end takes at worst, about 13 s. */
+const LAST_MS = 20_000;
 
 export interface ClosingHost {
   ipc: Ipc;
@@ -71,6 +74,32 @@ export function saveBeforeClosing(win: BrowserWindow, on: ClosingHost): void {
         state = go ? 'closing' : 'open';
       }
       if (go && !win.isDestroyed()) win.close();
+    })();
+  });
+}
+
+/**
+ * Has end done before the app ends, whichever way it is told to: only then, as a person may still take back to quit when
+ * the page saves. No window is there any more. That end fails, or never comes to its end, does not keep the app.
+ */
+export function endBeforeQuitting(app: { on(event: 'will-quit', listener: (e: { preventDefault(): void }) => void): unknown } & Pick<App, 'quit'>, end: () => Promise<unknown>, ms = LAST_MS): void {
+  let state: 'running' | 'ending' | 'ended' = 'running';
+  app.on('will-quit', (e) => {
+    if (state === 'ended') return;
+    e.preventDefault();
+    if (state === 'ending') return;
+    state = 'ending';
+    void (async () => {
+      const stop = new AbortController();
+      try {
+        await Promise.race([end(), sleep(ms, undefined, { signal: stop.signal }).catch(() => undefined)]);
+      } catch (cause) {
+        console.error(cause);
+      } finally {
+        stop.abort();
+        state = 'ended';
+        app.quit();
+      }
     })();
   });
 }

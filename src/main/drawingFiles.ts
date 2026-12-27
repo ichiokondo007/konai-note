@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DRAWINGS, drawingName, drawingOf, EMPTY_DRAWING, pictureOf } from '../core/drawings.ts';
 import { ASSET } from '../core/mayWrite.ts';
 import { basename, dirname, fileKind, join } from '../core/paths.ts';
-import { changeablePath, createAt, locateChangeable, orNull, writablePath, writeAtomic } from './projectFs.ts';
+import { changeablePath, createAt, locateChangeable, orNull, whileHeld, writablePath, writeAtomic } from './projectFs.ts';
 
 /**
  * The file itself (symlinks followed) of a drawing, for konai-draw; fails when it is not right in asset/konai/, when it is
@@ -19,13 +19,28 @@ export async function drawingFile(root: string, rel: string): Promise<string> {
   return file;
 }
 
+/** The paths of what is named as a drawing in asset/konai/, a folder or a link out of the project included; see drawingFile. */
+export async function listDrawings(root: string): Promise<string[]> {
+  let folder = '';
+  for (const part of DRAWINGS.split('/')) {
+    // Windows finds it in other capitals as well, but these paths are to be as on the disk.
+    if (!(await namesIn(root, folder)).includes(part)) return [];
+    folder = join(folder, part);
+  }
+  return (await namesIn(root, DRAWINGS)).map((name) => join(DRAWINGS, name)).filter((rel) => pictureOf(rel) !== null).sort();
+}
+
 /** drawing and picture are the paths of what is on the disk by now; null: there is none (see makeDrawing). */
 export type NewDrawing = { kind: 'made' | 'taken'; drawing: string | null; picture: string | null };
 
-/** The names in dir (in the project; '': the project itself) that are name but for capitals, the very name first. */
+/** The names in dir (in the project; '': the project itself); none when it is not there. */
+async function namesIn(root: string, dir: string): Promise<string[]> {
+  return await orNull(fs.readdir(dir === '' ? root : await changeablePath(root, dir))) ?? [];
+}
+
+/** Those that are name but for capitals, the very name first. */
 async function namesLike(root: string, dir: string, name: string): Promise<string[]> {
-  const names = await orNull(fs.readdir(dir === '' ? root : await changeablePath(root, dir))) ?? [];
-  return names.filter((one) => one.toLowerCase() === name.toLowerCase()).sort((a, b) => Number(b === name) - Number(a === name));
+  return (await namesIn(root, dir)).filter((one) => one.toLowerCase() === name.toLowerCase()).sort((a, b) => Number(b === name) - Number(a === name));
 }
 
 /** Fails when rel is there in other capitals only: on Linux a second one would be made, which Windows cannot tell from it. */
@@ -69,15 +84,31 @@ async function make(root: string, name: string): Promise<NewDrawing> {
 }
 
 /**
- * Puts the picture of a drawing in its place. One with the same bytes is left as it is: it is a file that is committed.
- * Fails where it would go over another picture: through a link, or one whose name differs in capitals only.
+ * Where the picture of a drawing is, or will be. Fails where it would go over another picture: through a link, or one
+ * whose name differs in capitals only.
  */
-export async function putPicture(root: string, picture: string, png: Uint8Array): Promise<'written' | 'same'> {
+async function picturePath(root: string, picture: string): Promise<string> {
   const abs = await writablePath(root, picture, (rel, real) => drawingOf(rel) !== null && /\.png$/i.test(real));
   await refuseOtherCapitals(root, picture);
   const now = await orNull(fs.lstat(abs));
   if (now?.isSymbolicLink()) throw new Error('a link to another picture');
-  if (now?.size === png.length && (await fs.readFile(abs)).equals(png)) return 'same';
-  await writeAtomic(abs, png);
-  return 'written';
+  if (now && !now.isFile()) throw new Error('not a file');
+  return abs;
+}
+
+/** The picture of a drawing as it is now; null: there is none. Fails where putPicture would, for its place. */
+export async function readPicture(root: string, picture: string): Promise<Uint8Array | null> {
+  const abs = await picturePath(root, picture);
+  return orNull(whileHeld(() => fs.readFile(abs)));
+}
+
+/**
+ * Puts the picture of a drawing in its place. One with the same bytes is left as it is: it is a file that is committed.
+ * Fails where picturePath does. may is asked right before it takes its place, and before it is said to be the same;
+ * refused: it said no, and nothing has changed.
+ */
+export async function putPicture(root: string, picture: string, png: Uint8Array, may: () => Promise<boolean> = async () => true): Promise<'written' | 'same' | 'refused'> {
+  const abs = await picturePath(root, picture);
+  if ((await orNull(fs.stat(abs)))?.size === png.length && (await fs.readFile(abs)).equals(png)) return await may() ? 'same' : 'refused';
+  return await writeAtomic(abs, png, may) ? 'written' : 'refused';
 }

@@ -105,6 +105,7 @@ exports.guarded = ({ check, dialog, expectSoon, message, press }) => async (debu
       createFile: [['new.md', 'x'], ['new.md'], [null, one]], writableDir: [[], [1]], copyText: [[], [1]], create: [['new.md'], ['new.md', 1], ['new.md', 'yes'], [1, true]],
       rename: [['a.md'], ['a.md', 1], [1, 'b.md']], trash: [[], [1], [['a.md']]], confirm: [[], ['x'], ['x', 1]],
       openWithOs: [[], [1]], revealInFolder: [[], [1]], fetchImage: [[], [1]], showing: [[], [1], [{}]], relativePath: [[], [1]],
+      redraw: [[], [1], [['asset/konai/a.konai']]],
     };
     const answered = [];
     for (const [name, all] of Object.entries(calls)) for (const args of all) {
@@ -115,7 +116,7 @@ exports.guarded = ({ check, dialog, expectSoon, message, press }) => async (debu
   })()`);
   check('open:guarded:types', wrong.answered.length === 0, JSON.stringify(wrong.answered));
   // These take nothing, or a function of the page; saveSettings takes what is right of whatever comes (the step settings).
-  check('open:guarded:types:all', wrong.not.join() === 'follow,onChanged,onFlush,onFollowLost,onMenu,openPicked,opened,pathOf,pickFolder,saveSettings,settings', String(wrong.not));
+  check('open:guarded:types:all', wrong.not.join() === 'drawings,follow,onChanged,onDrawFailed,onDrawings,onFlush,onFollowLost,onMenu,openPicked,opened,pathOf,pickFolder,saveSettings,settings', String(wrong.not));
 
   // --- What is written: notes, and pictures in asset/ ---
   const before = fs.readdirSync(dir, { recursive: true }).sort();

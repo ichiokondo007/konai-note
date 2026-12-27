@@ -7,6 +7,7 @@
 //   KONAI_NOTE_STEP=images     pictures: shown, pasted, dropped, and from outside when pressed
 //   KONAI_NOTE_STEP=view       the three views of a note, and find in the note
 //   KONAI_NOTE_STEP=daily      the window's place and title, the width of the list, find in a file that is no note
+//   KONAI_NOTE_STEP=draw       the pictures of drawings, made by a stand-in for konai-draw (KONAI_NOTE_DRAW)
 //   KONAI_NOTE_STEP=settings   language, theme, size and what else is kept; the `/` menu, tables, undo
 // KONAI_NOTE_SHOTS=<folder> also saves pictures of the window there, to look at.
 // KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
@@ -22,6 +23,7 @@ const { failedSave } = require('./failedSave.cjs');
 const { latePicture, latePictureAtTheEnd } = require('./latePicture.cjs');
 const { daily } = require('./daily.cjs');
 const { inTheBin, ownClipboard, realBin } = require('./desktop.cjs');
+const { draw } = require('./draw.cjs');
 const { pictureInPanes } = require('./pictureInPanes.cjs');
 const { windowChecks } = require('./window.cjs');
 const { drags } = require('./drags.cjs');
@@ -30,6 +32,8 @@ const { framesCanCall, guarded } = require('./guarded.cjs');
 const step = process.env.KONAI_NOTE_STEP;
 const profile = process.env.KONAI_NOTE_PROFILE;
 if (!profile) throw new Error('KONAI_NOTE_PROFILE is required');
+// The one that may be on this computer is never started.
+if (!process.env.KONAI_NOTE_DRAW) throw new Error('KONAI_NOTE_DRAW is required');
 fs.mkdirSync(profile, { recursive: true });
 app.setPath('userData', profile);
 // The texts checked are the Japanese ones, whatever this computer's language is.
@@ -55,14 +59,14 @@ if (process.env.KONAI_NOTE_TRASH) {
 const given = { opened: [], shown: [] };
 shell.openPath = async (file) => { given.opened.push(file); return ''; };
 shell.showItemInFolder = (file) => { given.shown.push(file); };
-// Only the step about it hears of changed files: in the others a notice could come at any moment, or not at all.
+// Only the steps about it hear of changed files: in the others a notice could come at any moment, or not at all.
 /** The stand-ins for the watchers, the last one last. */
 const watchers = [];
 /** What there was when the last watcher started, and what is done right then: no notice comes of that. */
 let atWatch = null;
 let whileWatchStarts = () => {};
 const wasSaid = { lists: 0 };
-if (step !== 'outside') {
+if (step !== 'outside' && step !== 'draw') {
   fs.watch = (_root, _options, listener) => {
     atWatch = { windows: BrowserWindow.getAllWindows().length, time: Date.now(), ...wasSaid };
     whileWatchStarts();
@@ -1317,8 +1321,8 @@ async function saving(debug, js, wc, logged) {
 }
 
 /** Waits for the window to be gone, and the app to end with it. */
-async function windowGone(name) {
-  await expectSoon(name, () => [BrowserWindow.getAllWindows().length, quits], [0, 1]);
+async function windowGone(name, tries) {
+  await expectSoon(name, () => [BrowserWindow.getAllWindows().length, quits], [0, 1], tries);
 }
 
 /** Closing the window, or quitting, right after typing. */
@@ -3389,12 +3393,14 @@ const steps = {
   images: [images, imagesBlocked, emptyParagraphs, drags({ check, expectSoon, noteTools, press, until })],
   view: [view, changingView({ answers, check, expectSoon, kept, menuItem, noteTools, until }), pictureInPanes({ answers, check, expectSoon, noteTools, until })],
   daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }), daily({ answers, check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
+  draw: [draw({ check, dialog, expectSoon, menuItem, until, windowGone })],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };
 
-// The checks go on when the app would end.
+// The checks go on when the app would end. It has heard of it before, and may have put it off for a moment.
 let quits = 0;
 app.on('will-quit', (e) => {
+  if (e.defaultPrevented) return;
   quits++;
   e.preventDefault();
 });

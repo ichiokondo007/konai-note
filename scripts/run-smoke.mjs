@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { hostsAsked } from './netLog.mjs';
 import { realBin } from './smoke/desktop.cjs';
+import { drawing, leftOfDraw } from './smoke/draw.cjs';
 
 // The page loads out/app.js, so build it first: a stale bundle must not pass the smoke test.
 const built = spawnSync(process.execPath, ['scripts/build.mjs', '--debug'], { stdio: 'inherit' });
@@ -219,6 +220,11 @@ const STEPS = {
       return [TWO, dir];
     }];
   },
+  draw: () => {
+    const dir = project('draw', { 'README.md': '# D\n', 'asset/konai/there.konai': drawing(0) });
+    project('draw-other', { 'other.md': '', 'asset/konai/o.konai': drawing(1) });
+    return [[dir]];
+  },
   settings: () => {
     // Nothing in Japanese: in English, no Japanese is left on the page.
     const dir = project('settings', {
@@ -303,14 +309,25 @@ function isQuiet(step, index, netLog) {
   }
 }
 
+/** Whether nothing of the konai-draw that the app has started is left when the app has ended. */
+function drawIsGone(step, index, log) {
+  if (!existsSync(log)) return true;
+  const left = leftOfDraw(log);
+  console.log(left.length === 0 ? `ok ${step}:${index}:nothing-of-draw-left` : `FAIL ${step}:${index}:nothing-of-draw-left — ${left.join(', ')}`);
+  return left.length === 0;
+}
+
 /** Resolves when the app has ended. */
 function run(step, index, args) {
   // Headless: no window appears on the desktop, and the real mouse and keyboard cannot disturb the test.
   const netLog = join(profile, `${step}-${index}.json`);
+  const drawLog = join(profile, `${step}-${index}.draw`);
   child = spawn(electron, ['--ozone-platform=headless', `--log-net-log=${netLog}`, 'scripts/smoke/main.cjs', ...args], {
     env: {
       ...process.env,
       KONAI_NOTE_STEP: step, KONAI_NOTE_RUN: String(index), KONAI_NOTE_PROFILE: join(profile, step), KONAI_NOTE_TEMP: temp,
+      // The konai-draw that may be on this computer is never started, whatever the step.
+      KONAI_NOTE_DRAW: JSON.stringify({ command: process.execPath, args: [resolve('scripts/smoke/fakeDraw.cjs')] }), FAKE_DRAW: 'new', FAKE_DRAW_LOG: drawLog,
       // A delete is not asked about, and the person's own trash stays clean: on Linux the real one is told to be
       // here; Windows has no such setting, so there another takes its place, but not on GitHub Actions: see desktop.cjs.
       KONAI_NOTE_CONFIRM: 'yes', XDG_DATA_HOME: join(temp, 'data'),
@@ -344,6 +361,7 @@ function run(step, index, args) {
       }
       if (status !== 0) failed = true;
       if (!isQuiet(step, index, netLog)) failed = true;
+      if (!drawIsGone(step, index, drawLog)) failed = true;
       resolve();
     };
     child.on('error', (error) => ended(null, null, error));

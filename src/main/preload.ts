@@ -1,6 +1,6 @@
 // What the page may ask of the main process: window.konaiNote.
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import { isMenuAction, type Flushed, type KonaiNoteApi } from '../core/api.ts';
+import { isMenuAction, type Drawing, type Flushed, type KonaiNoteApi } from '../core/api.ts';
 
 const api: KonaiNoteApi<File> = {
   settings: () => ipcRenderer.invoke('settings'),
@@ -32,6 +32,14 @@ const api: KonaiNoteApi<File> = {
     ipcRenderer.on('followLost', () => cb());
   },
   follow: () => ipcRenderer.invoke('follow'),
+  drawings: () => ipcRenderer.invoke('drawings'),
+  onDrawings: (cb) => {
+    ipcRenderer.on('drawings', (_e, all: Drawing[]) => cb(all));
+  },
+  redraw: (drawing) => ipcRenderer.invoke('redraw', drawing),
+  onDrawFailed: (cb) => {
+    ipcRenderer.on('drawFailed', (_e, why: 'none' | 'failed') => cb(why));
+  },
   onMenu: (cb) => {
     ipcRenderer.on('menu', (_e, action: unknown) => { if (isMenuAction(action)) cb(action); });
   },

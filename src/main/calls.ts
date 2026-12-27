@@ -7,6 +7,7 @@ import type { Key, Lang } from '../core/i18n.ts';
 import { checkSettings } from '../core/settings.ts';
 import { shownName } from '../core/shownName.ts';
 import type { Dialogs } from './dialogs.ts';
+import type { DrawingPictures } from './drawingPictures.ts';
 import { fetchImage, type Ask } from './fetchImage.ts';
 import type { Ipc } from './ipc.ts';
 import { createLeftovers } from './leftovers.ts';
@@ -19,6 +20,8 @@ import { orWhyNot } from './writeFailure.ts';
 export interface CallsHost {
   ipc: Ipc;
   folder: OpenedFolder;
+  /** Those of the opened folder; null when none is open. */
+  pictures(): DrawingPictures | null;
   dialogs: Dialogs;
   /** For the pictures from outside. */
   ask: Ask;
@@ -50,7 +53,7 @@ function bytes(v: unknown): Uint8Array {
   return v;
 }
 
-export function answerPage({ ipc, folder, dialogs, ask, say, settings, onShowing, onLanguage, onChanged }: CallsHost): void {
+export function answerPage({ ipc, folder, pictures, dialogs, ask, say, settings, onShowing, onLanguage, onChanged }: CallsHost): void {
   const clearLeftovers = createLeftovers({
     trash: (abs) => shell.trashItem(abs),
     // The watcher says nothing of these names.
@@ -61,7 +64,7 @@ export function answerPage({ ipc, folder, dialogs, ask, say, settings, onShowing
   let picked: string | null = null;
 
   /** The handlers of window.konaiNote, one for each method that asks something of this process. */
-  const handlers: { [K in Exclude<keyof KonaiNoteApi<never>, 'pathOf' | 'onChanged' | 'onFollowLost' | 'onMenu' | 'onFlush'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi<never>[K]> } = {
+  const handlers: { [K in Exclude<keyof KonaiNoteApi<never>, 'pathOf' | 'onChanged' | 'onFollowLost' | 'onDrawings' | 'onDrawFailed' | 'onMenu' | 'onFlush'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi<never>[K]> } = {
     settings: async () => settings().now,
     saveSettings: async (value) => {
       const before = settings().now;
@@ -86,7 +89,18 @@ export function answerPage({ ipc, folder, dialogs, ask, say, settings, onShowing
       folder.open(root);
       return folder.now();
     },
-    follow: async () => folder.follow(),
+    follow: async () => {
+      const followed = folder.follow();
+      // What has changed until now is not told; and when it does not work, this is all that will be known of the drawings.
+      void pictures()?.lookAtAll();
+      return followed;
+    },
+    drawings: async () => pictures()?.all ?? [],
+    redraw: async (drawing) => {
+      const now = pictures();
+      if (!now) throw new Error('no folder is open');
+      return now.redraw(str(drawing));
+    },
     list: async (dir) => {
       const root = folder.root();
       const entries = await projectFs.list(root, str(dir));
