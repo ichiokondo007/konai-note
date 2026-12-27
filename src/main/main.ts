@@ -1,18 +1,14 @@
 // The main process: the window, and what the page may ask for (window.konaiNote, see core/api.ts).
 import { app, BrowserWindow, clipboard, Menu, nativeTheme, session, shell } from 'electron';
 import type { WebContents } from 'electron';
-import { readdirSync, realpathSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { KonaiNoteApi, Opened } from '../core/api.ts';
+import type { KonaiNoteApi } from '../core/api.ts';
 import { langOf, t, type Key, type Lang } from '../core/i18n.ts';
 import { checkSettings, DEFAULTS } from '../core/settings.ts';
 import { shownName } from '../core/shownName.ts';
 import { SMALLEST } from '../core/windowPlace.ts';
 import { windowTitle } from '../core/windowTitle.ts';
-import { needsFullPath, target, typedIn } from './args.ts';
-import type { Target } from './args.ts';
 import { askThrough } from './ask.ts';
 import { allowPictures, answerPictures } from './asset.ts';
 import { saveBeforeClosing } from './closing.ts';
@@ -22,14 +18,12 @@ import { createIpc } from './ipc.ts';
 import { createLeftovers } from './leftovers.ts';
 import { buildMenu } from './menu.ts';
 import { createGuard, sameAddress } from './network.ts';
-import { onDisk } from './onDisk.ts';
+import { createOpenedFolder } from './openedFolder.ts';
 import { limitPermissions } from './permissions.ts';
 import * as projectFs from './projectFs.ts';
-import { isSandboxed } from './protection.ts';
 import { cutOff, keepQuiet } from './quiet.ts';
 import { openSettings, type SettingsFile } from './settingsFile.ts';
 import { showTextMenu } from './textMenu.ts';
-import { watch } from './watch.ts';
 import { placeFor, rememberPlace } from './window.ts';
 import { writableDir } from './writableDir.ts';
 import { orWhyNot } from './writeFailure.ts';
@@ -49,56 +43,6 @@ const ipc = createIpc((contents) => own.has(contents), isPage);
 const ask = askThrough(guard);
 const say = (key: Key, vars?: Record<string, string>): string => t(settings.now.lang, key, vars);
 
-const typedAt = typedIn(process.env, process.execPath, process.cwd(), realPath);
-/**
- * The opened folder, and the file named on the command line. Only the command line, the folder dialog and what these
- * have opened the last time set it.
- */
-let current: Target | null = target(launchArgs(), typedAt, statKind, homedir(), realPath, (p) => onDisk(p, (dir) => readdirSync(dir), process.platform));
-
-/** The folder chosen in the dialog, until the page has closed what it has open and asks for it (openPicked). */
-let picked: string | null = null;
-
-/** The command line without the program, its flags and (when started as `electron <app>`) the app. */
-function launchArgs(): string[] {
-  return process.argv.slice(1).filter((arg) => !arg.startsWith('-')).slice(process.defaultApp ? 1 : 0);
-}
-
-/** Windows has short names (`RUNNER~1`) for the same folder as well. */
-function realPath(p: string): string {
-  try {
-    return realpathSync.native(p);
-  } catch {
-    return p;
-  }
-}
-
-function statKind(p: string): 'dir' | 'file' | null {
-  try {
-    const stat = statSync(p);
-    return stat.isDirectory() ? 'dir' : stat.isFile() ? 'file' : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The root of a drive has no name of its own. */
-const nameOf = (root: string): string => path.basename(root) || root;
-
-function openedNow(): Opened {
-  const sandboxed = isSandboxed((name) => app.commandLine.hasSwitch(name));
-  if (!current) {
-    const fullPathNeeded = needsFullPath(launchArgs(), typedAt);
-    return { root: null, rootName: '', file: null, fullPathNeeded, notFound: fullPathNeeded ? null : launchArgs()[0] ?? null, sandboxed };
-  }
-  return { root: current.root, rootName: nameOf(current.root), file: current.file, fullPathNeeded: false, notFound: null, sandboxed };
-}
-
-function openRoot(): string {
-  if (!current) throw new Error('no folder is open');
-  return current.root;
-}
-
 /** There is one at most. */
 const theWindow = (): BrowserWindow | undefined => BrowserWindow.getAllWindows()[0];
 const dialogs = createDialogs(APP_NAME, theWindow, say);
@@ -112,34 +56,23 @@ const clearLeftovers = createLeftovers({
   onGone: (paths) => tell('changed', paths),
 });
 
-const showMenu = (lang: Lang): void => Menu.setApplicationMenu(buildMenu(lang, (action) => tell('menu', action), () => void dialogs.showAbout()));
+const folder = createOpenedFolder({
+  // This one is opened at the next start.
+  onOpened: (root) => {
+    showTitle(null);
+    if (root !== null) settings.change({ lastRoot: root }).catch((cause: unknown) => console.error(cause));
+  },
+  onChanged: (paths) => tell('changed', paths),
+  onFollowLost: () => tell('followLost'),
+});
+/** The folder chosen in the dialog, until the page has closed what it has open and asks for it (openPicked). */
+let picked: string | null = null;
 
-let stopWatching = (): void => {};
-/**
- * Tells the page the changes in the opened folder; false when that does not work. Only when the page asks for it, which
- * it does when all is shown: on Linux it goes through all the folders, and nothing else is done here meanwhile.
- */
-function follow(): boolean {
-  stopWatching();
-  let followed = true;
-  stopWatching = watch(openRoot(), (paths) => tell('changed', paths), () => {
-    followed = false;
-    tell('followLost');
-  });
-  return followed;
-}
+const showMenu = (lang: Lang): void => Menu.setApplicationMenu(buildMenu(lang, (action) => tell('menu', action), () => void dialogs.showAbout()));
 
 /** What the title of the window says: file, or only the folder. */
 function showTitle(file: string | null): void {
-  theWindow()?.setTitle(windowTitle(APP_NAME, current && nameOf(current.root), file));
-}
-
-/** The opened folder is another one: no more is told of the one before, and this one is opened at the next start. */
-function openedFolder(): void {
-  stopWatching();
-  stopWatching = () => {};
-  showTitle(null);
-  if (current) settings.change({ lastRoot: current.root }).catch((cause: unknown) => console.error(cause));
+  theWindow()?.setTitle(windowTitle(APP_NAME, folder.name(), file));
 }
 
 // What the page sends is checked here before use.
@@ -171,7 +104,7 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi<never>, 'pathOf' | 'onChanged
     nativeTheme.themeSource = theme;
     await saved;
   },
-  opened: async () => openedNow(),
+  opened: async () => folder.now(),
   showing: async (file) => showTitle(file === null ? null : str(file)),
   pickFolder: async () => {
     const chosen = await dialogs.chooseFolder();
@@ -181,30 +114,30 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi<never>, 'pathOf' | 'onChanged
   },
   openPicked: async () => {
     if (picked === null) throw new Error('no folder was picked');
-    current = { root: picked, file: null };
+    const root = picked;
     picked = null;
-    openedFolder();
-    return openedNow();
+    folder.open(root);
+    return folder.now();
   },
-  follow: async () => follow(),
+  follow: async () => folder.follow(),
   list: async (dir) => {
-    const root = openRoot();
+    const root = folder.root();
     const entries = await projectFs.list(root, str(dir));
     // Not before the list is on its way.
     setImmediate(() => void clearLeftovers(root, entries));
     return entries;
   },
-  read: async (rel, held) => projectFs.read(openRoot(), str(rel), held === undefined ? undefined : num(held)),
-  write: async (rel, text) => orWhyNot(projectFs.write(openRoot(), str(rel), str(text)).then(() => null)),
-  writeBytes: async (rel, data) => orWhyNot(projectFs.writeBytes(openRoot(), str(rel), bytes(data)).then(() => null)),
-  createFile: async (rel, data) => orWhyNot(projectFs.createFile(openRoot(), str(rel), bytes(data))),
-  writableDir: async (dir) => writableDir(openRoot(), str(dir)),
+  read: async (rel, held) => projectFs.read(folder.root(), str(rel), held === undefined ? undefined : num(held)),
+  write: async (rel, text) => orWhyNot(projectFs.write(folder.root(), str(rel), str(text)).then(() => null)),
+  writeBytes: async (rel, data) => orWhyNot(projectFs.writeBytes(folder.root(), str(rel), bytes(data)).then(() => null)),
+  createFile: async (rel, data) => orWhyNot(projectFs.createFile(folder.root(), str(rel), bytes(data))),
+  writableDir: async (dir) => writableDir(folder.root(), str(dir)),
   copyText: async (text) => clipboard.writeText(str(text)),
-  create: async (rel, dir) => projectFs.create(openRoot(), str(rel), bool(dir)),
+  create: async (rel, dir) => projectFs.create(folder.root(), str(rel), bool(dir)),
   // Both questions are asked here, whatever the page has asked before: no call of it does this without the person.
-  rename: async (from, to) => projectFs.rename(openRoot(), str(from), str(to), (a, b) => dialogs.confirm(say('renameConfirm', { from: shownName(a), to: shownName(b) }), say('renameOk'))),
+  rename: async (from, to) => projectFs.rename(folder.root(), str(from), str(to), (a, b) => dialogs.confirm(say('renameConfirm', { from: shownName(a), to: shownName(b) }), say('renameOk'))),
   trash: async (rel) => {
-    const file = await projectFs.changeablePath(openRoot(), str(rel));
+    const file = await projectFs.changeablePath(folder.root(), str(rel));
     const still = projectFs.holding(file);
     if (!await dialogs.confirm(say('trashConfirm', { name: shownName(path.basename(file)) }), say('trashOk'))) return false;
     still();
@@ -214,12 +147,12 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi<never>, 'pathOf' | 'onChanged
   confirm: async (message, okLabel) => dialogs.confirm(str(message), str(okLabel)),
   openWithOs: async (rel) => {
     // openPath does not reject: it gives the reason, or '' when it worked.
-    const reason = await shell.openPath(await projectFs.openablePath(openRoot(), str(rel)));
+    const reason = await shell.openPath(await projectFs.openablePath(folder.root(), str(rel)));
     if (reason) throw new Error(reason);
   },
-  revealInFolder: async (rel) => shell.showItemInFolder(await projectFs.existingPath(openRoot(), str(rel))),
+  revealInFolder: async (rel) => shell.showItemInFolder(await projectFs.existingPath(folder.root(), str(rel))),
   fetchImage: async (url) => fetchImage(str(url), ask),
-  relativePath: async (absolute) => projectFs.relativePath(openRoot(), str(absolute)),
+  relativePath: async (absolute) => projectFs.relativePath(folder.root(), str(absolute)),
 };
 for (const [name, handler] of Object.entries(handlers)) {
   ipc.handle(name, handler);
@@ -236,7 +169,7 @@ function createWindow(): void {
     ...placeFor(saved),
     minWidth: SMALLEST.width,
     minHeight: SMALLEST.height,
-    title: windowTitle(APP_NAME, current && nameOf(current.root), null),
+    title: windowTitle(APP_NAME, folder.name(), null),
     backgroundColor: backgroundColor(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -261,15 +194,14 @@ function createWindow(): void {
 }
 
 app.whenReady().then(async () => {
-  answerPictures(openRoot);
+  answerPictures(folder.root);
   settings = openSettings(path.join(app.getPath('userData'), 'settings.json'), { ...DEFAULTS, lang: langOf(app.getLocale()) });
   const { lang, theme, lastRoot } = settings.now;
   // The page has its colours by this as well (prefers-color-scheme): from its first moment, nothing has to tell it.
   nativeTheme.themeSource = theme;
   nativeTheme.on('updated', () => { for (const win of BrowserWindow.getAllWindows()) win.setBackgroundColor(backgroundColor()); });
   showMenu(lang);
-  if (launchArgs().length === 0 && lastRoot !== null && statKind(lastRoot) === 'dir') current = { root: lastRoot, file: null };
-  openedFolder();
+  folder.start(lastRoot);
   await cutOff(session.defaultSession);
   createWindow();
   app.on('activate', () => {
