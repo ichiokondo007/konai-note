@@ -641,10 +641,11 @@ test('nothing of the AppImage that konai-note is itself gets to konai-draw', { s
 });
 
 const locks = !windows && process.getuid?.() !== 0;
-test('a program that cannot be started any more is forgotten', { skip: !locks && 'nothing can be locked here' }, async (t) => {
+test('a program that cannot be started any more is forgotten, and no other', { skip: !locks && 'nothing can be locked here' }, async (t) => {
   const b = await bench(t);
   const file = await b.fake(name, 'new');
-  const draw = drawWith({ places: () => [file], root: () => null });
+  const before = await b.fake(otherName, 'silent');
+  const draw = drawWith({ places: () => [before, file], root: () => null });
   const { signal } = new AbortController();
   for (const fails of [() => draw.open(b.drawing), () => draw.render(b.drawing, signal)]) {
     assert.equal((await draw.find()).kind, 'ready');
@@ -655,6 +656,8 @@ test('a program that cannot be started any more is forgotten', { skip: !locks &&
     await fs.chmod(file, 0o755);
   }
   assert.equal((await draw.find()).kind, 'ready');
+  // One that never answers would be waited for again.
+  assert.equal(b.starts().filter(({ env }) => env['FAKE_DRAW'] === 'silent').length, 1);
 });
 
 test('fixed: that program and no other, with its own arguments and environment', async (t) => {

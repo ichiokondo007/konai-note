@@ -320,9 +320,11 @@ export function createKonaiDraw(o: { places(): string[]; root(): string | null; 
     });
   }
 
+  const keyOf = ({ command, args }: Program): string => [command, ...args].join('\n');
+
   /** What a program that may be run is: as it is remembered, unless anew. */
   function answerOf(program: Program, stamp: string, anew: boolean): Promise<Answer | null> {
-    const key = [program.command, ...program.args].join('\n');
+    const key = keyOf(program);
     const before = asked.get(key);
     if (before?.stamp === stamp && (before.open || !anew)) return before.answer;
     const now = { stamp, answer: ask(program).catch(() => null), open: true };
@@ -360,9 +362,9 @@ export function createKonaiDraw(o: { places(): string[]; root(): string | null; 
   /** Aborted by the person or by end. */
   const either = (signal?: AbortSignal): AbortSignal => (signal ? AbortSignal.any([signal, over.signal]) : over.signal);
 
-  /** For a program that could not be started: the next find looks anew. */
-  function forget(): 'failed' {
-    asked.clear();
+  /** For a program that could not be started: the next find asks it anew. */
+  function forget(program: Program): 'failed' {
+    asked.delete(keyOf(program));
     return 'failed';
   }
 
@@ -394,7 +396,7 @@ export function createKonaiDraw(o: { places(): string[]; root(): string | null; 
           resolve(false);
         }
       });
-      return started ? 'opened' : forget();
+      return started ? 'opened' : forget(found.program);
     },
     render: async (file, signal) => {
       const stop = either(signal);
@@ -405,7 +407,7 @@ export function createKonaiDraw(o: { places(): string[]; root(): string | null; 
       return work(async (dir) => {
         const picture = path.join(dir, 'picture.png');
         const end = await run(program, [...HEADLESS, file, picture, '--konai-max=2000', `--konai-profile=${path.join(dir, 'profile')}`], dir, o.renderMs ?? RENDER_MS, stop);
-        if (end === 'notStarted') return forget();
+        if (end === 'notStarted') return forget(program);
         return end !== 'late' && end.code === 0 ? await madeFile(picture, MAX_PICTURE_BYTES) ?? 'failed' : 'failed';
       }).catch(() => 'failed' as const);
     },
