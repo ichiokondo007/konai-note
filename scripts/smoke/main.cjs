@@ -787,7 +787,7 @@ async function files(debug, js, wc, logged) {
   await js(`document.querySelector('.content .ProseMirror').id = 'same-note'; 0`);
   await act('delete', 'docs/memo.md');
   // Asked once, and the note is the very same: with its cursor and what can be undone.
-  await expectSoon('files:delete:cancelled', async () => [disk('docs').includes('memo.md'), await file(), asked, await js(`!!document.querySelector('#same-note')`)], [true, 'docs/memo.md', [['memo.md をごみ箱に移しますか？', 'ごみ箱に移す']], true]);
+  await expectSoon('files:delete:cancelled', async () => [disk('docs').includes('memo.md'), await file(), asked, await js(`!!document.querySelector('#same-note')`)], [true, 'docs/memo.md', [['「memo.md」をごみ箱に移しますか？', 'ごみ箱に移す']], true]);
   dialog.showMessageBox = showMessageBox;
   process.env.KONAI_NOTE_CONFIRM = 'yes';
   await act('delete', 'docs/memo.md');
@@ -2549,7 +2549,7 @@ async function settingsChanged(debug, js, wc, logged) {
   delete process.env.KONAI_NOTE_CONFIRM;
   await debug('treeAction', 'delete', 'code.ts');
   menuItem(wc, 'Help', 'About konai-note');
-  await expectSoon('settings:english:questions', () => asked.map(({ message, buttons }) => [message, buttons]), [['Move code.ts to the trash?', ['Move to Trash', 'Cancel']], ['konai-note', ['OK']]]);
+  await expectSoon('settings:english:questions', () => asked.map(({ message, buttons }) => [message, buttons]), [['Move “code.ts” to the trash?', ['Move to Trash', 'Cancel']], ['konai-note', ['OK']]]);
   dialog.showMessageBox = showMessageBox;
   process.env.KONAI_NOTE_CONFIRM = 'yes';
   check('settings:english:questions:kept', fs.existsSync(path.join(dir, 'code.ts')), 'it was deleted');

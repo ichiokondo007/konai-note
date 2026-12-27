@@ -13,9 +13,12 @@ test('langOf: Japanese for a Japanese locale, else English', () => {
   assert.deepEqual(['ja', 'ja-JP', 'en-US', 'fr', ''].map(langOf), ['ja', 'ja', 'en', 'en', 'en']);
 });
 
-test('the question before a delete', () => {
-  assert.equal(t('ja', 'trashConfirm', { name: 'a.md' }), 'a.md をごみ箱に移しますか？');
-  assert.equal(t('en', 'trashConfirm', { name: 'a.md' }), 'Move a.md to the trash?');
+test('the questions of the main process have the names in quotes', () => {
+  assert.equal(t('ja', 'trashConfirm', { name: 'a.md' }), '「a.md」をごみ箱に移しますか？');
+  assert.equal(t('en', 'trashConfirm', { name: 'a.md' }), 'Move “a.md” to the trash?');
+  const names = { from: 'a.md', to: 'b.txt' };
+  assert.match(t('ja', 'renameConfirm', names), /^「a\.md」の名前を「b\.txt」に変えますか？/);
+  assert.match(t('en', 'renameConfirm', names), /^Rename “a\.md” to “b\.txt”\?/);
 });
 
 test('no text is empty, and both languages have the same names to fill in', () => {

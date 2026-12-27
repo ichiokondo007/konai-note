@@ -9,21 +9,25 @@ const MOST = 80;
  * form that is chosen for the one letter before (also of a kanji).
  */
 const MEANT = String.raw`\p{RGI_Emoji}|[\p{L}\p{N}\p{P}\p{S}]\p{Variation_Selector}`;
+/** Those after the fourth of one letter: many of them are drawn over the text beside it. */
+const MARKS = String.raw`(?<=\p{M}{4})\p{M}+`;
 const SPACES = String.raw`[\p{Zs}\u2800]{2,}`;
 /** What has no look of its own (Cs: half a pair). */
 const UNSEEN = String.raw`[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]`;
-const PARTS = new RegExp(`(?<meant>${MEANT})|(?<spaces>${SPACES})|${UNSEEN}`, 'gv');
+const PARTS = new RegExp(`(?<meant>${MEANT})|(?<marks>${MARKS})|(?<spaces>${SPACES})|${UNSEEN}`, 'gv');
 
 const letters = new Intl.Segmenter('ja', { granularity: 'grapheme' });
 
 /**
- * name (or a path) in one line: what cannot be seen as `<U+202E>`, spaces in a row as `<␣×3>`, and the middle of a long
- * one as `…`. Its ending always stays. No new name has a `<` (validName).
+ * name (or a path) in one line: what cannot be seen as `<U+202E>`, spaces in a row as `<␣×3>`, the marks after the fourth
+ * on one letter as `<◌×116>`, and the middle of a long one as `…`. Its ending always stays. No new name has a `<`
+ * (validName).
  */
 export function shownName(name: string): string {
   const seen = name.replace(PARTS, (part, ...rest) => {
-    const { meant, spaces } = rest.at(-1) as Record<string, string | undefined>;
+    const { meant, marks, spaces } = rest.at(-1) as Record<string, string | undefined>;
     if (meant !== undefined) return part;
+    if (marks !== undefined) return `<◌×${[...marks].length}>`;
     if (spaces !== undefined) return `<␣×${part.length}>`;
     return `<U+${part.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`;
   });
