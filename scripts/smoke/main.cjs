@@ -42,11 +42,18 @@ app.setPath('userData', profile);
 app.commandLine.appendSwitch('lang', 'ja');
 // What the main process answers the page with, by name: a check may put its own answer in for a while.
 const answers = {};
+/** The settings the page has sent, while they are being written. */
+const settingsOnTheWay = new Set();
 const handle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (name, answer) => {
   answers[name] = answer;
   handle(name, async (...args) => {
-    const given = await answers[name](...args);
+    const answered = answers[name](...args);
+    if (name === 'saveSettings') {
+      settingsOnTheWay.add(answered);
+      answered.catch(() => undefined).then(() => settingsOnTheWay.delete(answered));
+    }
+    const given = await answered;
     if (name === 'list') wasSaid.lists++;
     return given;
   });
@@ -1333,12 +1340,22 @@ async function windowGone(name, tries) {
   await expectSoon(name, () => [BrowserWindow.getAllWindows().length, quits], [0, 1], tries);
 }
 
-/** Closing the window, or quitting, right after typing. */
-const leaving = (name, leave) => async (debug, js, wc) => {
+/** Closing the window, or quitting, right after typing and a press on the button for the theme, which makes it this one. */
+const leaving = (name, leave, theme) => async (debug, js, wc) => {
   const { disk, type } = noteTools('leave', debug, js);
   await type('最後');
+  // As on a slow disk.
+  const { rename } = fs.promises;
+  fs.promises.rename = async (from, to) => {
+    if (to === settingsFile) await sleep(1000);
+    return rename(from, to);
+  };
+  // The main process hears of the press when it has begun to close the window.
+  const pressed = js(`document.querySelector('.settings-bar .theme').click()`);
   leave(BrowserWindow.fromWebContents(wc));
+  await pressed;
   await windowGone(`save:${name}:gone`);
+  check(`save:${name}:settings`, kept().theme === theme, String(kept().theme));
   check(`save:${name}`, disk(`${name}.md`).endsWith('\n\n最後\n'), JSON.stringify(disk(`${name}.md`)));
 };
 
@@ -2541,8 +2558,15 @@ async function imagesBlocked(debug, js) {
 }
 
 const settingsFile = path.join(profile, 'settings.json');
-/** What is in it; nothing when it cannot be read. The app writes it a moment after a change: wait for what is wanted. */
+/** What is in it; nothing when it cannot be read. The app writes it a moment after a change: wait for what is wanted, or for settingsWritten. */
 const kept = () => { try { return JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch { return {}; } };
+/** Resolves when all that the page has changed of the settings until now is in the file, or could not be written. */
+async function settingsWritten() {
+  const [win] = BrowserWindow.getAllWindows();
+  // The page is answered in the order it asks: what it sent before this has come. Without a window, all has.
+  if (win) await win.webContents.executeJavaScript('konaiNote.settings().then(() => 0)');
+  await Promise.allSettled(settingsOnTheWay);
+}
 /** Everything the page says: its texts, and what the names, hints and placeholders of its parts are. */
 const SAID = `(() => {
   const said = [];
@@ -3451,9 +3475,9 @@ const steps = {
   files: [files, firstNote],
   save: [
     saving,
-    leaving('close', (win) => win.close()),
+    leaving('close', (win) => win.close(), 'light'),
     // The item 終了 of the menu is this.
-    leaving('quit', () => app.quit()),
+    leaving('quit', () => app.quit(), 'dark'),
     leavingFailed,
     leavingHung,
     leavingFrozen,
@@ -3464,7 +3488,7 @@ const steps = {
   outside: [outside],
   images: [images, imagesBlocked, emptyParagraphs, drags({ check, expectSoon, noteTools, press, until })],
   view: [view, changingView({ answers, check, expectSoon, kept, menuItem, noteTools, until }), pictureInPanes({ answers, check, expectSoon, noteTools, until })],
-  daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }), daily({ answers, check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
+  daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, settingsWritten, shot, sleep, until, windowGone }), daily({ answers, check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
   draw: [
     draw({ check, dialog, expectSoon, menuItem, until, windowGone }),
     drawInNote({ answers, check, click, expectSoon, menuItem, noteTools, pictures, press, shot, sleep, typingTools, until, windowGone }),
@@ -3518,6 +3542,8 @@ app.whenReady().then(async () => {
     if (ends.length >= loops.length && ends.every((end) => end === 'at rest' || end === 'gone')) console.log(`ok let go: ${said}`);
     else problems.push(`warning: ${said}`);
   }
+  // The next start of the step reads them, and app.exit waits for nothing.
+  await settingsWritten();
   check('the page has no errors or warnings', problems.length === 0, problems.join(' | '));
   // The runner fails a run without this line: it ended before all was checked.
   console.log(`done ${step} ${process.env.KONAI_NOTE_RUN}`);

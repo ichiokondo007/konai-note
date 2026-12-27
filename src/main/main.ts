@@ -147,5 +147,6 @@ app.whenReady().then(async () => {
   });
 });
 app.on('window-all-closed', () => app.quit());
-// Nothing of konai-draw stays behind, and no picture is left half written.
-endBeforeQuitting(app, () => Promise.all([pictures?.stop(), konaiDraw.end()]));
+// Nothing of konai-draw stays behind, no picture is left half written, and the settings are kept: also what the page said
+// of them when its window was closing already.
+endBeforeQuitting(app, () => Promise.all([pictures?.stop(), konaiDraw.end(), settings.settled()]));

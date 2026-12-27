@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 /** What it uses of main.cjs is given, as that holds the state of the run. */
-exports.windowChecks = ({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }) => {
+exports.windowChecks = ({ check, click, dialog, expectSoon, kept, menuItem, press, settingsWritten, shot, sleep, until, windowGone }) => {
   const dir = path.join(process.env.KONAI_NOTE_TEMP, 'daily');
   /** As it is kept. */
   const placeOf = (win) => ({ ...win.getNormalBounds(), maximized: win.isMaximized() });
@@ -132,6 +132,7 @@ exports.windowChecks = ({ check, click, dialog, expectSoon, kept, menuItem, pres
     await shot(wc, 'light-narrow');
     press(wc, 'Right');
     await sleep(200);
+    await settingsWritten();
     check('daily:edge:narrow:not-chosen', kept().sideWidth === wide, String(kept().sideWidth));
     win.setSize(...size);
     await is('wide-again', wide);
