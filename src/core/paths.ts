@@ -26,9 +26,9 @@ export function isWithin(path: string, dir: string): boolean {
   return dir === '' || path === dir || path.startsWith(`${dir}/`);
 }
 
-/** The name of a new note: `.md` is added when there is no extension (`v1.2` has none: one starts with a letter). */
+/** The name of a new note: `.md` is added unless it is that of one. `Mr.Smith` or `README.ja` has no extension. */
 export function noteName(name: string): string {
-  return /.\.[a-z][a-z0-9]*$/i.test(name) ? name : `${name}.md`;
+  return fileKind(name) === 'markdown' ? name : `${name}.md`;
 }
 
 /**

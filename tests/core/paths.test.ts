@@ -78,6 +78,8 @@ test('isWithin: the folder itself and what is in it, not a name that only begins
   assert.deepEqual(['docs', 'docs/a/b.md', 'docs2/a.md', 'a/docs'].map((p) => isWithin(p, 'docs')), [true, true, false, false]);
   assert.equal(isWithin('a.md', ''), true);
 });
-test('noteName: .md is added when there is no extension', () => {
-  assert.deepEqual(['メモ', 'a.md', 'b.txt', 'v1.2', '2026.12.27', '.env'].map(noteName), ['メモ.md', 'a.md', 'b.txt', 'v1.2.md', '2026.12.27.md', '.env.md']);
+test('noteName: .md is added unless it is the name of a note', () => {
+  const names = { 'メモ': 'メモ.md', 'a.md': 'a.md', 'A.MD': 'A.MD', 'b.Markdown': 'b.Markdown', 'v1.2': 'v1.2.md', '2026.12.27': '2026.12.27.md', '.env': '.env.md', 'b.txt': 'b.txt.md', 'Mr.Smith': 'Mr.Smith.md', 'plan.final': 'plan.final.md', 'README.ja': 'README.ja.md', 'memo.bak': 'memo.bak.md', 'a.md.bak': 'a.md.bak.md', md: 'md.md' };
+  assert.deepEqual(Object.fromEntries(Object.keys(names).map((name) => [name, noteName(name)])), names);
+  for (const name of Object.keys(names)) assert.equal(fileKind(noteName(name)), 'markdown');
 });
