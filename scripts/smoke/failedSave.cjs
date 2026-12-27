@@ -2,6 +2,7 @@
 const { BrowserWindow, clipboard } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
+const { ownClipboard } = require('./desktop.cjs');
 
 const NO_PERMISSION = 'このノートを保存できません（フォルダに書き込む権限がありません）。打った内容は、この画面にだけあります';
 const READ_ONLY = 'このノートを保存できません（ファイルが読み取り専用です）。打った内容は、この画面にだけあります';
@@ -113,8 +114,7 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
 
   // --- Copy: the very text that would be written ---
   let copied = null;
-  // Elsewhere it would be the person's own clipboard.
-  if (process.platform !== 'linux') answers.copyText = async (_e, all) => { copied = all; };
+  if (!ownClipboard) answers.copyText = async (_e, all) => { copied = all; };
   unlock = lock('docs');
   await debug('open', 'docs/windows.md');
   await type('X');
@@ -122,7 +122,7 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   await js(`document.querySelector('.bar button').focus()`);
   await choose(BUTTONS[1]);
   const wanted = '\uFEFF---\r\ntitle: a\r\n---\r\n# 見出し\r\n\r\n本文X\r\n';
-  await expectSoon('save:stuck:copy', async () => [process.platform === 'linux' ? await clipboard.readText() : copied, await message(), await bar()], [wanted, 'ノートの全文をコピーしました', 'failed']);
+  await expectSoon('save:stuck:copy', async () => [ownClipboard ? await clipboard.readText() : copied, await message(), await bar()], [wanted, 'ノートの全文をコピーしました', 'failed']);
   answers.copyText = async () => { throw new Error('copy on purpose'); };
   await js(`document.querySelectorAll('.bar button')[1].click()`);
   await expectSoon('save:stuck:copy:failed', message, 'コピーできませんでした');

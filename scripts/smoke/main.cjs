@@ -21,6 +21,7 @@ const { changingView } = require('./changingView.cjs');
 const { failedSave } = require('./failedSave.cjs');
 const { latePicture, latePictureAtTheEnd } = require('./latePicture.cjs');
 const { daily } = require('./daily.cjs');
+const { inTheBin, ownClipboard, realBin } = require('./desktop.cjs');
 const { pictureInPanes } = require('./pictureInPanes.cjs');
 const { windowChecks } = require('./window.cjs');
 const { drags } = require('./drags.cjs');
@@ -797,12 +798,13 @@ async function files(debug, js, wc, logged) {
   await expectSoon('files:delete:cancelled', async () => [disk('docs').includes('memo.md'), await file(), asked, await js(`!!document.querySelector('#same-note')`)], [true, 'docs/memo.md', [['「memo.md」をごみ箱に移しますか？', 'ごみ箱に移す']], true]);
   dialog.showMessageBox = showMessageBox;
   process.env.KONAI_NOTE_CONFIRM = 'yes';
+  const memo = fs.readFileSync(path.join(dir, 'docs', 'memo.md'), 'utf8');
   await act('delete', 'docs/memo.md');
   await expectSoon('files:delete', async () => [disk('docs'), await file(), await js(`document.querySelector('.content').children.length`), (await tree()).includes('docs/memo.md')], [['api.md'], null, 0, false]);
   if (process.platform === 'linux') {
     const trashed = path.join(process.env.XDG_DATA_HOME, 'Trash', 'files');
     await expectSoon('files:delete:in-the-trash', () => (fs.existsSync(trashed) ? fs.readdirSync(trashed) : null), ['memo.md']);
-  }
+  } else if (realBin) await expectSoon('files:delete:in-the-trash', () => inTheBin(path.join(dir, 'docs', 'memo.md')), memo);
   await expectSoon('files:delete:not-failed', () => js(`document.querySelector('.message').textContent`), '');
 
   // --- The list shows what was made, in folders it has not read yet ---
@@ -1021,7 +1023,7 @@ async function files(debug, js, wc, logged) {
   if (process.platform === 'linux') {
     const trashed = path.join(process.env.XDG_DATA_HOME, 'Trash', 'files', left(1));
     await expectSoon('files:leftovers:in-the-trash', () => fs.existsSync(trashed) && fs.readFileSync(trashed, 'utf8'), 'typed');
-  }
+  } else if (realBin) await expectSoon('files:leftovers:in-the-trash', () => inTheBin(path.join(box, left(1))), 'typed');
 }
 
 /** What both steps about saving use. */
@@ -1841,6 +1843,12 @@ async function view(debug, js, wc, logged) {
   await expectSoon('view:focus:list', async () => [await viewNow(), await js(`document.activeElement === document.querySelector('.tree')`)], ['source', true]);
   // Tab indents; after Esc it leaves the source.
   await js(`document.querySelector('.source .cm-content').focus()`);
+  const firstLine = () => js(`document.querySelector('.source .cm-line').textContent`);
+  const first = await firstLine();
+  await keys('Tab');
+  await expectSoon('view:source:tab', async () => [await firstLine(), await js(`document.activeElement.classList.contains('cm-content')`)], [`  ${first}`, true]);
+  await keys('shift+Tab');
+  await expectSoon('view:source:shift-tab', async () => [await firstLine(), await dirty()], [first, false]);
   await keys('Escape', 'Tab');
   await expectSoon('view:source:esc-tab', async () => [await js(`document.activeElement.classList.contains('cm-content')`), await dirty()], [false, false]);
   await debug('setView', 'preview');
@@ -2041,8 +2049,8 @@ async function images(debug, js, wc, logged) {
   await expectSoon('images:paste:name', () => [disk('README.md').includes('![a-b(1).png](asset/a-b%281%29.png)'), added().includes('a-b(1).png')], [true, true]);
   menuItem(wc, '編集', '元に戻す');
   await expectSoon('images:paste:undo', () => [disk('README.md').includes('a-b'), disk('README.md').includes('下')], [false, true]);
-  // A real one, by way of the clipboard. Elsewhere it would be the person's own.
-  if (process.platform === 'linux') {
+  // A real one, by way of the clipboard.
+  if (ownClipboard) {
     const { clipboard, ClipboardItem } = require('electron');
     await clipboard.write([new ClipboardItem({ 'image/png': new Blob([PIXEL], { type: 'image/png' }) })]);
     const count = added().length;

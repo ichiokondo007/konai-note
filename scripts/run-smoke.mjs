@@ -70,7 +70,7 @@ function imageFiles() {
 
 /** Files for the last start of the step open; linked.md leads to run.sh. */
 function guardedFiles() {
-  const dir = project('guarded', { 'a.md': '# A\n', 'code.md': 'words\n\n```ts\nconst x = 1;\n```\n', 'run.sh': 'old', '.git/HEAD': 'ref: refs/heads/main\n' });
+  const dir = project('guarded', { 'a.md': '# A\n', 'code.md': 'words\n\n```ts\nconst x = 1;\n```\n\n[link](https://example.com/a)\n', 'run.sh': 'old', '.git/HEAD': 'ref: refs/heads/main\n' });
   try {
     symlinkSync('run.sh', join(dir, 'linked.md'));
   } catch {
