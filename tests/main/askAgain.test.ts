@@ -26,12 +26,12 @@ async function until(what: string, test: () => boolean | Promise<boolean>): Prom
   }
 }
 
-/** A project with these drawings. how: what the fake does (fakeDraw.cjs), until the test changes it. */
-async function bench(t: TestContext, names: string[], how: string) {
+/** A project with these drawings, unless they are to be saved by the test. how: what the fake does (fakeDraw.cjs), until the test changes it. */
+async function bench(t: TestContext, names: string[], how: string, areThere = true) {
   const root = await fs.mkdtemp(path.join(base, 'x'));
   await fs.mkdir(path.join(root, 'asset/konai'), { recursive: true });
   const save = (name: string, text: string): Promise<void> => fs.writeFile(path.join(root, `asset/konai/${name}.konai`), text);
-  for (const name of names) await save(name, drawn({ name }));
+  if (areThere) for (const name of names) await save(name, drawn({ name }));
 
   let time = 0;
   let timers: { run: () => void; at: number }[] = [];
@@ -65,8 +65,10 @@ async function bench(t: TestContext, names: string[], how: string) {
   };
   const pictures = start();
   const rested = (): Promise<void> => until('the end', () => pictures.all.length === names.length && pictures.all.every(({ making }) => !making) && timers.length < 2);
-  return {
-    draw, start, pictures, failures, rested, save,
+  /** What a timer or a notice has caused is over, and there is one timer: for what has failed. */
+  const settled = (): Promise<void> => until('the timer', () => timers.length === 1 && pictures.all.every(({ making }) => !making));
+  const bench = {
+    draw, start, pictures, program, settled, failures, rested, save,
     asks: () => asks,
     /** From now on it does this. What it said it is, is remembered all the same: its file is as before. */
     now: (how: string) => { program.env.FAKE_DRAW = how; },
@@ -77,6 +79,13 @@ async function bench(t: TestContext, names: string[], how: string) {
       timers = timers.filter(({ at }) => at > time);
       for (const { run } of due) run();
     },
+    /** The same for as long as this, each timer at its time. */
+    goOn: async (ms: number) => {
+      for (const end = time + ms; time < end;) {
+        bench.pass(Math.min(end - time, timers[0]!.at - time));
+        await settled();
+      }
+    },
     left: () => timers.map(({ at }) => at - time),
     made: async (): Promise<string[]> => {
       const made: string[] = [];
@@ -84,7 +93,85 @@ async function bench(t: TestContext, names: string[], how: string) {
       return made;
     },
   };
+  return bench;
 }
+
+/** Five drawings that were saved 7 minutes apart, and a konai-draw that gives no answer for 4 hours. */
+async function longWithout(t: TestContext) {
+  const names = ['a', 'b', 'c', 'd', 'e'];
+  const b = await bench(t, names, 'hang', false);
+  for (const name of names) {
+    await b.save(name, drawn({ name }));
+    b.pictures.changed([`asset/konai/${name}.konai`]);
+    b.pass(500);
+    await b.settled();
+    await b.goOn(7 * MINUTE);
+  }
+  await b.goOn(4 * 60 * MINUTE - 5 * 7 * MINUTE);
+  assert.deepEqual([b.failures, await b.made()], [['failed'], []]);
+  // After 1, 2, 4, 8, 16 and 32 minutes, and then each hour.
+  assert.ok(b.asks() <= 10, String(b.asks()));
+  b.now('new');
+  return b;
+}
+
+test('no answer for hours: it is asked for all together, and all pictures are made as soon as it answers', async (t) => {
+  const b = await longWithout(t);
+  const asks = b.asks();
+  b.pass(b.left()[0]!);
+  await until('the pictures', async () => (await b.made()).length === 5);
+  await b.rested();
+  assert.deepEqual([b.asks(), b.failures, b.left()], [asks + 1, ['failed', null], []]);
+});
+
+test('no answer for hours, and one picture is asked for when it answers again: the others are made at once', async (t) => {
+  const b = await longWithout(t);
+  const asks = b.asks();
+  assert.equal(await b.pictures.redraw('asset/konai/c.konai'), 'made');
+  await b.settled();
+  assert.deepEqual(b.left(), [0]);
+  b.pass(0);
+  await until('the pictures', async () => (await b.made()).length === 5);
+  await b.rested();
+  assert.deepEqual([b.asks(), b.failures, b.left()], [asks + 1, ['failed', null], []]);
+});
+
+test('no konai-draw, then one that gives no answer, then it answers: one time that goes on, and each is told once', async (t) => {
+  const b = await bench(t, ['a', 'b'], 'hang');
+  const { command } = b.program;
+  b.program.command = path.join(base, 'gone');
+  await b.pictures.lookAtAll();
+  await b.settled();
+  await b.goOn(MINUTE);
+  assert.deepEqual([b.asks(), b.failures, b.left()], [0, ['none'], [2 * MINUTE]]);
+  b.program.command = command;
+  b.pass(2 * MINUTE);
+  await b.settled();
+  assert.deepEqual([b.asks(), b.failures, b.left()], [1, ['none', 'failed'], [4 * MINUTE]]);
+  b.pass(4 * MINUTE);
+  await b.settled();
+  assert.deepEqual([b.asks(), b.failures, b.left()], [2, ['none', 'failed'], [8 * MINUTE]]);
+  b.now('new');
+  b.pass(8 * MINUTE);
+  await until('the pictures', async () => (await b.made()).length === 2);
+  await b.rested();
+  assert.deepEqual([b.asks(), b.failures, b.left()], [3, ['none', 'failed', null], []]);
+});
+
+test('no answer to the question of a save: a person who asked for a picture meanwhile does not wait for another one', async (t) => {
+  const b = await bench(t, ['a', 'b'], 'hang');
+  await b.pictures.lookAtAll();
+  await until('the question', () => b.asks() === 1);
+  // By the clock of the test it was asked for before there was no answer.
+  b.pass(-10_000);
+  const asked = b.pictures.redraw('asset/konai/b.konai');
+  b.pass(10_000);
+  assert.equal(await asked, 'failed');
+  await b.settled();
+  assert.equal(b.asks(), 1);
+  assert.equal(await b.pictures.redraw('asset/konai/b.konai'), 'failed');
+  assert.equal(b.asks(), 2);
+});
 
 test('no answer at first: it is asked again when it is time, and the pictures are made, with no notice at all', async (t) => {
   const b = await bench(t, ['a', 'b', 'c'], 'hang');
@@ -105,14 +192,7 @@ test('no answer again: it is asked once for all drawings whose time is up, each 
   for (const [i, minutes] of [1, 2, 4].entries()) {
     assert.deepEqual(b.left(), [minutes * MINUTE]);
     b.pass(minutes * MINUTE);
-    await until('the question', () => b.asks() === 2 + i);
-    // The others are due at once, and fail without another question.
-    for (;;) {
-      await b.rested();
-      if (b.left()[0] !== 0) break;
-      b.pass(0);
-      await until('the look', () => b.left().length === 1 && b.left()[0] !== 0);
-    }
+    await b.settled();
     assert.equal(b.asks(), 2 + i);
   }
 });

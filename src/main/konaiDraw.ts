@@ -36,10 +36,11 @@ export interface KonaiDraw {
    */
   open(file: string, signal?: AbortSignal): Promise<'opened' | 'none' | 'old' | 'noAnswer' | 'failed' | 'stopped'>;
   /**
-   * The bytes of the PNG; an old one draws, too. failed: also when konai-draw gives no answer. signal ends it at once, and
-   * it has failed then. isAnew: one that gave no answer before this is asked again, if there is no other that can draw.
+   * The bytes of the PNG; an old one draws, too. noAnswer: konai-draw did not say what it is, now or before, and was not
+   * given the drawing. signal ends it at once, and it has failed then. isAnew: one that gave no answer before this is asked
+   * again, if there is no other that can draw.
    */
-  render(file: string, signal: AbortSignal, isAnew?: boolean): Promise<Uint8Array | 'none' | 'failed'>;
+  render(file: string, signal: AbortSignal, isAnew?: boolean): Promise<Uint8Array | 'none' | 'noAnswer' | 'failed'>;
   /**
    * For the end of konai-note: stops what is asked or drawn, and resolves when all of that has ended and its files are
    * gone. Nothing is started any more after it. The windows of konai-draw stay.
@@ -414,7 +415,8 @@ export function createKonaiDraw(o: { places(): string[]; root(): string | null; 
     render: async (file, signal, isAnew = false) => {
       const stop = either(signal);
       const found = stop.aborted ? null : await orAborted(isAnew ? findAnew(stop) : find(() => false, stop), stop);
-      if (found === null || found.kind === 'noAnswer') return 'failed';
+      if (found === null) return 'failed';
+      if (found.kind === 'noAnswer') return found.kind;
       if (found.kind === 'none' || !await mayRun(found.program.command)) return 'none';
       const { program } = found;
       return work(async (dir) => {
