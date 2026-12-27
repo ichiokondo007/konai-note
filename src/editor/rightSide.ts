@@ -1,5 +1,6 @@
 // What is open on the right: one thing at a time, a note, another file or nothing. It is changed in turns, and a note
 // that cannot be saved stays there, with what was typed.
+import type { Flushed } from '../core/api.ts';
 import { crepeLabels, type Key } from '../core/i18n.ts';
 import { basename } from '../core/paths.ts';
 import { element } from './dom.ts';
@@ -31,6 +32,11 @@ export interface RightSide {
   dropWaiting(): void;
   /** Saves the note, as the person asked: when that was the way out, what they wanted before goes on. */
   save(): Promise<void>;
+  /**
+   * Saves the note before the window closes, not in its turn. Gives `told` when the person was told meanwhile of a file
+   * that did not become a picture: that is still to be seen. Rejects when the note cannot be saved.
+   */
+  saveLast(): Promise<Flushed>;
   /** Opens the search in what is there. */
   find(): void;
   /** There is a note in the list, or none: then the empty side says how to make one. */
@@ -79,6 +85,8 @@ export function createRightSide(
   let wanted: string | null = null;
   /** Saves the person has asked for that are on their way. */
   let trying = 0;
+  /** Goes up each time the person is told of files that did not become pictures. */
+  let refusals = 0;
   function open(path: string): Promise<void> {
     wanted = path;
     goOn.forget();
@@ -173,8 +181,9 @@ export function createRightSide(
       onView: views.show,
       onFrontMatter: () => void views.showFrontMatter(),
       onRefused: (why, more = 0) => {
-        if (why === null) forgetRefusal();
-        else if (more > 0) forgetRefusal = message.show('morePictures', () => ({ first: say(why), count: String(more) }));
+        if (why === null) return forgetRefusal();
+        refusals++;
+        if (more > 0) forgetRefusal = message.show('morePictures', () => ({ first: say(why), count: String(more) }));
         else forgetRefusal = message.show(why);
       },
       onOutsideFailed: (cause) => message.tell('outsideFailed', cause),
@@ -240,6 +249,11 @@ export function createRightSide(
     openNew,
     dropWaiting: () => { wanted = null; },
     save,
+    saveLast: async () => {
+      const before = refusals;
+      await shown.note?.flush();
+      return refusals === before ? 'saved' : 'told';
+    },
     find: () => (shown.note ?? shown.text)?.find(),
     listed: (sees) => {
       if (sees === seesNote) return;

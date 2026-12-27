@@ -158,7 +158,7 @@ const STEPS = {
       'docs/both.md': '![1](../asset/a.png)\n\n![2](/asset/a.png)\n\n文 ![3](../asset/a.png) と ![4](/asset/a.png) と ![5](x.png) と ![6](/docs/x.png)\n\n![7](x.png)\n\n![8](/docs/x.png)\n',
       'docs/windows.md': '\uFEFF---\r\ntitle: a\r\n---\r\n# 見出し\r\n\r\n本文\r\n',
     });
-    return [[first], ...['close', 'quit', 'fail', 'hang', 'frozen'].map((name) => [join(leave, `${name}.md`)]), [pasting], [failing]];
+    return [[first], ...['close', 'quit', 'fail', 'hang', 'frozen'].map((name) => [join(leave, `${name}.md`)]), [pasting], [pasting], [failing]];
   },
   outside: () => {
     const lines = Array.from({ length: 80 }, (_, i) => `${i + 1} 行目`).join('\n\n');

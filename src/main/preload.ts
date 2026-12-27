@@ -1,6 +1,6 @@
 // What the page may ask of the main process: window.konaiNote.
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import { isMenuAction, type KonaiNoteApi } from '../core/api.ts';
+import { isMenuAction, type Flushed, type KonaiNoteApi } from '../core/api.ts';
 
 const api: KonaiNoteApi<File> = {
   settings: () => ipcRenderer.invoke('settings'),
@@ -39,9 +39,9 @@ const api: KonaiNoteApi<File> = {
 };
 
 // Answered from the start: a window that has shown nothing yet has nothing to save.
-let flush = async (): Promise<boolean> => true;
+let flush = async (): Promise<Flushed> => 'saved';
 ipcRenderer.on('flush', async (_e, id: number) => {
-  ipcRenderer.send('flushed', id, await flush().catch(() => false));
+  ipcRenderer.send('flushed', id, await flush().catch(() => 'unsaved' satisfies Flushed));
 });
 
 contextBridge.exposeInMainWorld('konaiNote', api);

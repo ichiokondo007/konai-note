@@ -93,11 +93,10 @@ export async function startShell(app: HTMLElement): Promise<void> {
   api.onFlush(async () => {
     try {
       // Not in its turn: a dialog or a slow file may be holding the others up.
-      await right.note?.flush();
-      return true;
+      return await right.saveLast();
     } catch (cause) {
       console.error(cause);
-      return false;
+      return 'unsaved';
     }
   });
 

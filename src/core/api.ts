@@ -35,6 +35,12 @@ export interface FetchedImage { bytes: Uint8Array; type: string }
 export interface Opened { root: string | null; rootName: string; file: string | null; fullPathNeeded: boolean; notFound: string | null; sandboxed: boolean }
 
 /**
+ * How the save before the window closes went. unsaved: not all is on the disk, and the person is asked. told: it is, but
+ * something was refused meanwhile, and the window stays, so that the person can see what the page says of it.
+ */
+export type Flushed = 'saved' | 'unsaved' | 'told';
+
+/**
  * A failure rejects. Its message is for the developer only (Electron puts its own words before it, and it may hold
  * absolute paths): the page must not match on it or show it, but say what failed in its own words.
  * OsFile is what a file is called where this is used (the browser's File): it is not known here.
@@ -107,6 +113,6 @@ export interface KonaiNoteApi<OsFile> {
    */
   follow(): Promise<boolean>;
   onMenu(cb: (action: MenuAction) => void): void;
-  /** The window is about to close: cb saves, and gives whether nothing is left unsaved. The person is asked if not. */
-  onFlush(cb: () => Promise<boolean>): void;
+  /** The window is about to close: cb saves, and gives how that went. */
+  onFlush(cb: () => Promise<Flushed>): void;
 }

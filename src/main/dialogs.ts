@@ -10,7 +10,7 @@ export interface Dialogs {
   /** Asks the person; false unless they press okLabel. */
   confirm(message: string, okLabel: string): Promise<boolean>;
   /** Whether to close without the page's answer. The question goes away by itself when that comes. */
-  closeWithoutAnswer(answer: Promise<boolean>): Promise<boolean>;
+  closeWithoutAnswer(answer: Promise<unknown>): Promise<boolean>;
   /** The folder the person chooses; null when they cancel. */
   chooseFolder(): Promise<string | null>;
   /** Which build this is, to say when something is wrong with it. */
@@ -45,7 +45,7 @@ export function createDialogs(appName: string, window: () => BrowserWindow | und
     await showMessageBox({ type: 'info', title: say('about'), message: appName, detail, buttons: [say('ok')], noLink: true });
   }
 
-  async function closeWithoutAnswer(answer: Promise<boolean>): Promise<boolean> {
+  async function closeWithoutAnswer(answer: Promise<unknown>): Promise<boolean> {
     if (answersYes()) return true;
     const answered = new AbortController();
     void answer.then(() => answered.abort());

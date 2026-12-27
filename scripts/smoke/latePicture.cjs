@@ -1,6 +1,6 @@
-// The step save, the start before the last: a picture is pasted while the save that lets the note go is being written. The
-// note goes when the picture is in it, or the person has been told why it is not. See main.cjs.
-const { BrowserWindow } = require('electron');
+// The step save, the two starts before the last: a picture is pasted while the save that lets the note go is being written.
+// The note goes when the picture is in it, or the person has been told why it is not. See main.cjs.
+const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -9,17 +9,19 @@ const PNG = [...Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 const BODY = '# P\n\n*   a\\-b\n*   c\n\none';
 const FAILED = '画像を入れられませんでした';
 
-/** What it uses of main.cjs is given, as that holds the state of the run. */
-exports.latePicture = ({ answers, check, dialog, expectSoon, menuItem, noteTools, until, windowGone }) => async (debug, js, wc, logged) => {
-  const { dir, disk, put, type, file, status, message, text } = noteTools('pasting', debug, js);
+/** What both starts use: goes, and the tools of the note. tools is what is used of main.cjs, which holds the state of the run. */
+function late({ answers, check, expectSoon, noteTools, until }, debug, js, logged) {
+  const tools = noteTools('pasting', debug, js);
+  const { dir, disk, put, type, file, status, message } = tools;
   const real = { ...answers };
   const pictures = (name) => fs.readdirSync(path.join(dir, 'asset')).filter((one) => one.startsWith(name));
 
   /**
    * Types in the note, has it go, and pastes a picture while the save before that is held. The picture is held as well
-   * until the save is over, and the note is gone if it does not wait. go gives when it is over; then, where its text is.
+   * until the save is over, and the note is gone if it does not wait. go gives when it is over; then, where its text is;
+   * meanwhile is waited for before the picture is let go.
    */
-  async function goes(name, { view = 'preview', made = true, from = `docs/${name}.md`, go, then }) {
+  async function goes(name, { view = 'preview', made = true, from = `docs/${name}.md`, go, then, meanwhile = async () => {} }) {
     const id = `save:late-picture:${name}`;
     put(from, `${BODY}\n`);
     await debug('open', from);
@@ -46,6 +48,7 @@ exports.latePicture = ({ answers, check, dialog, expectSoon, menuItem, noteTools
     await until(() => gone, Boolean, 5);
     check(`${id}:waits`, !gone, 'the note went without its picture');
     if (!gone) await type('終');
+    await meanwhile();
     letMake();
     await over;
     const now = await until(then, (v) => v !== null);
@@ -58,6 +61,12 @@ exports.latePicture = ({ answers, check, dialog, expectSoon, menuItem, noteTools
     }
     Object.assign(answers, real);
   }
+  return { ...tools, real, goes };
+}
+
+exports.latePicture = (main) => async (debug, js, wc, logged) => {
+  const { answers, check, dialog, expectSoon, menuItem, until, windowGone } = main;
+  const { dir, disk, file, status, text, real, goes } = late(main, debug, js, logged);
 
   // --- Another name ---
   for (const view of ['preview', 'source']) for (const made of [true, false]) {
@@ -77,30 +86,41 @@ exports.latePicture = ({ answers, check, dialog, expectSoon, menuItem, noteTools
   }
 
   // --- Into the trash: with what it had ---
-  let trashed = null;
-  await goes('trash', {
-    go: () => {
-      answers.trash = async (e, rel) => {
-        trashed = disk(rel);
-        return real.trash(e, rel);
-      };
-      return debug('treeAction', 'delete', 'docs/trash.md');
-    },
-    then: () => trashed,
-  });
-  check('save:late-picture:trash:gone', disk('docs/trash.md') === null && await file() === null, String(await file()));
+  for (const made of [true, false]) {
+    const name = `trash-${made ? 'made' : 'failed'}`;
+    let trashed = null;
+    await goes(name, {
+      made,
+      go: () => {
+        answers.trash = async (e, rel) => {
+          trashed = disk(rel);
+          return real.trash(e, rel);
+        };
+        return debug('treeAction', 'delete', `docs/${name}.md`);
+      },
+      then: () => trashed,
+    });
+    check(`save:late-picture:${name}:gone`, disk(`docs/${name}.md`) === null && await file() === null, String(await file()));
+  }
 
   // --- Another folder ---
   const other = path.join(dir, '..', 'pasting-other');
-  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [other] });
-  const opened = async (tree) => { while ((await debug('state')).tree.join() !== tree) await new Promise((resolve) => { setTimeout(resolve, 50); }); };
-  await goes('project', { go: () => { menuItem(wc, 'ファイル', 'フォルダを開く…'); return opened('other.md'); }, then: () => disk('docs/project.md') });
-  check('save:late-picture:project:nothing-new', fs.readdirSync(other).join() === 'other.md', fs.readdirSync(other).join());
+  /** Goes to a folder, and gives when its list is there: by then it has seen. */
+  async function toFolder(id, folder, seen) {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+    menuItem(wc, 'ファイル', 'フォルダを開く…');
+    const { tree } = await until(() => debug('state'), (state) => state.tree.includes(seen), 100);
+    check(`${id}:folder`, tree.includes(seen), `waited for ${seen} in the list, got ${tree.join()}`);
+  }
+  for (const made of [true, false]) {
+    const name = `project-${made ? 'made' : 'failed'}`;
+    const id = `save:late-picture:${name}`;
+    await goes(name, { made, go: () => toFolder(id, other, 'other.md'), then: () => disk(`docs/${name}.md`) });
+    check(`${id}:nothing-new`, fs.readdirSync(other).join() === 'other.md', fs.readdirSync(other).join());
+    await toFolder(`${id}:back`, dir, 'docs');
+  }
 
   // --- The window ---
-  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
-  menuItem(wc, 'ファイル', 'フォルダを開く…');
-  await until(async () => (await debug('state')).tree, (tree) => tree.includes('docs'));
   await goes('window', {
     go: () => new Promise((resolve) => {
       const win = BrowserWindow.fromWebContents(wc);
@@ -110,4 +130,42 @@ exports.latePicture = ({ answers, check, dialog, expectSoon, menuItem, noteTools
     then: () => disk('docs/window.md'),
   });
   await windowGone('save:late-picture:window:gone');
+};
+
+/** The picture fails: the window stays, and says so. The next time it closes as ever. */
+exports.latePictureAtTheEnd = (main) => async (debug, js, wc, logged) => {
+  const { check, dialog, expectSoon, until, windowGone } = main;
+  const { disk, message, goes } = late(main, debug, js, logged);
+  const win = BrowserWindow.fromWebContents(wc);
+  delete process.env.KONAI_NOTE_CONFIRM;
+  const asked = [];
+  let takenAway = 0;
+  dialog.showMessageBox = async (_win, { message: question, signal }) => {
+    asked.push(question);
+    await new Promise((resolve) => { signal?.addEventListener('abort', resolve); });
+    takenAway++;
+    return { response: 0 };
+  };
+  /** Over when the person can have seen it, or the window is gone. */
+  const leave = (how) => async () => {
+    how();
+    await until(async () => win.isDestroyed() || await message() === FAILED, Boolean, 100);
+  };
+  const stays = async (name, questions) => {
+    // It is gone within a moment, if it goes.
+    await until(() => win.isDestroyed(), Boolean, 10);
+    check(`save:late-picture:${name}:stays`, !win.isDestroyed(), 'the window closed, and no one could see the message');
+    check(`save:late-picture:${name}:asked`, asked.length === questions && takenAway === questions, asked.join());
+    return !win.isDestroyed();
+  };
+
+  await goes('quit-failed', { made: false, go: leave(() => app.quit()), then: () => disk('docs/quit-failed.md') });
+  if (!await stays('quit-failed', 0)) return;
+  // So slow that the person is asked whether to wait: the question goes when the page has answered.
+  await goes('window-failed', { made: false, go: leave(() => win.close()), then: () => disk('docs/window-failed.md'), meanwhile: () => until(() => asked.length, Boolean, 100) });
+  if (!await stays('window-failed', 1)) return;
+  await expectSoon('save:late-picture:window-failed:still-told', message, FAILED);
+  win.close();
+  await windowGone('save:late-picture:window-failed:gone');
+  check('save:late-picture:window-failed:asked-no-more', asked.length === 1, asked.join());
 };
