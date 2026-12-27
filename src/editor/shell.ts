@@ -1,9 +1,9 @@
-// The window's frame: the file list on the left, what is opened on the right, a bar under both. One thing is
-// shown on the right at a time.
+// The page: puts its parts together (the frame, what is open on the right, the folder and its changes), and hands them
+// what comes from the keys, the menu bar and the main process.
 import type { MenuAction } from '../core/api.ts';
-import type { Key } from '../core/i18n.ts';
-import { dirname, isWithin } from '../core/paths.ts';
+import { isWithin } from '../core/paths.ts';
 import { dropFiles, findIn, installDebug, pasteFile, selectedIn, typeAtEnd } from './debug.ts';
+import { createEntryChanges } from './entryChanges.ts';
 import { createFrame } from './frame.ts';
 import { createGoOn } from './goOn.ts';
 import { listenToKeys } from './keys.ts';
@@ -26,88 +26,27 @@ export async function startShell(app: HTMLElement): Promise<void> {
     onLanguage: () => void relabel(),
     onWatchAgain: () => void folder.follow(),
   });
-  const { content, message, settings } = frame;
-  const turns = createTurns(message);
-  const { enqueue } = turns;
+  const turns = createTurns(frame.message);
   const goOn = createGoOn();
-  const os = createOsRequests(message);
+  const os = createOsRequests(frame.message);
   const right = createRightSide(frame, say, { turns, goOn, os }, {
     onShown: (path, keyboard) => folder.tree?.select(path, keyboard),
-    onNewNote: () => void newNote(),
+    onNewNote: () => void changes.newNote(),
   });
-  const folder = createProjectFolder(frame, say, { turns, goOn, right }, { open: right.open, openNew: right.openNew, create, rename, trash, ...os });
+  const folder = createProjectFolder(frame, say, { turns, goOn, right }, {
+    open: right.open,
+    openNew: right.openNew,
+    create: (path, dir) => changes.create(path, dir),
+    rename: (from, to) => changes.rename(from, to),
+    trash: (path) => changes.trash(path),
+    ...os,
+  });
+  const changes = createEntryChanges(frame, { turns, goOn, right, folder });
 
   /** The frame has the new language already; the rest of the page takes it on in its turn. */
   function relabel(): Promise<void> {
     folder.relabel();
     return right.relabel();
-  }
-
-  // --- Changes from the list ---
-  /** Does work in its turn. Gives why it was not done (`failure` when it rejects), or null. */
-  function change<T>(failure: Key, work: () => Promise<Key | null | T>): Promise<Key | null | T> {
-    const from = folder.tree;
-    return enqueue(async () => {
-      // The paths are of the folder that was open when it was asked for.
-      if (folder.tree !== from) throw new Error('another folder was opened meanwhile');
-      message.clear();
-      return work();
-    }).catch((cause: unknown) => {
-      console.error(cause);
-      return failure;
-    });
-  }
-
-  /**
-   * Moves or deletes path; false when work is (the person was asked, and said no). What is open there is saved before,
-   * and nothing can be typed in it until that is over: it stays as it is when nothing was done, and else is closed, with
-   * nothing left to write to the old place, and opened where it is now (movedTo; null: nowhere).
-   */
-  async function changeEntry(path: string, work: () => Promise<boolean>, movedTo: string | null): Promise<Key | null | false> {
-    const file = right.file !== null && isWithin(right.file, path) ? right.file : null;
-    if (file !== null) {
-      const failure = await right.flush();
-      if (failure) return failure;
-      content.inert = true;
-    }
-    try {
-      if (!await work()) return false;
-      if (file !== null) await right.drop();
-    } finally {
-      content.inert = false;
-    }
-    // It is not there any more.
-    goOn.forget((other) => isWithin(other, path));
-    if (file !== null && movedTo !== null) await right.show(movedTo + file.slice(path.length));
-    return null;
-  }
-
-  /** Asks for its name in the list: beside the open note, or in the project's folder. */
-  async function newNote(): Promise<void> {
-    const { tree } = folder;
-    if (!tree) return folder.pick();
-    // The input is in the list.
-    if (!settings.now.sidebar) frame.toggleSide();
-    await tree.newNote(right.note ? dirname(right.note.path) : '');
-  }
-
-  function create(path: string, dir: boolean): Promise<Key | null> {
-    return change('createFailed', async () => {
-      await api.create(path, dir);
-      return null;
-    });
-  }
-
-  function rename(from: string, to: string): Promise<Key | null | false> {
-    return change('renameFailed', () => changeEntry(from, () => api.rename(from, to), to));
-  }
-
-  /** There is no input to say a failure under, so the bar says it. */
-  async function trash(path: string): Promise<Key | null> {
-    const failure = await change('trashFailed', () => changeEntry(path, () => api.trash(path), null));
-    if (!failure) return null;
-    message.show(failure);
-    return failure;
   }
 
   // --- Keys and the menu bar ---
@@ -120,7 +59,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
 
   function act(action: MenuAction): void {
     switch (action) {
-      case 'newNote': void newNote(); break;
+      case 'newNote': void changes.newNote(); break;
       case 'openFolder': void folder.pick(); break;
       case 'save': void right.save(); break;
       case 'undo':
@@ -131,9 +70,9 @@ export async function startShell(app: HTMLElement): Promise<void> {
       case 'source':
       case 'split': void right.views.choose(action); break;
       case 'nextView': right.views.next(); break;
-      case 'textLarger': settings.resize(1); break;
-      case 'textSmaller': settings.resize(-1); break;
-      case 'textNormal': settings.resize(0); break;
+      case 'textLarger': frame.settings.resize(1); break;
+      case 'textSmaller': frame.settings.resize(-1); break;
+      case 'textNormal': frame.settings.resize(0); break;
       default: action satisfies never;
     }
   }
