@@ -4,16 +4,20 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { endBeforeQuitting } from '../../src/main/closing.ts';
 
-/** An app whose windows are closed: it ends when it is to quit and no one prevents that. */
+/** An app whose windows are closed: it ends when it is to quit and no one prevents that. As Electron, it does not hear a quit within a quit. */
 function fakeApp() {
   const events = new EventEmitter();
+  let quitting = false;
   const app = {
     ended: 0,
     onEnd: (): void => {},
     on: (event: 'will-quit', listener: (e: { preventDefault(): void }) => void) => events.on(event, listener),
     quit: () => {
+      if (quitting) return;
+      quitting = true;
       let prevented = false;
       events.emit('will-quit', { preventDefault: () => { prevented = true; } });
+      quitting = false;
       if (prevented) return;
       app.ended++;
       app.onEnd();

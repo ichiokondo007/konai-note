@@ -29,6 +29,8 @@ import { placeFor, rememberPlace } from './window.ts';
 const APP_NAME = 'konai-note';
 /** From when the app is ready: before that, the language of the OS is not known. */
 let settings: SettingsFile;
+/** Resolves when they are written; also before there are any. */
+const settled = async (): Promise<void> => (settings as SettingsFile | undefined)?.settled();
 const page = pathToFileURL(path.join(__dirname, '..', 'src', 'index.html')).href;
 /** All that may be loaded: the page is made of these files (src/index.html). */
 const guard = createGuard([page, ...['app.css', 'app.js'].map((name) => pathToFileURL(path.join(__dirname, name)).href)]);
@@ -128,7 +130,7 @@ function createWindow(): void {
   showTextMenu(win, say);
   // Before saveBeforeClosing: that waits until the settings are written.
   rememberPlace(win, saved, (place) => { settings.change({ window: place }).catch((cause: unknown) => console.error(cause)); });
-  saveBeforeClosing(win, { ipc, dialogs, say, settled: () => settings.settled() });
+  saveBeforeClosing(win, { ipc, dialogs, say, settled });
 }
 
 app.whenReady().then(async () => {
@@ -149,4 +151,4 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => app.quit());
 // Nothing of konai-draw stays behind, no picture is left half written, and the settings are kept: also what the page said
 // of them when its window was closing already.
-endBeforeQuitting(app, () => Promise.all([pictures?.stop(), konaiDraw.end(), settings.settled()]));
+endBeforeQuitting(app, () => Promise.all([pictures?.stop(), konaiDraw.end(), settled()]));
