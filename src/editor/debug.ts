@@ -1,4 +1,5 @@
-// window.__konaiNoteDebug: what the smoke test drives. It is in the product too, and does nothing until it is called.
+// window.__konaiNoteDebug: what the smoke test drives. Only in the bundle that is made for it (scripts/bundles.mjs), not in
+// the app that ships.
 import { EditorView as SourceView } from '@codemirror/view';
 import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
@@ -41,6 +42,8 @@ export interface ShellDebug {
 }
 
 export interface KonaiNoteDebug extends ShellDebug {
+  /** When it was put there (ms since 1970): what the app was started with is shown by then. */
+  since: number;
   /** Makes a new pane off the screen and gives its Markdown back without a change. */
   roundTrip(body: string): Promise<string>;
   /** The same, with insert typed right after anchor, in the first text node that has it. */
@@ -138,6 +141,7 @@ export function findIn(app: HTMLElement, query: string): number {
 export function installDebug(shell: ShellDebug): void {
   window.__konaiNoteDebug = {
     ...shell,
+    since: Date.now(),
     roundTrip: (body) => withPane(body, (pane) => pane.getMarkdown()),
     typeAfter: (body, anchor, insert) => withPane(body, (pane) => {
       const view = viewOf(pane);

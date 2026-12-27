@@ -36,6 +36,7 @@
   },
   "devDependencies": {
     "@electron/asar": "3.4.1",
+    "@electron/fuses": "1.8.0",
     "@types/node": "^22.20.8",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
@@ -60,6 +61,16 @@
       ],
       "category": "Office",
       "executableArgs": []
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "loadBrowserProcessSpecificV8Snapshot": false,
+      "grantFileProtocolExtraPrivileges": true
     },
     "toolsets": {
       "appimage": "1.0.3"

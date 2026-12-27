@@ -35,7 +35,6 @@ const api: KonaiNoteApi = {
     ipcRenderer.on('menu', (_e, action: unknown) => { if (isMenuAction(action)) cb(action); });
   },
   onFlush: (cb) => { flush = cb; },
-  ready: () => { ipcRenderer.send('ready'); },
 };
 
 // Answered from the start: a window that has shown nothing yet has nothing to save.

@@ -17,6 +17,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { failedSave } = require('./failedSave.cjs');
+const { framesCanCall, guarded } = require('./guarded.cjs');
 
 const step = process.env.KONAI_NOTE_STEP;
 const profile = process.env.KONAI_NOTE_PROFILE;
@@ -52,11 +53,10 @@ const watchers = [];
 /** What there was when the last watcher started, and what is done right then: no notice comes of that. */
 let atWatch = null;
 let whileWatchStarts = () => {};
-const wasSaid = { ready: false, lists: 0 };
-ipcMain.on('ready', () => { wasSaid.ready = true; });
+const wasSaid = { lists: 0 };
 if (step !== 'outside') {
   fs.watch = (_root, _options, listener) => {
-    atWatch = { windows: BrowserWindow.getAllWindows().length, ...wasSaid };
+    atWatch = { windows: BrowserWindow.getAllWindows().length, time: Date.now(), ...wasSaid };
     whileWatchStarts();
     const watcher = Object.assign(new EventEmitter(), { close: () => {} });
     watcher.on('change', listener);
@@ -96,6 +96,7 @@ const changeDocs = () => {
 };
 let takeBack = () => {};
 if (step === 'open' && process.env.KONAI_NOTE_RUN === '1') whileWatchStarts = () => { takeBack = changeDocs(); };
+if (step === 'open' && process.env.KONAI_NOTE_RUN === '6') framesCanCall();
 require('../../out/main.cjs');
 
 const root = path.join(__dirname, '..', '..');
@@ -581,12 +582,13 @@ async function textMenus(debug, js, wc) {
   Menu.prototype.popup = popup;
 }
 
-async function openFile(debug) {
+async function openFile(debug, js) {
   // The changes in the folder are followed when all is shown: with many folders, that takes long. What was changed
   // after the list and the note were read and before that (changeDocs) is on the page all the same.
   await expectSoon('open:file-argument', async () => { const { file, text } = await debug('state'); return { file, text }; }, { file: 'docs/api.md', text: '# Late\n' });
   await expectSoon('open:file-argument:list', async () => (await debug('state')).tree.filter((p) => p.startsWith('docs')), ['docs', 'docs/api.md', 'docs/late.md']);
-  check('open:follows-when-all-is-shown', atWatch?.windows === 1 && atWatch.ready && atWatch.lists >= 2 && watchers.length === 1, JSON.stringify([atWatch, watchers.length]));
+  const since = await js('__konaiNoteDebug.since');
+  check('open:follows-when-all-is-shown', atWatch?.windows === 1 && atWatch.time >= since && atWatch.lists >= 2 && watchers.length === 1, JSON.stringify([since, atWatch, watchers.length]));
   takeBack();
 }
 
@@ -3174,7 +3176,7 @@ async function looks(debug, js, wc) {
 /** What each start of a step checks. */
 const steps = {
   roundtrip: [roundtrip],
-  open: [openFolder, openFile, openNothing, openUnprotected, openPortable, openNotFound],
+  open: [openFolder, openFile, openNothing, openUnprotected, openPortable, openNotFound, guarded({ check, expectSoon, press, sleep })],
   files: [files, firstNote],
   save: [
     saving,

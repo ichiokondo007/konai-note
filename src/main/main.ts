@@ -21,7 +21,6 @@ import * as projectFs from './projectFs.ts';
 import { isSandboxed } from './protection.ts';
 import { keepQuiet } from './quiet.ts';
 import { openSettings, type SettingsFile } from './settingsFile.ts';
-import { reportStart } from './startReport.ts';
 import { showTextMenu } from './textMenu.ts';
 import { watch } from './watch.ts';
 import { writableDir } from './writableDir.ts';
@@ -157,8 +156,9 @@ function showMessageBox(options: MessageBoxOptions) {
   return win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options);
 }
 
-/** The smoke test: no one is there to answer. Never in the app that people have. */
-const answersYes = (): boolean => !app.isPackaged && process.env.KONAI_NOTE_CONFIRM === 'yes';
+let answersYes = (): boolean => false;
+// The smoke test: no one is there to answer. Not in the app that ships (scripts/bundles.mjs).
+KONAI_NOTE_DEBUG: answersYes = () => process.env.KONAI_NOTE_CONFIRM === 'yes';
 
 /** Asks the person; false unless they press okLabel. */
 async function confirm(message: string, okLabel: string): Promise<boolean> {
@@ -181,7 +181,7 @@ async function showAbout(): Promise<void> {
 }
 
 /** The handlers of window.konaiNote, one for each method that asks something of this process. */
-const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'onFollowLost' | 'onMenu' | 'onFlush' | 'ready'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi[K]> } = {
+const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'onFollowLost' | 'onMenu' | 'onFlush'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi[K]> } = {
   settings: async () => settings.now,
   saveSettings: async (value) => {
     const before = settings.now;
@@ -418,19 +418,6 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(buildMenu(lang));
   if (launchArgs().length === 0 && lastRoot !== null && statKind(lastRoot) === 'dir') current = { root: lastRoot, file: null };
   openedFolder();
-  reportStart(process.env, {
-    stdout: process.stdout,
-    // Nothing comes with it, and what does is not looked at.
-    onReady: (then) => { const stop = ipc.on('ready', () => { stop(); then().catch((cause: unknown) => console.error(cause)); }); },
-    startedAt: () => process.getCreationTime(),
-    root: () => current?.root ?? null,
-    sandboxed: () => openedNow().sandboxed,
-    shown: async () => BrowserWindow.getAllWindows()[0]!.webContents.executeJavaScript('window.__konaiNoteDebug.state()'),
-    end: async (status) => {
-      await settings.settled();
-      app.exit(status);
-    },
-  });
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

@@ -596,7 +596,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
     return shown.note;
   }
 
-  installDebug({
+  // For the smoke test: not in the app that ships (scripts/bundles.mjs).
+  KONAI_NOTE_DEBUG: installDebug({
     open,
     treeAction: async (action, path, name) => {
       if (!tree) throw new Error('no folder is open');
@@ -621,6 +622,5 @@ export async function startShell(app: HTMLElement): Promise<void> {
       tree: [...app.querySelectorAll<HTMLElement>('.tree [data-path]')].map((row) => row.dataset.path!),
     }),
   });
-  api.ready();
   followSoon().catch((cause: unknown) => console.error(cause));
 }

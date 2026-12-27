@@ -17,7 +17,7 @@ if (sizes.some((size) => !(size > 0 && size <= largest))) {
   process.exit(1);
 }
 
-if (spawnSync(process.execPath, ['scripts/build.mjs'], { stdio: 'inherit' }).status !== 0) process.exit(1);
+if (spawnSync(process.execPath, ['scripts/build.mjs', '--debug'], { stdio: 'inherit' }).status !== 0) process.exit(1);
 
 /** One chapter of about 1.4 KB, as a design note has them: headings, paragraphs, lists, a table, code. */
 const chapter = (n) => `## ${n}. 受注データの取り込み

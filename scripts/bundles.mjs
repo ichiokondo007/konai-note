@@ -12,8 +12,14 @@ function commit() {
   return (git.status === 0 && git.stdout.trim()) || 'dev';
 }
 
-/** The options of esbuild for each bundle. */
-export function bundles() {
+/**
+ * The options of esbuild for each bundle. debug: for the smoke test, with what the app that ships has not: what stands
+ * behind the label KONAI_NOTE_DEBUG (the page's window.__konaiNoteDebug; the answers no one is there to give). esbuild
+ * leaves the labelled statements out, and with them all that only they use. Nothing else may differ between the two:
+ * tests/scripts/bundles.test.ts compares them.
+ */
+export function bundles({ debug = false } = {}) {
+  const dropLabels = debug ? [] : ['KONAI_NOTE_DEBUG'];
   return [
     // The page's script with Milkdown and CodeMirror, as one ES module; the CSS it imports goes to out/app.css.
     {
@@ -22,6 +28,7 @@ export function bundles() {
       outfile: 'out/app.js',
       bundle: true,
       format: 'esm',
+      dropLabels,
       platform: 'browser',
       // KaTeX's fonts, named in Crepe's CSS: math is off, so nothing ever asks for them.
       external: ['*.woff2', '*.woff', '*.ttf'],
@@ -40,6 +47,7 @@ export function bundles() {
       outfile: `out/${name}.cjs`,
       bundle: true,
       format: 'cjs',
+      dropLabels,
       platform: 'node',
       external: ['electron'],
       // What the menu's "About" says.

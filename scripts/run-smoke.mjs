@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { hostsAsked } from './netLog.mjs';
 
 // The page loads out/app.js, so build it first: a stale bundle must not pass the smoke test.
-const built = spawnSync(process.execPath, ['scripts/build.mjs'], { stdio: 'inherit' });
+const built = spawnSync(process.execPath, ['scripts/build.mjs', '--debug'], { stdio: 'inherit' });
 if (built.status !== 0) process.exit(1);
 
 const electron = createRequire(import.meta.url)('electron');
@@ -68,6 +68,17 @@ function imageFiles() {
   return { dir, blocked: project('blocked', { 'asset': 'a file', 'note.md': '# N\n' }), empty: project('empty', { 'README.md': '# Empty\n' }) };
 }
 
+/** Files for the last start of the step open; linked.md leads to run.sh. */
+function guardedFiles() {
+  const dir = project('guarded', { 'a.md': '# A\n', 'code.md': 'words\n\n```ts\nconst x = 1;\n```\n', 'run.sh': 'old', '.git/HEAD': 'ref: refs/heads/main\n' });
+  try {
+    symlinkSync('run.sh', join(dir, 'linked.md'));
+  } catch {
+    // Windows without the right: the unit tests have it there on CI.
+  }
+  return dir;
+}
+
 /** A note with a bit of everything, to look at in the pictures. */
 const NOTE = `# 計画
 
@@ -122,7 +133,7 @@ const STEPS = {
     return [[dir], [join(dir, 'docs', 'api.md')], () => {
       rmSync(settingsOf('open'));
       return [];
-    }, ['--no-sandbox', dir], ['.'], ['docs/typo.md']];
+    }, ['--no-sandbox', dir], ['.'], ['docs/typo.md'], [guardedFiles()]];
   },
   files: () => {
     const nothing = project('nothing', { 'x': '' });

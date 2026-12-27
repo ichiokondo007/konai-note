@@ -154,7 +154,8 @@ konai-note だけを許す AppArmor のプロファイルを書くほうが、�
 - **通信しない。** 例外は、ノートにあるインターネットの画像を、人が押して読み込むときだけ。そのときも、その画像のほかは取りに行かない。
   土台の Chromium が自分でする通信（スペルチェックの辞書のダウンロード、サーバーへの報告など）も切ってある。そのため、スペルチェックは無い。
   本物のアプリの通信の記録を見て、どこにも聞きに行っていないことを、テストのたびに確かめている。
-- **フォルダに余計なものを書かない。** 書くのは、ノートと、貼った画像だけ。設定は OS のアプリ用のフォルダに置く。
+- **フォルダに余計なものを書かない。** 書くのは、ノートと、貼った画像（`asset/` の中）だけで、ほかのファイルへの書き込みは断る。
+  `.md` の名前のシンボリックリンクは、行き先も Markdown か `.txt` などの文字のファイルのときだけ保存できる。設定は OS のアプリ用のフォルダに置く。
   保存の途中でアプリが落ちると、`.konai-note-<英数字>.tmp` がノートの横に残ることがある。1 日より古いものは、そのフォルダを一覧に出したときに、
   OS のごみ箱へ移す（最後に打った内容が入っているかもしれないので、消してしまわない）。
 
@@ -175,6 +176,10 @@ npm start -- <フォルダ>
 | `npm run check-package` | `dist/` のパッケージの中身と、起動を確かめる |
 | `npm run licenses` | 依存を変えたあとに、`THIRD_PARTY_LICENSES.md` を作り直す |
 | `npm run measure`、`npm run measure-startup` | 大きなファイルと、起動時間の計測（[docs/large-files.md](docs/large-files.md)、[docs/startup.md](docs/startup.md)） |
+
+`out/` は 2 とおりある。`npm run build` が作るものが配るアプリで、`npm run smoke` と `npm run measure` は、同じコードにテスト用の
+`window.__konaiNoteDebug` を足したもの（`scripts/build.mjs --debug`）で `out/` を上書きする。違いがそれだけであることは単体のテストが、
+配るものに入っていないことは `check-package` が確かめる。`npm run dist` は、いつも作り直してから詰める。
 
 人が確かめることは [docs/e2e.md](docs/e2e.md)、設計は [docs/superpowers/specs/](docs/superpowers/specs/)。
 
