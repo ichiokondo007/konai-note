@@ -1,6 +1,6 @@
 // The main process: the window, and what the page may ask for (window.konaiNote, see core/api.ts).
-import { app, BrowserWindow, clipboard, dialog, Menu, nativeTheme, net, protocol, session, shell } from 'electron';
-import type { MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
+import { app, BrowserWindow, clipboard, Menu, nativeTheme, net, protocol, session, shell } from 'electron';
+import type { WebContents } from 'electron';
 import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -15,6 +15,7 @@ import { windowTitle } from '../core/windowTitle.ts';
 import { needsFullPath, target, typedIn } from './args.ts';
 import type { Target } from './args.ts';
 import { askThrough } from './ask.ts';
+import { createDialogs } from './dialogs.ts';
 import { fetchImage } from './fetchImage.ts';
 import { createIpc } from './ipc.ts';
 import { createLeftovers } from './leftovers.ts';
@@ -33,9 +34,6 @@ import { writableDir } from './writableDir.ts';
 import { orWhyNot } from './writeFailure.ts';
 
 const APP_NAME = 'konai-note';
-// Put in by scripts/build.mjs: the version of package.json, and the commit it was built from (`dev` when unknown).
-declare const KONAI_NOTE_VERSION: string;
-declare const KONAI_NOTE_COMMIT: string;
 /** How long the page may take to save before the window closes; the person is asked then, */
 const ANSWER_MS = 3000;
 /** and again after this, when they go on waiting. */
@@ -105,8 +103,12 @@ function openRoot(): string {
   return current.root;
 }
 
+/** There is one at most. */
+const theWindow = (): BrowserWindow | undefined => BrowserWindow.getAllWindows()[0];
+const dialogs = createDialogs(APP_NAME, theWindow, say);
+
 /** To the page, when it is there. */
-const tell = (channel: string, ...args: unknown[]): void => BrowserWindow.getAllWindows()[0]?.webContents.send(channel, ...args);
+const tell = (channel: string, ...args: unknown[]): void => theWindow()?.webContents.send(channel, ...args);
 
 const clearLeftovers = createLeftovers({
   trash: (abs) => shell.trashItem(abs),
@@ -114,7 +116,7 @@ const clearLeftovers = createLeftovers({
   onGone: (paths) => tell('changed', paths),
 });
 
-const showMenu = (lang: Lang): void => Menu.setApplicationMenu(buildMenu(lang, (action) => tell('menu', action), () => void showAbout()));
+const showMenu = (lang: Lang): void => Menu.setApplicationMenu(buildMenu(lang, (action) => tell('menu', action), () => void dialogs.showAbout()));
 
 let stopWatching = (): void => {};
 /**
@@ -133,7 +135,7 @@ function follow(): boolean {
 
 /** What the title of the window says: file, or only the folder. */
 function showTitle(file: string | null): void {
-  BrowserWindow.getAllWindows()[0]?.setTitle(windowTitle(APP_NAME, current && nameOf(current.root), file));
+  theWindow()?.setTitle(windowTitle(APP_NAME, current && nameOf(current.root), file));
 }
 
 /** The opened folder is another one: no more is told of the one before, and this one is opened at the next start. */
@@ -162,40 +164,6 @@ function bytes(v: unknown): Uint8Array {
   return v;
 }
 
-// The dialogs belong to the window when there is one.
-function showOpenDialog(options: OpenDialogOptions) {
-  const win = BrowserWindow.getAllWindows()[0];
-  return win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options);
-}
-function showMessageBox(options: MessageBoxOptions) {
-  const win = BrowserWindow.getAllWindows()[0];
-  return win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options);
-}
-
-let answersYes = (): boolean => false;
-// The smoke test: no one is there to answer. Not in the app that ships (scripts/bundles.mjs).
-KONAI_NOTE_DEBUG: answersYes = () => process.env.KONAI_NOTE_CONFIRM === 'yes';
-
-/** Asks the person; false unless they press okLabel. */
-async function confirm(message: string, okLabel: string): Promise<boolean> {
-  if (answersYes()) return true;
-  const { response } = await showMessageBox({
-    type: 'question',
-    message,
-    buttons: [okLabel, say('cancel')],
-    defaultId: 1,
-    cancelId: 1,
-    noLink: true,
-  });
-  return response === 0;
-}
-
-/** Which build this is, to say when something is wrong with it. */
-async function showAbout(): Promise<void> {
-  const detail = say('aboutDetail', { version: KONAI_NOTE_VERSION, commit: KONAI_NOTE_COMMIT });
-  await showMessageBox({ type: 'info', title: say('about'), message: APP_NAME, detail, buttons: [say('ok')], noLink: true });
-}
-
 /** The handlers of window.konaiNote, one for each method that asks something of this process. */
 const handlers: { [K in Exclude<keyof KonaiNoteApi<never>, 'pathOf' | 'onChanged' | 'onFollowLost' | 'onMenu' | 'onFlush'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi<never>[K]> } = {
   settings: async () => settings.now,
@@ -210,9 +178,9 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi<never>, 'pathOf' | 'onChanged
   opened: async () => openedNow(),
   showing: async (file) => showTitle(file === null ? null : str(file)),
   pickFolder: async () => {
-    const { canceled, filePaths } = await showOpenDialog({ properties: ['openDirectory'] });
-    if (canceled || !filePaths[0]) return false;
-    picked = filePaths[0];
+    const chosen = await dialogs.chooseFolder();
+    if (chosen === null) return false;
+    picked = chosen;
     return true;
   },
   openPicked: async () => {
@@ -238,16 +206,16 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi<never>, 'pathOf' | 'onChanged
   copyText: async (text) => clipboard.writeText(str(text)),
   create: async (rel, dir) => projectFs.create(openRoot(), str(rel), bool(dir)),
   // Both questions are asked here, whatever the page has asked before: no call of it does this without the person.
-  rename: async (from, to) => projectFs.rename(openRoot(), str(from), str(to), (a, b) => confirm(say('renameConfirm', { from: shownName(a), to: shownName(b) }), say('renameOk'))),
+  rename: async (from, to) => projectFs.rename(openRoot(), str(from), str(to), (a, b) => dialogs.confirm(say('renameConfirm', { from: shownName(a), to: shownName(b) }), say('renameOk'))),
   trash: async (rel) => {
     const file = await projectFs.changeablePath(openRoot(), str(rel));
     const still = projectFs.holding(file);
-    if (!await confirm(say('trashConfirm', { name: shownName(path.basename(file)) }), say('trashOk'))) return false;
+    if (!await dialogs.confirm(say('trashConfirm', { name: shownName(path.basename(file)) }), say('trashOk'))) return false;
     still();
     await shell.trashItem(file);
     return true;
   },
-  confirm: async (message, okLabel) => confirm(str(message), str(okLabel)),
+  confirm: async (message, okLabel) => dialogs.confirm(str(message), str(okLabel)),
   openWithOs: async (rel) => {
     // openPath does not reject: it gives the reason, or '' when it worked.
     const reason = await shell.openPath(await projectFs.openablePath(openRoot(), str(rel)));
@@ -291,23 +259,6 @@ function flush(contents: WebContents): { answer: Promise<boolean>; stop(): void 
   return { answer, stop };
 }
 
-/** Whether to close without the page's answer. The question goes away by itself when that comes. */
-async function askWithoutAnswer(answer: Promise<boolean>): Promise<boolean> {
-  if (answersYes()) return true;
-  const answered = new AbortController();
-  void answer.then(() => answered.abort());
-  const { response } = await showMessageBox({
-    type: 'question',
-    message: say('notAnswering'),
-    buttons: [say('keepWaiting'), say('discardOk')],
-    defaultId: 0,
-    cancelId: 0,
-    noLink: true,
-    signal: answered.signal,
-  });
-  return response === 1;
-}
-
 /** Whether win may close: all is saved, or the person gives up what is not. */
 async function mayClose(win: BrowserWindow): Promise<boolean> {
   // One that was just changed.
@@ -317,10 +268,10 @@ async function mayClose(win: BrowserWindow): Promise<boolean> {
     for (let wait = ANSWER_MS; ; wait = ANSWER_AGAIN_MS) {
       // What the page has not said is not known: it may be busy, with all saved or not.
       const saved = await Promise.race([answer, sleep(wait, null)]);
-      if (saved !== null) return saved || await confirm(say('discardQuestion'), say('discardOk'));
+      if (saved !== null) return saved || await dialogs.confirm(say('discardQuestion'), say('discardOk'));
       // It will never answer.
       if (win.isDestroyed() || win.webContents.isCrashed()) return true;
-      if (await askWithoutAnswer(answer)) return true;
+      if (await dialogs.closeWithoutAnswer(answer)) return true;
     }
   } finally {
     stop();
