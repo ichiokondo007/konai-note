@@ -88,7 +88,12 @@ interface Known {
    * was quiet. Another one by now was changed after it. null: that is not known.
    */
   since: string | null;
-  /** When the picture was first seen. Not later, whatever is saved: from LATE_MS after it, a change counts as one. */
+  /** Whether since was known before for this picture: a notice may have it forgotten, and it is noted again. */
+  wasPaired: boolean;
+  /**
+   * When the picture was first seen, and then when it first got its since. Not later, whatever is saved: from LATE_MS after
+   * it, a change counts as one.
+   */
   at: number;
   /** The last failure, with what it was of (sameAs), and until when that is left alone. null: none, or it was made since. */
   failed: { why: 'none' | 'failed'; hash: string; of: string; wait: number; until: number } | null;
@@ -156,11 +161,15 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
   /** Notes what a look has seen. */
   function note(drawing: string, { state, hash, png, writable }: Pair): Known {
     let one = known.get(drawing);
-    if (!one || (writable && one.png !== png)) one = { state: one?.state ?? 'drawn', png, since: null, at: now(), failed: one?.failed ?? null };
+    if (!one || (writable && one.png !== png)) one = { state: one?.state ?? 'drawn', png, since: null, wasPaired: false, at: now(), failed: one?.failed ?? null };
     known.set(drawing, one);
     if (state !== 'unreadable') one.state = state;
     // While more may come, a picture may be there before its drawing: that is no pair.
-    if (one.since === null && stirred === null && writable && (state === 'drawn' || state === 'empty')) one.since = hash;
+    if (one.since === null && stirred === null && writable && (state === 'drawn' || state === 'empty')) {
+      one.since = hash;
+      if (!one.wasPaired) one.at = now();
+      one.wasPaired = true;
+    }
     return one;
   }
 

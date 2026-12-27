@@ -625,6 +625,25 @@ test('half a pull is no pair: while it waits, any notice holds the look back', a
   }
 });
 
+test('half a pull is no pair: one that takes long, with a pause right before the drawing', async () => {
+  const b = await bench({ [D]: drawn('1'), [P]: png('own') });
+  b.auto.how = png;
+  await b.rest();
+  await pull(b, png('pulled'), async () => {
+    b.pictures.changed([P]);
+    // Other files, for 16 s: the look at the limit of 10 s sees the picture.
+    for (let i = 0; i < 40; i++) {
+      b.pass(400);
+      b.pictures.changed(['src/x.ts']);
+      await b.looked();
+    }
+    b.timeUp();
+    await b.looked();
+    assert.deepEqual(b.waiting(), []);
+  });
+  assert.equal(b.renders.length, 0);
+});
+
 test('a folder that is never quiet is looked at every 10 s; what is new then is no pair yet', async () => {
   const b = await bench({ [D]: drawn('1'), [P]: madeOf(drawn('1')) });
   b.auto.how = png;
