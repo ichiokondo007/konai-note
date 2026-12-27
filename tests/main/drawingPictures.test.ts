@@ -52,7 +52,7 @@ async function bench(files: Record<string, string | Uint8Array> = {}) {
   const renders: Render[] = [];
   const lists: Drawing[][] = [];
   const failures: string[] = [];
-  let timers: { run: () => void; at: number }[] = [];
+  let timers: { run: () => void; at: number; ms: number }[] = [];
   let time = 0;
   const auto: { how: ((text: string) => Uint8Array | 'none' | 'failed') | null } = { how: null };
   const start = () => createDrawingPictures({
@@ -67,7 +67,7 @@ async function bench(files: Record<string, string | Uint8Array> = {}) {
     onDrawings: (all) => lists.push(all),
     onDrawFailed: (why) => failures.push(why),
     later: (run, ms) => {
-      const timer = { run, at: time + ms };
+      const timer = { run, at: time + ms, ms };
       timers.push(timer);
       return () => { timers = timers.filter((one) => one !== timer); };
     },
@@ -77,8 +77,12 @@ async function bench(files: Record<string, string | Uint8Array> = {}) {
   const bench = {
     root, put, renders, lists, failures, pictures, start, auto,
     remove: (rel: string) => fs.rm(at(rel)),
-    /** In how many ms each timer is up. */
-    waiting: () => timers.map(({ at }) => at - time),
+    /** In how many ms each timer is up that waits for quiet. */
+    waiting: () => timers.filter(({ ms }) => ms <= 500).map(({ at }) => at - time),
+    /** The same for those that have what has failed tried again. */
+    again: () => timers.filter(({ ms }) => ms > 500).map(({ at }) => at - time),
+    /** The clock goes on, and no timer is up: what is seen then comes of notices only. */
+    skip: (ms: number) => { time += ms; },
     pass: (ms: number) => {
       time += ms;
       const due = timers.filter(({ at }) => at <= time);
@@ -783,7 +787,7 @@ test('Windows: stopped while a picture is held, nothing is written', async (t) =
   assert.deepEqual(await fs.readdir(path.join(b.root, 'asset')), ['konai']);
 });
 
-test('what has failed is tried again after 1 minute, then 2, and so on up to an hour; it holds up no other', async () => {
+test('a look that comes of a notice tries again what has failed after 1 minute, then 2, and so on up to an hour; it holds up no other', async () => {
   const b = await bench({ [D]: drawn('bad'), 'asset/konai/b.konai': drawn('b0') });
   b.auto.how = (text) => (text.includes('bad') ? 'failed' : png(text));
   const bad = (): number => texts(b).filter((text) => text.includes('bad')).length;
@@ -803,11 +807,11 @@ test('what has failed is tried again after 1 minute, then 2, and so on up to an 
   let tries = 1;
   for (const minutes of [1, 2, 4, 8, 16, 32, 60, 60]) {
     // Each look that is waited for takes half a second here.
-    b.pass(minutes * 60_000 - 5000);
+    b.skip(minutes * 60_000 - 5000);
     b.change('asset');
     await b.looked();
     assert.equal(bad(), tries, `before ${minutes} minutes`);
-    b.pass(5000);
+    b.skip(5000);
     b.change('asset');
     await b.looked();
     assert.equal(bad(), ++tries, `after ${minutes} minutes`);
@@ -979,9 +983,236 @@ test('a redraw that fails does not change when it is tried again by itself', asy
   assert.equal(b.renders.length, 4);
   for (const wanted of [5, 6]) {
     // 1 minute, and then 2.
-    b.pass((wanted - 4) * 60_000);
+    b.skip((wanted - 4) * 60_000);
     b.change('asset');
     await b.looked();
     assert.equal(b.renders.length, wanted);
   }
+});
+
+const MINUTE = 60_000;
+/** Of drawings that cannot be drawn: all was tried once, and nothing is done but to wait. */
+async function failing(names: string[], how: 'none' | 'failed') {
+  const b = await bench(Object.fromEntries(names.map((name) => [name, drawn(name)])));
+  b.auto.how = () => how;
+  await b.pictures.lookAtAll();
+  await until('the end', () => b.renders.length === names.length && b.pictures.all.every(({ making }) => !making));
+  return b;
+}
+
+test('with no notice at all: what has failed is tried again after 1 minute, then 2, and so on up to an hour, until it is made', async () => {
+  const b = await failing([D], 'failed');
+  let tries = 1;
+  for (const minutes of [1, 2, 4, 8, 16, 32, 60, 60]) {
+    assert.deepEqual(b.again(), [minutes * MINUTE]);
+    b.pass(minutes * MINUTE - 1);
+    assert.deepEqual([b.again(), b.renders.length], [[1], tries]);
+    b.pass(1);
+    tries++;
+    await until(`the try after ${minutes} minutes`, () => b.renders.length === tries && b.again().length === 1);
+  }
+  assert.deepEqual(b.failures, ['failed']);
+  b.auto.how = png;
+  b.pass(60 * MINUTE);
+  await until('the picture', async () => await b.markAt(P) === hashOf(drawn(D)) && !b.pictures.all[0]!.making);
+  assert.deepEqual([b.renders.length, b.again(), b.waiting()], [tries + 1, [], []]);
+});
+
+test('with no notice at all: konai-draw that is installed later is found, and until then one drawing is tried for all', async () => {
+  const names = Array.from({ length: 10 }, (_, i) => `asset/konai/${i}.konai`);
+  const b = await failing(names, 'none');
+  let tries = names.length;
+  for (const minutes of [1, 2, 4, 8, 16, 32, 60, 60]) {
+    assert.deepEqual(b.again(), [minutes * MINUTE]);
+    const told = b.lists.length;
+    b.pass(minutes * MINUTE);
+    tries++;
+    await until(`the try after ${minutes} minutes`, () => b.renders.length >= tries && b.again().length === 1);
+    assert.equal(b.renders.length, tries);
+    // They are to be made, and they are not.
+    assert.equal(b.lists.length, told + 2);
+  }
+  assert.deepEqual(b.failures, ['none']);
+  b.auto.how = png;
+  b.pass(60 * MINUTE);
+  await until('all pictures', () => b.renders.length === tries + names.length && b.pictures.all.every(({ making }) => !making));
+  for (const name of names) assert.equal(await b.markAt(name.replace('konai/', '').replace('.konai', '.png')), hashOf(drawn(name)));
+  assert.deepEqual([b.again(), b.waiting()], [[], []]);
+});
+
+test('no konai-draw: looks that come of notices try it each time, and do not put off the next try', async () => {
+  const b = await failing([D], 'none');
+  for (let i = 1; i <= 5; i++) {
+    b.change('asset');
+    await until(`try ${i}`, () => b.renders.length === 1 + i && b.again().length === 1);
+    assert.deepEqual(b.again(), [MINUTE - i * 500]);
+  }
+});
+
+test('konai-draw was installed, and one picture is asked for: the others are made as well, at once', async () => {
+  const b = await failing([D, 'asset/konai/b.konai'], 'none');
+  b.auto.how = png;
+  assert.equal(await b.pictures.redraw(D), 'made');
+  await until('the end', () => b.pictures.all.every(({ making }) => !making));
+  b.pass(0);
+  await until('the other', async () => await b.markAt('asset/b.png') === hashOf(drawn('asset/konai/b.konai')) && b.pictures.all.every(({ making }) => !making));
+  assert.deepEqual([b.renders.length, b.again(), b.waiting()], [4, [], []]);
+});
+
+test('no timer is left after stop, whenever that comes, and nothing is tried any more', async () => {
+  // While it waits, while a look is on its way, and while it is drawn.
+  for (const moment of ['waits', 'looks', 'draws']) {
+    const b = await failing([D], 'failed');
+    assert.deepEqual(b.again(), [MINUTE]);
+    b.auto.how = null;
+    if (moment !== 'waits') b.pass(MINUTE);
+    if (moment === 'draws') await b.render(1);
+    const { length } = b.renders;
+    const stopped = b.pictures.stop();
+    b.renders[1]?.answer('failed');
+    await stopped;
+    // Time for a look that was on its way.
+    await b.pictures.lookAtAll();
+    assert.deepEqual([b.again(), b.waiting()], [[], []], moment);
+    b.pass(60 * MINUTE);
+    await b.pictures.lookAtAll();
+    assert.deepEqual([b.renders.length, b.again(), b.waiting()], [length, [], []], moment);
+  }
+});
+
+test('no timer is left of a drawing that is gone, that is empty by now, or whose picture came from outside', async () => {
+  for (const change of [
+    (b: Awaited<ReturnType<typeof bench>>) => b.remove(D),
+    (b: Awaited<ReturnType<typeof bench>>) => b.put(D, EMPTY_DRAWING),
+    (b: Awaited<ReturnType<typeof bench>>) => b.put(P, madeOf(drawn(D))),
+  ]) {
+    for (const isNoticed of [false, true]) {
+      const b = await failing([D], 'failed');
+      assert.deepEqual(b.again(), [MINUTE]);
+      await change(b);
+      // The timer that is there has it seen, or a notice, long before.
+      if (isNoticed) b.change('');
+      else b.pass(MINUTE);
+      await b.pictures.lookAtAll();
+      assert.deepEqual([b.renders.length, b.again(), b.waiting()], [1, [], []], `${change} ${isNoticed}`);
+    }
+  }
+});
+
+test('one timer for all, for the first of them; what is drawn meanwhile, or asked for, does not put it off', async () => {
+  const E = 'asset/konai/e.konai';
+  const b = await failing([D], 'failed');
+  b.pass(20_000);
+  await b.put(E, drawn(E));
+  b.change(E);
+  await until('the other', () => b.renders.length === 2 && b.again().length === 1);
+  assert.deepEqual(b.again(), [39_500]);
+  // Another one that takes long: the one that has failed is next.
+  b.auto.how = null;
+  const asked = b.pictures.redraw(E);
+  await b.render(2);
+  assert.deepEqual(b.again(), []);
+  b.pass(39_500);
+  b.renders[2]!.answer(png(E));
+  assert.equal(await asked, 'made');
+  await until('the timer', () => b.waiting().length === 1);
+  b.pass(0);
+  assert.equal((await b.render(3)).text, drawn(D));
+  b.renders[3]!.answer('failed');
+  await until('the end', () => b.again().length === 1);
+  assert.deepEqual([b.again(), b.waiting()], [[2 * MINUTE], []]);
+});
+
+test('a failure while a look is on its way, and a look while it is drawn: one timer, from the failure on', async (t) => {
+  const b = await bench({ [D]: drawn('bad') });
+  await b.pictures.lookAtAll();
+  const render = await b.render(0);
+  const { readdir } = fs;
+  let go = (): void => {};
+  let isHeld = false;
+  const held = new Promise<void>((resolve) => { go = resolve; });
+  t.mock.method(fs, 'readdir', async (...args: Parameters<typeof readdir>) => {
+    // Only the look: what reads for the drawing goes on.
+    if (!isHeld) {
+      isHeld = true;
+      await held;
+    }
+    return readdir(...args);
+  });
+  const looked = b.pictures.redraw('');
+  await until('the look', () => isHeld);
+  render.answer('failed');
+  await until('the failure', () => !b.pictures.all[0]!.making);
+  assert.deepEqual(b.again(), [MINUTE]);
+  b.pass(1000);
+  go();
+  await looked;
+  assert.deepEqual([b.renders.length, b.again()], [1, [MINUTE - 1000]]);
+});
+
+test('while notices are coming no timer has it tried: the look after them does', async () => {
+  const b = await failing([D], 'failed');
+  b.pass(MINUTE - 1000);
+  assert.deepEqual(b.again(), [1000]);
+  b.auto.how = png;
+  // A pull: the picture first, and its drawing a moment later. Neither says so by a mark.
+  await b.put(P, png('from outside'));
+  for (let i = 0; i < 5; i++) {
+    b.pictures.changed([i === 0 ? P : 'other.md']);
+    assert.deepEqual([b.again(), b.waiting()], [[], [500]]);
+    b.pass(400);
+  }
+  await b.put(D, drawn('from outside'));
+  b.change(D);
+  await b.looked();
+  assert.deepEqual([b.renders.length, b.again()], [1, []]);
+  assert.deepEqual(await b.bytes(P), png('from outside'));
+});
+
+test('while notices are coming, and nothing of the drawing has changed: it is tried by the look after them', async () => {
+  const b = await failing([D], 'failed');
+  b.pass(MINUTE - 1000);
+  for (let i = 0; i < 5; i++) {
+    b.pictures.changed(['asset']);
+    b.pass(400);
+  }
+  assert.equal(b.renders.length, 1);
+  b.timeUp();
+  await until('the try', () => b.renders.length === 2 && b.again().length === 1);
+  assert.deepEqual(b.again(), [2 * MINUTE]);
+});
+
+test('a folder that cannot be read when it is time: it is read again after a minute, and not all the time', async (t) => {
+  const b = await failing([D], 'failed');
+  t.mock.method(console, 'error', () => {});
+  const readdir = t.mock.method(fs, 'readdir', () => Promise.reject(Object.assign(new Error('held'), { code: 'EACCES' })));
+  b.pass(MINUTE);
+  await until('the timer', () => b.again().length + b.waiting().length === 1 && readdir.mock.callCount() > 0);
+  assert.deepEqual([b.again(), b.waiting()], [[MINUTE], []]);
+  readdir.mock.restore();
+  b.pass(MINUTE);
+  await until('the try', () => b.renders.length === 2 && b.again().length === 1);
+});
+
+test('asked for when it was time, and it fails: that was the try', async () => {
+  const b = await failing([D], 'failed');
+  b.skip(MINUTE);
+  assert.equal(await b.pictures.redraw(D), 'failed');
+  await until('the end', () => b.again().length + b.waiting().length === 1);
+  assert.deepEqual([b.again(), b.waiting()], [[2 * MINUTE], []]);
+});
+
+test('a drawing that has failed, and is empty for a moment while notices are coming, is not taken for repaired', async () => {
+  const b = await failing([D], 'failed');
+  await b.put(D, EMPTY_DRAWING);
+  // Never quiet: after 10 s it is looked at all the same.
+  for (let i = 0; i < 25; i++) {
+    b.pictures.changed([D]);
+    b.pass(400);
+  }
+  await until('the look', () => b.pictures.all[0]!.state === 'empty');
+  await b.put(D, drawn(D));
+  b.change(D);
+  await until('the look after it', () => b.pictures.all[0]!.state === 'drawn' && b.again().length === 1);
+  assert.deepEqual([b.renders.length, b.again()], [1, [MINUTE - 10_500]]);
 });
