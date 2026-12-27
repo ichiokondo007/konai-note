@@ -1,15 +1,16 @@
-// One open note: the file's text, its saving, and what happens when the file is changed outside. The decisions are in
-// core/saving.ts; the panes the text is edited in are in views.ts.
+// One open note: puts its parts together (the file, the panes, the bar, the saving, what is changed outside), and has
+// the panes made anew, for another view or language, when nothing can be lost by that.
 import type { View } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
 import type { CrepeLabels } from '../core/labels.ts';
-import { outsideChange, staysFailed, type Bar } from '../core/saving.ts';
+import type { Bar } from '../core/saving.ts';
 import { canShow, viewFor } from '../core/view.ts';
 import { createComposition } from './composition.ts';
 import { createImages, type ImagesHost } from './images.ts';
 import { createNoteBar, type BarAction, type NoteBarHost } from './noteBar.ts';
 import { byteLength, createNoteFile, splitFile } from './noteFile.ts';
 import { createNoteSaving, type NoteSavingHost } from './noteSaving.ts';
+import { createOutsideChanges, type OutsideChangesHost } from './outsideChanges.ts';
 import type { EditorPane } from './preview.ts';
 import type { SourcePane } from './source.ts';
 import { createViews } from './views.ts';
@@ -70,17 +71,13 @@ export interface ViewState {
 }
 
 /** onRefused of ImagesHost: a file that was to be a picture of the note. */
-export interface NoteHost extends ImagesHost, NoteSavingHost, Pick<NoteBarHost, 'say' | 'onRetry' | 'onCopy' | 'onDiscard'> {
+export interface NoteHost extends ImagesHost, NoteSavingHost, OutsideChangesHost, Pick<NoteBarHost, 'say' | 'onRetry' | 'onCopy' | 'onDiscard'> {
   say: NoteBarHost['say'];
   labels(): CrepeLabels;
   /** Called at every change of it, and once at the start. */
   onView(state: ViewState): void;
   /** The person wants to see the front matter. */
   onFrontMatter(): void;
-  /** The file could not be read, or not shown: the note stays as it was. A failed save is in the state. */
-  onOutsideFailed(cause: unknown): void;
-  /** The file is to be shown as it is now, and is no text any more. */
-  onUnreadable(): void;
 }
 
 /** fileText is the file as it is on the disk; wanted, the view when the note is not large. */
@@ -116,70 +113,14 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     focusNote: () => views.pane.focus(),
   });
 
-  const saving = createNoteSaving({ file, views, images, composition, bar }, on);
-  /** To be looked at when the conversion is over. */
-  let checkAfter = false;
+  const parts = { file, views, images, composition, bar };
+  const saving = createNoteSaving(parts, on);
+  const outside = createOutsideChanges(parts, saving, () => { forced = true; }, on);
 
   function showView(): void {
     // The buttons may be those of another note by now.
     if (saving.closed) return;
     on.onView({ view: views.view, bytes: file.bytes, making, forced });
-  }
-
-  const checkInTurn = (): Promise<void> => saving.enqueue(checkFile).catch(on.onOutsideFailed);
-
-  async function checkFile(): Promise<void> {
-    // Nor before a picture that is being saved is in it.
-    await images.settled();
-    // The editor must not be replaced under a conversion.
-    if (composition.isOn) {
-      checkAfter = true;
-      return;
-    }
-    const now = await file.read(saving.text());
-    const content = views.content();
-    const mine = file.textOf(content);
-    const change = outsideChange(now, file.disk, mine);
-    // It is still so, and has been said.
-    if (staysFailed(bar.now, change)) return;
-    switch (change) {
-      case 'same':
-        file.holds(content, mine);
-        return saving.tell(null);
-      case 'nothing':
-        // Our own save, or the other one has taken its change back.
-        if (bar.now) {
-          saving.tell(null);
-          if (saving.dirty) saving.soon();
-        }
-        return;
-      case 'reload': return reload(false);
-      case 'ask': return saving.tell({ kind: 'changed' });
-      case 'missing': return saving.tell({ kind: 'missing' });
-    }
-  }
-
-  /** Shows the file as it is now. What was typed goes only when the person said so (discarding). */
-  async function reload(discarding: boolean): Promise<void> {
-    const now = await file.readAnew();
-    if (!discarding && (composition.isOn || saving.dirty)) return checkFile();
-    if (now.kind === 'missing') return saving.tell({ kind: 'missing' });
-    if (now.kind !== 'text') {
-      // Nothing more can be typed that would go with it.
-      views.root.inert = true;
-      return on.onUnreadable();
-    }
-    const next = splitFile(now.text);
-    // It may have become too large for the view it is in.
-    const view = canShow(byteLength(now.text), views.view) ? views.view : 'source';
-    const moved = view !== views.view;
-    const typedIn = views.pane;
-    if (!await views.show(view, next.content, () => discarding || !(composition.isOn || images.busy || saving.dirty))) return checkFile();
-    if (views.pane !== typedIn) composition.paneGone();
-    forced ||= moved;
-    saving.notSoon();
-    file.shows(next);
-    saving.tell(null);
   }
 
   /** The content, when the panes can be made anew. */
@@ -224,9 +165,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   }
 
   function compositionOver(): void {
-    const toCheck = checkAfter;
-    checkAfter = false;
-    if (toCheck) void checkInTurn();
+    outside.compositionOver();
     saving.compositionOver();
   }
 
@@ -254,13 +193,8 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     save: saving.save,
     pause: saving.pause,
     flush: saving.flush,
-    checkFile: checkInTurn,
-    answer: async (action) => {
-      if (action !== 'reload') return note.save();
-      const asked = bar.now;
-      // Not when the question has gone meanwhile: what was typed is no longer to be thrown away.
-      await saving.enqueue(async () => { if (asked && bar.now === asked) await reload(true); }).catch(on.onOutsideFailed);
-    },
+    checkFile: outside.check,
+    answer: (action) => (action === 'reload' ? outside.reload() : saving.save()),
     undo: () => views.pane.undo(),
     redo: () => views.pane.redo(),
     focus: () => views.pane.focus(),

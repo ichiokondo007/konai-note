@@ -71,7 +71,7 @@ const inRealTime: WatchParts['later'] = (run, ms) => {
  * Tells the changes under root as lists of paths, relative and separated by `/`; nothing under `.git/` and
  * `node_modules/`. What comes within 150 ms is told once, each path once. Call what it gives to stop.
  * lost: they cannot be told any more; told once, maybe before this returns. A note is still not written over them:
- * it reads its file before it saves (editor/note.ts).
+ * it reads its file before it saves (editor/noteSaving.ts).
  */
 export function watch(root: string, cb: (paths: string[]) => void, lost: () => void, parts: Partial<WatchParts> = {}): () => void {
   const { source = fsEvents, later = inRealTime, sep = path.sep } = parts;

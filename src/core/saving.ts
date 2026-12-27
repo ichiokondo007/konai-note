@@ -1,5 +1,5 @@
-// When a note is saved, and what a change made outside the app means for it. Only the decisions: the timers, the
-// file and the screen are in editor/note.ts.
+// When a note is saved, and what a change made outside the app means for it. Only the decisions: they are
+// carried out in editor/noteSaving.ts and editor/outsideChanges.ts.
 import type { FileContent } from './api.ts';
 
 /** What the page can say of a write that failed. */
