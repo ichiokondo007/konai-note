@@ -26,7 +26,7 @@ function hashOf(text: string): string {
 /** The picture that was made of a drawing with this text. */
 const madeOf = (text: string, name = 'before'): Uint8Array => withMark(png(name), hashOf(text));
 
-interface Render { file: string; text: string; signal: AbortSignal; answer(how: Uint8Array | 'none' | 'failed'): void }
+interface Render { file: string; text: string; signal: AbortSignal; isAnew: boolean; answer(how: Uint8Array | 'none' | 'failed'): void }
 
 /** Waits for what comes of files being read and written, and not for a time. */
 async function until(what: string, test: () => boolean | Promise<boolean>): Promise<void> {
@@ -59,10 +59,10 @@ async function bench(files: Record<string, string | Uint8Array> = {}) {
   const auto: { how: ((text: string) => Uint8Array | 'none' | 'failed') | null } = { how: null };
   const start = () => createDrawingPictures({
     root,
-    render: async (file, signal) => {
+    render: async (file, signal, isAnew = false) => {
       const text = await fs.readFile(file, 'utf8');
       return new Promise((resolve) => {
-        renders.push({ file, text, signal, answer: resolve });
+        renders.push({ file, text, signal, isAnew, answer: resolve });
         if (auto.how) resolve(auto.how(text));
       });
     },
@@ -1281,4 +1281,71 @@ test('a drawing that has failed, and is empty for a moment while notices are com
   b.change(D);
   await until('the look after it', () => b.pictures.all[0]!.state === 'drawn' && b.again().length === 1);
   assert.deepEqual([b.renders.length, b.again()], [1, [MINUTE - 10_500]]);
+});
+
+test('konai-draw may be asked anew once for all that is due, and for a person; not for a save', async () => {
+  const E = 'asset/konai/e.konai';
+  const b = await failing([D, E], 'failed');
+  const anew = (from: number): boolean[] => b.renders.slice(from).map(({ isAnew }) => isAnew);
+  await b.put(E, drawn('saved'));
+  b.change(E);
+  await until('the save', () => b.renders.length === 3 && b.again().length === 1);
+  assert.deepEqual(anew(0), [false, false, false]);
+  b.auto.how = null;
+  // The time of the other one, which was saved, is up before there is an answer.
+  b.pass(MINUTE - 500);
+  const first = await b.render(3);
+  b.pass(30_000);
+  first.answer('failed');
+  await until('the end', () => b.waiting().length === 1);
+  b.pass(0);
+  (await b.render(4)).answer('failed');
+  await until('the end', () => b.again().length === 1);
+  assert.deepEqual(anew(3), [true, false]);
+  // By now both are due at the same time.
+  b.pass(2 * MINUTE);
+  const second = await b.render(5);
+  b.pass(30_000);
+  second.answer('failed');
+  (await b.render(6)).answer('failed');
+  await until('the end', () => b.again().length === 1);
+  assert.deepEqual(anew(5), [true, false]);
+});
+
+test('asked for while konai-draw is asked anew by itself: that answer is taken, and the next time it is asked again', async () => {
+  const b = await failing([D], 'failed');
+  b.auto.how = null;
+  b.pass(MINUTE);
+  const timed = await b.render(1);
+  const asked = b.pictures.redraw(D);
+  b.pass(1000);
+  timed.answer('failed');
+  (await b.render(2)).answer('failed');
+  assert.equal(await asked, 'failed');
+  const next = b.pictures.redraw(D);
+  (await b.render(3)).answer(png('made'));
+  assert.equal(await next, 'made');
+  assert.deepEqual(b.renders.map(({ isAnew }) => isAnew), [false, true, false, true]);
+});
+
+test('saved while konai-draw is asked anew: it is drawn again, and not asked again', async () => {
+  const b = await failing([D], 'failed');
+  b.auto.how = null;
+  b.pass(MINUTE);
+  const timed = await b.render(1);
+  await b.put(D, drawn('saved'));
+  b.pass(1000);
+  timed.answer('failed');
+  (await b.render(2)).answer(png('saved'));
+  await until('the picture', async () => await b.markAt(P) === hashOf(drawn('saved')));
+  assert.deepEqual(b.renders.map(({ isAnew }) => isAnew), [false, true, false]);
+});
+
+test('saved right before it is time to try again: that is a save, and konai-draw is not asked anew', async () => {
+  const b = await failing([D], 'failed');
+  b.pass(MINUTE - 100);
+  await b.put(D, drawn('saved'));
+  b.change(D);
+  await until('the save', () => b.renders.length === 2 && b.again().length === 1);
+  assert.deepEqual([b.renders[1]!.isAnew, b.again()], [false, [MINUTE]]);
 });

@@ -179,7 +179,8 @@ export interface Program { command: string; args: string[]; env?: Record<string,
 export type Found = { kind: 'ready' | 'old' | 'noAnswer'; program: Program; slow: boolean } | { kind: 'none' | 'installer' | 'stopped' };
 export interface KonaiDraw {
   /**
-   * どの答えも、ファイルの更新日時と大きさが同じ間は覚える。again（［もう一度］）なら聞き直す。起動に失敗したら忘れる。
+   * どの答えも、ファイルの更新日時と大きさが同じ間は覚える。again（［もう一度］）なら、全部に聞き直す。起動に失敗したら忘れる。
+   * 返事が無かったものだけは、render の isAnew でも聞き直す。
    * 使う前に毎回、開いたフォルダの中でないことを見る。
    */
   find(o?: { again: boolean }): Promise<Found>;
@@ -187,8 +188,8 @@ export interface KonaiDraw {
   look(file: string, signal?: AbortSignal): Promise<Found>;
   /** 図をウィンドウで開く。起動を待つだけで、終わりは待たない。 */
   open(file: string, signal?: AbortSignal): Promise<'opened' | 'none' | 'old' | 'noAnswer' | 'failed' | 'stopped'>;
-  /** PNG の中身。古い版でもできる。signal で止まる。 */
-  render(file: string, signal: AbortSignal): Promise<Uint8Array | 'none' | 'failed'>;
+  /** PNG の中身。古い版でもできる。signal で止まる。isAnew：前に返事が無かったものに、もう一度聞く（ほかに描けるものが無いとき）。 */
+  render(file: string, signal: AbortSignal, isAnew?: boolean): Promise<Uint8Array | 'none' | 'failed'>;
   /** 動いているものを止め、その一時フォルダが消えるまで待つ。このあとは何も起動しない。note が終わるときに呼ぶ。 */
   end(): Promise<void>;
 }
@@ -201,7 +202,7 @@ export function putPicture(root: string, picture: string, png: Uint8Array): Prom
 ```
 
 - **konai-draw かどうか**：A1 に答えれば `ready`。答えずに終わり、stderr に `konai-draw render:` があれば `old`。Windows の持ち運び版は stderr が届かないので、名前が `konai-draw` で始まる `.exe` が終了コード 1 で終わったときも `old`。どれでもなければ konai-draw ではない。`aboutMs`（30 秒）で終わらなければ `noAnswer`。
-- 候補が複数あるときは、最初の `ready`、無ければ最初の `old`、無ければ最初の `noAnswer`。聞くときも、下の絵と同じく、自分の一時フォルダを `--konai-profile` で渡して消す（渡さないと、フォルダが残る）。答えは、返事が無かったことも含めて、そのファイルの更新日時と大きさが同じ間は覚える。絵を作るたびに聞き直さない。
+- 候補が複数あるときは、最初の `ready`、無ければ最初の `old`、無ければ最初の `noAnswer`。聞くときも、下の絵と同じく、自分の一時フォルダを `--konai-profile` で渡して消す（渡さないと、フォルダが残る）。答えは、返事が無かったことも含めて、そのファイルの更新日時と大きさが同じ間は覚える。絵を作るたびに聞き直さない。ただし、**返事が無かったものには、期限の来た試し直しと、人が頼んだ作り直し（`redraw`）のときに、もう一度聞く**（PC が重くて 1 度遅れただけのことがある）。期限の来た図が何枚あっても、聞くのは 1 回で、その答えを全部に使う。ふつうの保存や知らせでは聞かない。`ready` と `old` には聞き直さない。
 - **インストーラーは起動しない。** 名前に `setup` を含むファイル（大文字小文字は問わない。リンクの先の名前も見る）は、`look` なら `installer`、`find` では飛ばす。
 - 絵は `['--ozone-platform=headless', '--konai-render', 図, 出力, '--konai-max=2000', '--konai-profile=<自分の一時フォルダ>/profile']`。出力も同じ一時フォルダ。終わったら、成功でも失敗でも消す。60 秒で止める。できた絵の長い辺は 2001px になることがあるので、2000 以下を確かめるテストは書かない。
 - 止めるときは、起動したもの全部を止める（`scripts/outside.mjs` と同じ：Linux は自分のグループ、Windows は `taskkill /T /F`）。AppImage は子を残すため。
@@ -213,7 +214,7 @@ export function putPicture(root: string, picture: string, png: Uint8Array): Prom
 - `fixed` は、smoke 用の版（`--debug`）だけが環境変数 `KONAI_NOTE_DRAW`（JSON の `Program`）から渡す。配る版に残らないことは、`check-package` の「nothing for tests in it」が見る。
 
 - [ ] **Step 1: 失敗するテストを書く**（偽物は `node scripts/smoke/fakeDraw.cjs`。振る舞いは環境変数 `FAKE_DRAW` で選ぶ）
-  - `find`：答えれば `ready`。0.9.3 の真似で `old`。何も言わずに終了コード 1 のプログラムは飛ばして、次の候補が選ばれる。返事が無ければ `noAnswer` で、プロセスが残らない。どこにも無ければ `none`。`old` のあとで新しいものに入れ替えると、次の `find` は `ready`。覚えたプログラムのあるフォルダを、あとから開くと、使わない。`old` のあとに `ready` の候補があれば、`ready` が選ばれる。stderr が空で終了コード 1 の `konai-draw-0.9.5-windows-x64-portable.exe` は `old`。`konai-draw-0.9.5-windows-x64-setup.exe` は、起動されない。返事が無かったものを、次の `find` で聞き直さない。
+  - `find`：答えれば `ready`。0.9.3 の真似で `old`。何も言わずに終了コード 1 のプログラムは飛ばして、次の候補が選ばれる。返事が無ければ `noAnswer` で、プロセスが残らない。どこにも無ければ `none`。`old` のあとで新しいものに入れ替えると、次の `find` は `ready`。覚えたプログラムのあるフォルダを、あとから開くと、使わない。`old` のあとに `ready` の候補があれば、`ready` が選ばれる。stderr が空で終了コード 1 の `konai-draw-0.9.5-windows-x64-portable.exe` は `old`。`konai-draw-0.9.5-windows-x64-setup.exe` は、起動されない。返事が無かったものを、次の `find` や、`isAnew` の無い `render` では聞き直さない。`isAnew` のある `render` では聞き直し、同時に頼まれても 1 回。
   - `render`：PNG の中身が返る。落ちたら `failed`。止まったら `renderMs` のあと `failed`、`signal` でも止まる。どの場合も、孫のプロセスと一時フォルダが残らない。空白と日本語のあるパスで動く。
   - `open`：図の絶対パスが 1 つの引数として届く。呼んだ側がすぐ戻る。`old` なら起動しない。環境に `APPDIR` の項目が残らない。
   - `drawingFile`：`asset/konai/x.konai` は通る。`../x.konai`、`docs/x.konai`、`asset/konai/x.md`、`.konai` の名前で `.sh` を指す symlink、プロジェクトの外を指す symlink は reject。
@@ -259,6 +260,8 @@ export interface DrawingPictures {
 - 変わってから 500 ms 静かになったら見る。描くのは 1 つずつ。**書く直前に、図のハッシュと、PNG の中身の両方をもう 1 度見る。** どちらかが、描き始めたときと違っていたら、できた絵を捨て、`mustMake` からやり直す（描いている間に `git pull` の PNG が届いても、上書きしない）。
 - 自分が書いた PNG には、描いた図のハッシュを印として入れる。**記録のファイルは持たない。** note を 2 つ開いていても、別の PC でも、同じ答えになる。
 - 空の図、図でないものは描かせない。PNG があっても、消さず、書き換えない。
+- **試し直し**：描けなかった図は、1 分後に、知らせが無くても、もう一度描く。また失敗するたびに待つ時間を倍にし、長くて 1 時間。中身が変われば、すぐ描く。順番は、頼まれたものが先、失敗したものは最後。タイマーは 1 つで、いちばん早い期限に合わせる。知らせが来ている間と描いている間は止め、`stop()` のあとや、失敗した図が無いときは残さない。konai-draw が無かったとき（`none`）は、待つ時間を全部の図で 1 つにし、1 枚だけで試す。期限の前に試しても、次の期限は変わらない。
+- 期限の来た試し直しと `redraw` は、`render` に `isAnew` を渡す。待っている間に来た答えは、その図にも使う。
 - `live` は、図のハッシュが前に見たものから変わり、**かつ、PNG の中身は前に見たときのまま**のときだけ。両方が変わっていたら（ブランチの切り替え、`git pull`）、印の無い PNG には触らない。前に見たものが無ければ `false`。`lookAtAll` でも同じ。
 
 - [ ] **Step 1: 失敗するテストを書く**（`render` は手で返せる偽物。時計は渡せるようにし、本物の時間に頼らない）

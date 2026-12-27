@@ -74,6 +74,9 @@ interface Pair {
   writable: boolean;
 }
 
+/** Someone who waits for a picture, and since when. */
+interface Asker { answer(how: Redrawn): void; at: number }
+
 /** When the next try is, and how long that was waited for. */
 interface Again { wait: number; until: number }
 
@@ -124,12 +127,17 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
   /** Someone was told of a failure, here or as the answer to redraw, and not yet that it is over. */
   let isFailureTold = false;
 
-  /** Those whose picture is to be made, each with who has asked for it: no one when it is by itself. */
-  const waiting = new Map<string, ((how: Redrawn) => void)[]>();
+  /** Those whose picture is to be made, each with who has asked for it, and when: no one when it is by itself. */
+  const waiting = new Map<string, Asker[]>();
   /** The one that is being made, and of what. */
   let current: string | null = null;
   let making: Pair | null = null;
   let atWork: Promise<void> | null = null;
+  /**
+   * When the last render was over that might ask a konai-draw again that gave no answer. It takes 30 s to get none: who was
+   * waiting by then takes that answer.
+   */
+  let anewAt = -Infinity;
 
   /** Since when something has changed that was not looked at in quiet yet, and more may come; null: there is nothing. */
   let stirred: number | null = null;
@@ -207,8 +215,16 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
     return 'same';
   }
 
+  /** Whether a konai-draw that gave no answer is asked again: for a person, and when it is time to try again; not for a save. */
+  function isAnew(one: Known, pair: Pair, askers: Asker[]): boolean {
+    const { failed } = one;
+    const isDue = failed?.again && failed.of === sameAs(pair) && now() >= failed.again.until;
+    return [...askers.map(({ at }) => at), ...(isDue ? [failed.again!.until] : [])].some((since) => since >= anewAt);
+  }
+
   /** null: the drawing is gone. */
-  async function make(drawing: string, isAsked: boolean): Promise<Redrawn | null> {
+  async function make(drawing: string, askers: Asker[]): Promise<Redrawn | null> {
+    const isAsked = askers.length > 0;
     for (;;) {
       // Before each read, too: that may wait for a file that is held.
       if (over.signal.aborted) return 'failed';
@@ -230,7 +246,9 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
       if (!pair.writable) return 'failed';
       if (!isAsked && !isOld(one, pair)) return leave();
 
-      const png = await render(pair.file, over.signal);
+      const mayAsk = isAnew(one, pair, askers);
+      const png = await render(pair.file, over.signal, mayAsk);
+      if (mayAsk) anewAt = now();
       if (over.signal.aborted) return 'failed';
       if (png === 'none') return png;
       const isStill = async (): Promise<boolean> => !over.signal.aborted && isDeepStrictEqual(await readPair(drawing), pair) && !over.signal.aborted;
@@ -273,13 +291,13 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
       waiting.delete(drawing);
       making = null;
       tell();
-      const how = await make(drawing, askers.length > 0).catch((cause: unknown) => {
+      const how = await make(drawing, askers).catch((cause: unknown) => {
         console.error(cause);
         return 'failed' as const;
       });
       if (!over.signal.aborted) noteFailure(drawing, how, askers.length > 0);
       if (how === 'none') leaveAbsent();
-      for (const answer of askers) answer(how ?? 'failed');
+      for (const { answer } of askers) answer(how ?? 'failed');
     }
     atWork = null;
     tell();
@@ -422,8 +440,8 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
       // A new one; or none, or another name for one: only the names on the disk are taken.
       if (!known.has(drawing)) await lookSoon();
       if (over.signal.aborted || !known.has(drawing)) return 'failed';
-      return new Promise((resolve) => {
-        waiting.set(drawing, [...waiting.get(drawing) ?? [], resolve]);
+      return new Promise((answer) => {
+        waiting.set(drawing, [...waiting.get(drawing) ?? [], { answer, at: now() }]);
         work();
       });
     },
@@ -431,7 +449,7 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
       over.abort();
       cancel();
       cancelAgain();
-      for (const answer of [...waiting.values()].flat()) answer('failed');
+      for (const { answer } of [...waiting.values()].flat()) answer('failed');
       waiting.clear();
       await atWork;
     },
