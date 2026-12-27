@@ -103,9 +103,12 @@ require('../../out/main.cjs');
 const root = path.join(__dirname, '..', '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
+/** The name of the last check. */
+let checked = 'the start';
 const check = (name, ok, reason) => {
   console.log(ok ? `ok ${name}` : `FAIL ${name} — ${reason}`);
   if (!ok) failures++;
+  checked = name;
 };
 
 // Where to type in each file: in an ordinary paragraph, and in what the file is about. The block typed in is the
@@ -228,21 +231,37 @@ async function roundtrip(debug) {
   }
 }
 
-/** Waits until what `get` gives passes `test` (5 s at most, by default), and gives the last one. */
+/**
+ * Waits until what `get` gives passes `test` (5 s at most, by default), and gives the last one. When `get` throws,
+ * something it reads is not there yet (a file is being put in its place); the last time, it is thrown. A mistake in the
+ * check itself is thrown at once. This is for what throws in this process only: what throws in the page is an error in
+ * its console as well, and fails the run in any case. So what runs there must not throw for what is not there yet.
+ */
 async function until(get, test, tries = 50) {
-  let value = await get();
-  for (let i = 0; i < tries && !test(value); i++) {
+  for (let i = 0; ; i++) {
+    try {
+      const value = await get();
+      if (i >= tries || test(value)) return value;
+    } catch (err) {
+      if (i >= tries || err instanceof ReferenceError || err instanceof SyntaxError) throw err;
+    }
     await sleep(100);
-    value = await get();
   }
-  return value;
 }
 
-/** `expected` against what `get` gives, once it is so or the time is up. */
+/** `expected` against what `get` gives, once it is so or the time is up. What `get` threw before is said when it fails. */
 async function expectSoon(name, get, expected, tries) {
   const want = JSON.stringify(expected);
-  const got = await until(async () => JSON.stringify(await get()), (v) => v === want, tries);
-  check(name, got === want, `expected ${want}, got ${got}`);
+  let thrown = '';
+  const got = await until(async () => {
+    try {
+      return JSON.stringify(await get());
+    } catch (err) {
+      thrown = ` (thrown while waiting: ${err})`;
+      throw err;
+    }
+  }, (v) => v === want, tries);
+  check(name, got === want, `expected ${want}, got ${got}${thrown}`);
 }
 
 function press(wc, keyCode, modifiers = []) {
@@ -265,6 +284,91 @@ async function click(wc, selector, button = 'left', hold = 0) {
   wc.sendInputEvent({ type: 'mouseDown', x, y, button, clickCount: 1 });
   await sleep(hold);
   wc.sendInputEvent({ type: 'mouseUp', x, y, button, clickCount: 1 });
+}
+
+/**
+ * CodeMirror says this when it needs more than 6 rounds to find out what is on the screen, as after a far jump in a long
+ * text: it guesses the heights of the lines it has not drawn, and scrolls when it knows better. Then it stops, and has
+ * nothing scheduled: another round comes at the next frame only when it scrolled in this one, and otherwise not before
+ * something else happens. So this is let go only when the editors on the page are seen to come to rest after it.
+ */
+const LOOP = 'Measure loop restarted more than 5 times';
+/**
+ * Notes in the page what comes of each LOOP. `at rest`: from one frame to the next, twice, nothing was scrolled, no other
+ * LOOP came, all that is on the screen was drawn, and the cursor was in its line. `gone`: the editors were closed before,
+ * and had said it only once since they were last at rest. Anything else is what was wrong after 120 frames (not after a
+ * time: the page may stand still for long). CodeMirror does not say which editor it was, so all that are there are watched.
+ * One that says it slower, every third frame or less often, does come to rest between: the count in the log shows that.
+ * A cursor whose line is off the screen is not looked at: that it can be gone to is what sourceAtRest checks.
+ */
+const WATCH_LOOPS = `(() => {
+  const ends = window.__loops = [];
+  /** How often each editor may have said it since it was last at rest. */
+  const said = new WeakMap();
+  const scrollers = (editor) => [editor.querySelector('.cm-scroller'), editor.closest('.note-scroll')].filter(Boolean);
+  const place = (editor) => scrollers(editor).map((e) => e.scrollTop + '/' + e.scrollHeight).join();
+  const wrong = (editor) => {
+    // The scroller of a code block in the preview is as tall as the block: what is seen of it ends with the note's.
+    const boxes = scrollers(editor).map((e) => e.getBoundingClientRect());
+    const [top, bottom] = [Math.max(0, ...boxes.map((r) => r.top)), Math.min(innerHeight, ...boxes.map((r) => r.bottom))];
+    const seen = (r) => r.height > 0 && Math.min(r.bottom, bottom) > Math.max(r.top, top);
+    if ([...editor.querySelectorAll('.cm-gap')].some((e) => seen(e.getBoundingClientRect()))) return 'not drawn';
+    const content = editor.querySelector('.cm-content');
+    const cursor = editor.querySelector('.cm-cursor-primary')?.getBoundingClientRect();
+    if (document.activeElement !== content || !cursor || !getSelection().isCollapsed) return null;
+    const at = getSelection().anchorNode;
+    const line = (at instanceof Element ? at : at?.parentElement)?.closest('.cm-line')?.getBoundingClientRect();
+    if (!line || !seen(line)) return null;
+    const middle = (cursor.top + cursor.bottom) / 2;
+    return middle > line.top && middle < line.bottom ? null : 'the cursor is not in its line';
+  };
+  const { warn } = console;
+  console.warn = (...args) => {
+    warn(...args);
+    if (args[0] !== '${LOOP}') return;
+    const editors = [...document.querySelectorAll('.cm-editor')];
+    for (const e of editors) said.set(e, (said.get(e) ?? 0) + 1);
+    const mine = ends.push('waiting') - 1;
+    let [frames, still, places, loops] = [0, 0, null, ends.length];
+    const look = () => {
+      const left = editors.filter((e) => e.isConnected);
+      const now = left.map(place).join(' ');
+      const why = left.map(wrong).find(Boolean) ?? (now === places && loops === ends.length ? null : 'never still');
+      [places, loops] = [now, ends.length];
+      still = why ? 0 : still + 1;
+      if (editors.some((e) => !e.isConnected && said.get(e) > 1)) ends[mine] = 'closed before it was at rest';
+      else if (left.length === 0) ends[mine] = 'gone';
+      else if (still === 2) {
+        ends[mine] = 'at rest';
+        for (const e of left) said.set(e, 0);
+      } else if (++frames === 120) ends[mine] = why ?? 'never still';
+      else requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  };
+})()`;
+
+/**
+ * Checks that the source has come to rest: all that is on the screen is drawn, the cursor stands in the line it is in,
+ * and `key`, one that goes to a line with another text, takes it there.
+ */
+async function sourceAtRest(js, wc, name, key) {
+  // Any of them may not be drawn yet.
+  const look = () => js(`(() => {
+    const at = getSelection().anchorNode;
+    const line = (at instanceof Element ? at : at?.parentElement)?.closest('.source .cm-line');
+    const [box, r, cursor] = [document.querySelector('.source .cm-scroller'), line, document.querySelector('.source .cm-cursor-primary')].map((e) => e?.getBoundingClientRect());
+    if (!box || !r || !cursor) return { line: null, cursor: false, drawn: false };
+    const seen = (r) => r.height > 0 && r.bottom > box.top && r.top < box.bottom;
+    const middle = (cursor.top + cursor.bottom) / 2;
+    return { line: line.textContent, cursor: seen(cursor) && middle > r.top && middle < r.bottom, drawn: ![...document.querySelectorAll('.source .cm-gap')].some((e) => seen(e.getBoundingClientRect())) };
+  })()`);
+  await js(`document.querySelector('.source .cm-content').focus({ preventScroll: true })`);
+  const before = await until(look, ({ cursor, drawn }) => cursor && drawn);
+  press(wc, key);
+  const after = await until(look, ({ line, cursor, drawn }) => cursor && drawn && line !== before.line);
+  const ok = [before, after].every(({ line, cursor, drawn }) => line !== null && cursor && drawn) && before.line !== after.line;
+  check(name, ok, JSON.stringify([before, after]));
 }
 
 /** Presses an item of the menu bar. */
@@ -1287,7 +1391,7 @@ async function outside(debug, js, wc, logged) {
   await sleep(200);
   await js(`document.querySelector('.note-scroll').scrollTop = 900; 0`);
   put('long.md', long.replace('80 行目', '80 行目（外）'));
-  await expectSoon('outside:reload:place', async () => [(await text()).includes('（外）'), await js(`document.querySelector('.note-scroll').scrollTop`)], [true, 900]);
+  await expectSoon('outside:reload:place', async () => [(await text()).includes('（外）'), await js(`document.querySelector('.note-scroll')?.scrollTop`)], [true, 900]);
   await wc.insertText('印');
   await expectSoon('outside:reload:cursor', () => disk('long.md'), long.replace('80 行目', '80 行目（外）').replace('2 行目', '2 行目印'));
   put('long.md', '短い\n');
@@ -1437,7 +1541,7 @@ async function view(debug, js, wc, logged) {
   // With the keyboard, from far down in the note: the top of the source, where it can be typed at once.
   await js(`document.querySelector('.note-scroll').scrollTop = 1e6; document.querySelector('${LINE} button').focus()`);
   await keys('Enter');
-  await expectSoon('view:front-matter:source', async () => [await viewNow(), await line(), await js(`document.querySelector('.source .cm-scroller').scrollTop < 50 && document.activeElement === document.querySelector('.source .cm-content')`)], ['source', null, true]);
+  await expectSoon('view:front-matter:source', async () => [await viewNow(), await line(), await js(`document.querySelector('.source .cm-scroller')?.scrollTop < 50 && document.activeElement === document.querySelector('.source .cm-content')`)], ['source', null, true]);
   await js(`document.execCommand('insertText', false, 'x: 1')`);
   await expectSoon('view:front-matter:cursor', () => disk('front.md').startsWith('x: 1---\n'), true);
   press(wc, 'Z', ['control']);
@@ -1485,7 +1589,7 @@ async function view(debug, js, wc, logged) {
   await until(right, Boolean);
   await type('T');
   await expectSoon('view:split:follows', async () => (await right()).includes('SPT'), true);
-  await expectSoon('view:split:right-readonly', () => js(`document.querySelector('${RIGHT}').getAttribute('contenteditable')`), 'false');
+  await expectSoon('view:split:right-readonly', () => js(`document.querySelector('${RIGHT}')?.getAttribute('contenteditable')`), 'false');
   await expectSoon('view:split:saved', async () => [disk('README.md').includes('SPT'), await dirty()], [true, false]);
   await shot(wc, 'view-split');
   await composition('compositionstart');
@@ -1577,20 +1681,21 @@ async function view(debug, js, wc, logged) {
   await debug('open', 'long.md');
   await expectSoon('view:kept-for-the-next', viewNow, 'split');
   await until(right, Boolean);
-  const ratio = (selector) => js(`(() => { const e = document.querySelector('${selector}'); return e.scrollTop / (e.scrollHeight - e.clientHeight); })()`);
+  const ratio = (selector) => js(`(() => { const e = document.querySelector('${selector}'); return e && e.scrollTop / (e.scrollHeight - e.clientHeight); })()`);
   const LEFT = '.source .cm-scroller';
   await js(`(() => { const e = document.querySelector('${LEFT}'); e.scrollTop = (e.scrollHeight - e.clientHeight) / 2; })()`);
   // The left one finds out how tall its lines are as it goes: its place is a little off the middle.
   await expectSoon('view:split:scroll', async () => { const [l, r] = [await ratio(LEFT), await ratio('.note-scroll')]; return [Math.abs(l - 0.5) < 0.1, Math.abs(l - r) < 0.02]; }, [true, true]);
   // It moves the right by itself while it finds that out; when it is still, so is the right.
-  const place = () => js(`document.querySelector('${LEFT}').scrollTop`);
-  const left = await place();
+  const place = () => js(`document.querySelector('${LEFT}')?.scrollTop`);
+  let before = null;
+  const left = await until(place, (now) => { const still = now === before; before = now; return still; });
   await until(async () => {
     await js(`document.querySelector('.note-scroll').scrollTop = 0; 0`);
     await sleep(300);
     return ratio('.note-scroll');
   }, (r) => r === 0, 10);
-  check('view:split:scroll:one-way', await place() === left && await ratio('.note-scroll') === 0, `${left}, ${await place()}, ${await ratio('.note-scroll')}`);
+  check('view:split:scroll:one-way', typeof left === 'number' && await place() === left && await ratio('.note-scroll') === 0, `${left}, ${await place()}, ${await ratio('.note-scroll')}`);
 
   // --- In another view, the same place is on the screen, and what is typed goes in there ---
   await debug('setView', 'source');
@@ -1609,7 +1714,7 @@ async function view(debug, js, wc, logged) {
   // --- What stands round the text, and single returns, are kept ---
   await debug('setView', 'source');
   await debug('open', 'windows.md');
-  await expectSoon('view:source:front-matter', () => js(`document.querySelector('.source .cm-line').textContent`), '---');
+  await expectSoon('view:source:front-matter', () => js(`document.querySelector('.source .cm-line')?.textContent`), '---');
   await type('X');
   await expectSoon('view:source:bom-crlf', async () => [disk('windows.md'), await text() === disk('windows.md')], ['\uFEFF---\r\ntitle: a\r\n---\r\n# 見出し\r\n\r\n本文\r\nX', true]);
   await js(`(() => { const data = new DataTransfer(); data.setData('text/plain', 'a\\r\\nb'); document.querySelector('.source .cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`);
@@ -1625,10 +1730,10 @@ async function view(debug, js, wc, logged) {
   await keys('control+Home', 'Down', 'Down', 'End');
   await js(`document.querySelector('.source .cm-scroller').scrollTop = 900; 0`);
   // Until the lines there are drawn.
-  await until(() => js(`(() => { const r = document.querySelector('.source .cm-scroller').getBoundingClientRect(); return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.cm-line'); })()`), Boolean);
+  await until(() => js(`(() => { const r = document.querySelector('.source .cm-scroller')?.getBoundingClientRect(); return !!r && !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.cm-line'); })()`), Boolean);
   put('long.md', long.replace('80 行目', '80 行目（外）'));
   tell('long.md');
-  await expectSoon('view:source:reload', async () => [(await text()).includes('（外）'), await dirty(), await bar(), await js(`document.querySelector('.source .cm-scroller').scrollTop`)], [true, false, null, 900]);
+  await expectSoon('view:source:reload', async () => [(await text()).includes('（外）'), await dirty(), await bar(), await js(`document.querySelector('.source .cm-scroller')?.scrollTop`)], [true, false, null, 900]);
   await wc.insertText('印');
   await expectSoon('view:source:reload:cursor', () => disk('long.md'), long.replace('80 行目', '80 行目（外）').replace('2 行目', '2 行目印'));
   await type('私');
@@ -1706,9 +1811,10 @@ async function view(debug, js, wc, logged) {
   /** Whether the match that is shown as the current one is on the screen. */
   const currentSeen = () => js(`(() => {
     const [range] = CSS.highlights.get('find-current') ?? [];
-    if (!range) return null;
+    const line = range?.startContainer.parentElement?.closest('.cm-line');
+    if (!line) return null;
     const [r, box] = [range.getBoundingClientRect(), document.querySelector('.note-scroll').getBoundingClientRect()];
-    return [range.toString().toLowerCase(), range.startContainer.parentElement.closest('.cm-line').textContent, r.height > 0 && r.top >= box.top && r.bottom <= box.bottom];
+    return [range.toString().toLowerCase(), line.textContent, r.height > 0 && r.top >= box.top && r.bottom <= box.bottom];
   })()`);
   await expectSoon('view:find:far', currentSeen, ['api', 'api(300);', true]);
   await js(`document.querySelector('.find-bar input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }))`);
@@ -1739,7 +1845,7 @@ async function view(debug, js, wc, logged) {
   // Under a question about the note, not over it.
   await type('。');
   put('same/ai-doc.md', '# 外\n');
-  await expectSoon('view:find:bar', async () => [await bar(), await js(`document.querySelector('.find-bar').getBoundingClientRect().top >= document.querySelector('.bar')?.getBoundingClientRect().bottom`)], ['changed', true]);
+  await expectSoon('view:find:bar', async () => [await bar(), await js(`document.querySelector('.find-bar')?.getBoundingClientRect().top >= document.querySelector('.bar')?.getBoundingClientRect().bottom`)], ['changed', true]);
   await debug('barAction', 'keep');
   await expectSoon('view:find:bar:kept', bar, null);
   // --- And in the source ---
@@ -1766,6 +1872,7 @@ async function view(debug, js, wc, logged) {
   await expectSoon('view:large:split', async () => [await viewNow(), await message()], ['source', NO_SPLIT]);
   await type('大');
   await expectSoon('view:large:saved', async () => [disk('large.md').endsWith('\n大'), await dirty()], [true, false]);
+  await sourceAtRest(js, wc, 'view:large:at-rest', 'Up');
   // Ctrl+/ goes past the view it cannot have, and says that it is at work.
   await js(`(() => {
     window.said = [];
@@ -1788,6 +1895,7 @@ async function view(debug, js, wc, logged) {
   await js(`saying.disconnect()`);
   await keys('control+/');
   await expectSoon('view:large:key:back', viewNow, 'source');
+  await sourceAtRest(js, wc, 'view:large:key:back:at-rest', 'Down');
   await debug('open', 'README.md');
   await debug('setView', 'preview');
   await debug('open', 'huge.md');
@@ -1796,12 +1904,14 @@ async function view(debug, js, wc, logged) {
   await expectSoon('view:huge:key', message, '1 MB を超えるノートは、ソース表示だけで開けます');
   await debug('setView', 'split');
   check('view:huge:stays', await viewNow() === 'source', await viewNow());
+  await sourceAtRest(js, wc, 'view:huge:at-rest', 'Down');
   await debug('open', 'README.md');
   await expectSoon('view:large:over', async () => [await viewNow(), await notice()], ['preview', '']);
   // A small note that has become very large outside is not made into a preview.
   put('README.md', disk('huge.md'));
   tell('README.md');
   await expectSoon('view:grown-outside', async () => [await viewNow(), await text() === disk('huge.md'), await pressed(), await notice()], ['source', true, buttons(S, P, B), '大きいノートなので、ソース表示で開きました']);
+  await sourceAtRest(js, wc, 'view:grown-outside:at-rest', 'Down');
 }
 
 /** Drops files of the disk on the note, where the cursor is. Real ones, with their paths: the page cannot make them. */
@@ -1821,13 +1931,14 @@ const pastePicture = (js, name) => js(`__konaiNoteDebug.paste(Uint8Array.from(${
 function typingTools(js, wc) {
   /** Selects text in a block of the preview; at its end when from is not given. */
   const select = async (selector, from, to = from) => {
-    const range = `const text = document.createTreeWalker(document.querySelector('.content .ProseMirror ${selector}'), NodeFilter.SHOW_TEXT).nextNode(); const [from, to] = [${from ?? 'text.length'}, ${to ?? 'text.length'}]; const chosen = getSelection();`;
+    const range = `const block = document.querySelector('.content .ProseMirror ${selector}'); const text = block && document.createTreeWalker(block, NodeFilter.SHOW_TEXT).nextNode(); if (!text) return false; const [from, to] = [${from ?? 'text.length'}, ${to ?? 'text.length'}]; const chosen = getSelection();`;
     // A note that has just been opened may still put its own cursor back.
-    await until(async () => {
+    const selected = await until(async () => {
       await js(`(() => { ${range} document.querySelector('.content .ProseMirror').focus(); chosen.setBaseAndExtent(text, from, text, to); })()`);
       await sleep(200);
       return js(`(() => { ${range} return chosen.anchorNode === text && chosen.anchorOffset === from && chosen.focusOffset === to; })()`);
     }, Boolean, 10);
+    if (selected !== true) throw new Error(`nothing could be selected in ${selector}`);
   };
   const typeKeys = async (keys) => { for (const keyCode of keys) { for (const kind of ['keyDown', 'char', 'keyUp']) wc.sendInputEvent({ type: kind, keyCode }); await sleep(30); } };
   const paragraphs = () => js(`[...document.querySelectorAll('.content .ProseMirror > p')].map((p) => p.textContent)`);
@@ -1842,7 +1953,7 @@ async function images(debug, js, wc, logged) {
   const added = () => inAsset().filter((name) => !START.includes(name));
   /** For each picture on the page: its width, and what it is. */
   const IMG = '.content .ProseMirror img:not(.ProseMirror-separator)';
-  const shown = () => js(`[...document.querySelectorAll('${IMG}')].map((img) => [img.complete && img.naturalWidth, img.getAttribute('src').startsWith('data:') ? [...new DOMParser().parseFromString(decodeURIComponent(img.src.replace(/^[^,]*,|#.*$/g, '')), 'image/svg+xml').querySelectorAll('text')].map((e) => e.textContent).join('|') : img.src.split(':')[0]])`);
+  const shown = () => js(`[...document.querySelectorAll('${IMG}')].map((img) => [img.complete && img.naturalWidth, img.getAttribute('src')?.startsWith('data:') ? [...new DOMParser().parseFromString(decodeURIComponent(img.src.replace(/^[^,]*,|#.*$/g, '')), 'image/svg+xml').querySelectorAll('text')].map((e) => e.textContent).join('|') : img.src.split(':')[0]])`);
   const PICTURE = [1, 'konai-asset'];
   const outside = (host = 'example.com') => [360, `外部の画像（押すと読み込む）|${host}`];
   const LOST = [360, '画像が見つかりません|'];
@@ -2185,7 +2296,7 @@ async function emptyParagraphs(debug, js, wc) {
   const undo = async () => { menuItem(wc, '編集', '元に戻す'); await sleep(150); };
   const redo = async () => { menuItem(wc, '編集', 'やり直す'); await sleep(150); };
   /** The kind of the block of the note the cursor is in, and the text of that. */
-  const cursorIn = () => js(`(() => { const at = getSelection().anchorNode; const block = [...document.querySelector('.content .ProseMirror').children].find((e) => e.contains(at)); return block ? [block.tagName, block.textContent] : null; })()`);
+  const cursorIn = () => js(`(() => { const at = getSelection().anchorNode; const block = [...document.querySelector('.content .ProseMirror')?.children ?? []].find((e) => e.contains(at)); return block ? [block.tagName, block.textContent] : null; })()`);
   /** Longer than a save takes, and than what is typed before and after is undone together. */
   const PAUSE = 1000;
   /** Opens a new note with this in it. */
@@ -2320,7 +2431,8 @@ async function imagesBlocked(debug, js) {
 }
 
 const settingsFile = path.join(profile, 'settings.json');
-const kept = () => { try { return JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch { return null; } };
+/** What is in it; nothing when it cannot be read. The app writes it a moment after a change: wait for what is wanted. */
+const kept = () => { try { return JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch { return {}; } };
 /** Everything the page says: its texts, and what the names, hints and placeholders of its parts are. */
 const SAID = `(() => {
   const said = [];
@@ -2364,8 +2476,8 @@ const slashItems = (js) => js(`[...document.querySelectorAll('.milkdown-slash-me
 async function settingsChanged(debug, js, wc, logged) {
   const { dir, disk, put, stamp, type, text, dirty, status, message, startComposition, endComposition } = noteTools('settings', debug, js);
   const { select, typeKeys } = typingTools(js, wc);
-  const project = kept();
-  check('settings:first', project?.lang === 'ja' && project.theme === 'system' && project.fontSize === 15 && project.sidebar && project.view === 'preview' && project.lastRoot === dir, JSON.stringify(project));
+  await expectSoon('settings:first', () => { const { lang, theme, fontSize, sidebar, view, lastRoot } = kept(); return { lang, theme, fontSize, sidebar, view, lastRoot }; },
+    { lang: 'ja', theme: 'system', fontSize: 15, sidebar: true, view: 'preview', lastRoot: dir });
   await expectSoon('settings:first:bar', () => js(BAR), ['−', '100%', '+', 'OS に合わせる', '日本語', 'EN']);
 
   // --- Language: nothing is lost by it, and nothing is written that no one has changed ---
@@ -2388,7 +2500,8 @@ async function settingsChanged(debug, js, wc, logged) {
   const toEnglish = async () => { await click(wc, OTHER_LANGUAGE); await expectSoon('settings:language:english', () => js(`document.documentElement.lang`), 'en'); };
   check('settings:english:menu-bar', !menuLabels().some((label) => JAPANESE.test(label)), String(menuLabels()));
   await back();
-  check('settings:japanese:menu-bar', menuLabels().includes('ファイル') && menuLabels().includes('文字を大きく'), String(menuLabels()));
+  // The page has the language first; the menu bar gets it from the main process.
+  await expectSoon('settings:japanese:menu-bar', () => ['ファイル', '文字を大きく'].filter((label) => menuLabels().includes(label)), ['ファイル', '文字を大きく']);
   await debug('open', 'README.md');
   await select('p', 4);
   press(wc, 'F', ['control']);
@@ -2401,7 +2514,7 @@ async function settingsChanged(debug, js, wc, logged) {
   await expectSoon('settings:english:find:stays', finding, ['word', '1 / 1', true, true]);
   // Out of the bar, the cursor is where it was.
   press(wc, 'Escape');
-  await expectSoon('settings:english:find:cursor', () => js(`(() => { const { anchorNode: at, anchorOffset } = getSelection(); return [at.parentElement.closest('p')?.textContent.slice(0, 10), anchorOffset, !!document.activeElement.closest('.content .ProseMirror')]; })()`), ['Some words', 4, true]);
+  await expectSoon('settings:english:find:cursor', () => js(`(() => { const { anchorNode: at, anchorOffset } = getSelection(); return [at?.parentElement?.closest('p')?.textContent.slice(0, 10), anchorOffset, !!document.activeElement.closest('.content .ProseMirror')]; })()`), ['Some words', 4, true]);
   await expectSoon('settings:english:pictures', () => js(`[...document.querySelectorAll('.content .ProseMirror img')].filter((img) => img.src.startsWith('data:')).map((img) => decodeURIComponent(img.src)).map((s) => [s.includes('press to load'), s.includes('not found')])`), [[true, false], [false, true]]);
   await click(wc, '.tree [data-path="README.md"]', 'right');
   await expectSoon('settings:english:list-menu', () => js(`[...document.querySelectorAll('.context-menu .label')].map((e) => e.textContent)`), ['New note', 'New folder', 'Rename', 'Delete', 'Open with the default app', 'Show in folder']);
@@ -2545,10 +2658,11 @@ async function settingsChanged(debug, js, wc, logged) {
   }
 
   // --- Size: the note and the source, not the frame ---
-  const sizes = () => js(`['.content .ProseMirror p', '.row', '.status'].map((s) => parseFloat(getComputedStyle(document.querySelector(s)).fontSize))`);
+  const sizes = () => js(`['.content .ProseMirror p', '.row', '.status'].map((s) => document.querySelector(s)).map((e) => e && parseFloat(getComputedStyle(e).fontSize))`);
   const percent = () => js(`document.querySelector('.settings-bar .text-size').textContent`);
   const [, ROW, STATUS] = await sizes();
   await expectSoon('settings:size:first', sizes, [15, ROW, STATUS]);
+  check('settings:size:frame', ROW > 0 && STATUS > 0, `${ROW}, ${STATUS}`);
   await js(`document.querySelector('.content .ProseMirror').focus()`);
   press(wc, '=', ['control']);
   await expectSoon('settings:size:ctrl-=', async () => [await sizes(), await percent()], [[16, ROW, STATUS], '107%']);
@@ -2589,9 +2703,10 @@ async function settingsChanged(debug, js, wc, logged) {
 
   // --- The view and the list. A large note does not change what is wanted ---
   await debug('setView', 'split');
-  await expectSoon('settings:size:source', () => js(`parseFloat(getComputedStyle(document.querySelector('.source .cm-content')).fontSize)`), 16.8);
+  await expectSoon('settings:size:source', () => js(`(() => { const e = document.querySelector('.source .cm-content'); return e && parseFloat(getComputedStyle(e).fontSize); })()`), 16.8);
   await debug('open', 'large.md');
   await expectSoon('settings:view:large', async () => [(await debug('state')).view, kept().view], ['source', 'split']);
+  await sourceAtRest(js, wc, 'settings:view:large:at-rest', 'Down');
   await debug('open', 'README.md');
   await expectSoon('settings:view', async () => (await debug('state')).view, 'split');
   press(wc, 'L', ['control', 'shift']);
@@ -2669,7 +2784,7 @@ async function settingsStay(debug, js, wc) {
   await debug('setView', 'preview');
   const got = await lightness(js, '.content .milkdown');
   check('settings:again:note', got < 0.3, String(got));
-  await expectSoon('settings:again:size', () => js(`getComputedStyle(document.querySelector('.content .ProseMirror p')).fontSize`), '18px');
+  await expectSoon('settings:again:size', () => js(`(() => { const e = document.querySelector('.content .ProseMirror p'); return e && getComputedStyle(e).fontSize; })()`), '18px');
 }
 
 /** Started without Chromium's sandbox: that is said, for as long as the app runs. */
@@ -2682,9 +2797,9 @@ async function openUnprotected(debug, js, wc) {
   await click(wc, OTHER_LANGUAGE);
   await expectSoon('open:unprotected:english', () => js(UNPROTECTED), 'Running without protection (the sandbox). See “sandbox” in the README');
   // On the disk, too, one after the other: the next start reads it there.
-  await expectSoon('open:unprotected:english:kept', () => kept()?.lang, 'en');
+  await expectSoon('open:unprotected:english:kept', () => kept().lang, 'en');
   await click(wc, OTHER_LANGUAGE);
-  await expectSoon('open:unprotected:japanese', async () => [await js(`document.documentElement.lang`), kept()?.lang], ['ja', 'ja']);
+  await expectSoon('open:unprotected:japanese', async () => [await js(`document.documentElement.lang`), kept().lang], ['ja', 'ja']);
 }
 
 /** The portable app is given `.`: it cannot know what that is, does not open its own folder, and says so. */
@@ -2695,9 +2810,9 @@ async function openPortable(debug, js, wc) {
   await click(wc, OTHER_LANGUAGE);
   await expectSoon('open:portable:english', said, 'The portable app cannot tell where it was called from. Give the full path of the folder or file.');
   // On the disk, too, one after the other: the next start reads it there.
-  await expectSoon('open:portable:english:kept', () => kept()?.lang, 'en');
+  await expectSoon('open:portable:english:kept', () => kept().lang, 'en');
   await click(wc, OTHER_LANGUAGE);
-  await expectSoon('open:portable:japanese', async () => [await js(`document.documentElement.lang`), kept()?.lang], ['ja', 'ja']);
+  await expectSoon('open:portable:japanese', async () => [await js(`document.documentElement.lang`), kept().lang], ['ja', 'ja']);
 }
 
 /** What is named on the command line is not there: that is said, and not only an empty window shown. */
@@ -2758,7 +2873,7 @@ async function settingsBroken(debug, js, wc) {
   check('settings:broken:left', fs.readFileSync(settingsFile, 'utf8') === '{broken', fs.readFileSync(settingsFile, 'utf8'));
   // On the welcome, too.
   await click(wc, OTHER_LANGUAGE);
-  await expectSoon('settings:welcome:english', async () => [await button(), kept()?.lang], ['Open folder', 'en']);
+  await expectSoon('settings:welcome:english', async () => [await button(), kept().lang], ['Open folder', 'en']);
   await click(wc, OTHER_LANGUAGE);
   await expectSoon('settings:welcome:japanese', button, 'フォルダを開く');
   if (process.env.KONAI_NOTE_SHOTS) {
@@ -2832,7 +2947,7 @@ async function writing(debug, js, wc) {
   await key('Escape');
   await key('Backspace');
   wc.sendInputEvent({ type: 'mouseMove', ...rest });
-  await until(() => js(`document.querySelector('.content .ProseMirror').textContent`), (left) => left === '');
+  await until(() => js(`document.querySelector('.content .ProseMirror')?.textContent`), (left) => left === '');
   await typeKeys('/');
   const chosen = [];
   for (let i = 0; i < ITEMS.length; i++) {
@@ -2891,6 +3006,7 @@ async function writing(debug, js, wc) {
   await expectSoon('writing:table:last:tab:conversion', async () => (await cell())?.[2], 'yへ');
   await js(`window.addEventListener('keydown', (e) => { window.__inConversion = e.isComposing; }, { capture: true, once: true }); 0`);
   await key('Tab');
+  await until(() => js('window.__inConversion'), (there) => there !== undefined);
   check('writing:table:last:tab:composing', await js('window.__inConversion') === true && await rows() === 2 && (await cell())?.[2] === 'yへ', JSON.stringify([await js('window.__inConversion'), await rows(), await cell()]));
   await wc.debugger.sendCommand('Input.insertText', { text: 'へ' });
   await sleep(600);
@@ -2958,7 +3074,7 @@ async function writing(debug, js, wc) {
     await sleep(250);
     await keys();
     await sleep(1200);
-    check(`writing:line:${name}`, disk('line.md') === wanted, JSON.stringify(disk('line.md')));
+    await expectSoon(`writing:line:${name}`, () => disk('line.md'), wanted);
   };
   await splitLine('enter-at-start', async () => { await typeKeys('xy'); await key('Home'); await enter(); }, 'a\n\nxy\n\nb\\-c\n');
   await splitLine('enter-inside', async () => { await typeKeys('xy'); await key('Left'); await enter(); }, 'a\n\nx\n\ny\n\nb\\-c\n');
@@ -3214,7 +3330,12 @@ app.whenReady().then(async () => {
   // Chromium says this now and then when a note is opened: Crepe's handle beside a block (floating-ui) moves while the
   // text gets its size, and is told of that one frame later. Nothing is lost by it.
   const LATE = 'ResizeObserver loop completed with undelivered notifications.';
-  wc.on('console-message', (e) => { if (e.message !== LATE && (e.level === 'error' || e.level === 'warning')) problems.push(`${e.level}: ${e.message}`); });
+  /** For each LOOP, the check before it. */
+  const loops = [];
+  wc.on('console-message', (e) => {
+    if (e.message === LOOP) loops.push(checked);
+    else if (e.message !== LATE && (e.level === 'error' || e.level === 'warning')) problems.push(`${e.level}: ${e.message}`);
+  });
   const js = (code) => wc.executeJavaScript(code);
   /** Checks that the page logged this, and takes it from the problems. */
   const logged = async (name, pattern) => {
@@ -3227,7 +3348,15 @@ app.whenReady().then(async () => {
   // The page puts it there when it has shown what it was started with.
   const up = await until(() => js('!!window.__konaiNoteDebug').catch(() => false), Boolean, 300);
   check('the page starts', up, problems.join(' | '));
+  if (up) await js(WATCH_LOOPS);
   if (up) await run((name, ...args) => js(`window.__konaiNoteDebug.${name}(...${JSON.stringify(args)})`), js, wc, logged);
+  if (loops.length > 0) {
+    const ends = await until(() => js('window.__loops'), (all) => all.length >= loops.length && !all.includes('waiting'), 60).catch((err) => [String(err)]);
+    const counts = (all) => [...new Set(all)].map((one) => `${one} (${all.filter((other) => other === one).length})`).join(', ');
+    const said = `${LOOP}: ${loops.length} times, after ${counts(loops)}; then ${counts(ends)}`;
+    if (ends.length >= loops.length && ends.every((end) => end === 'at rest' || end === 'gone')) console.log(`ok let go: ${said}`);
+    else problems.push(`warning: ${said}`);
+  }
   check('the page has no errors or warnings', problems.length === 0, problems.join(' | '));
   // The runner fails a run without this line: it ended before all was checked.
   console.log(`done ${step} ${process.env.KONAI_NOTE_RUN}`);
