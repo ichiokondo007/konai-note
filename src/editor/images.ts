@@ -4,6 +4,7 @@ import type { Key } from '../core/i18n.ts';
 import { imageName, type NoteImage } from '../core/imageName.ts';
 import { ASSET } from '../core/mayWrite.ts';
 import { basename, fileKind, isExternal, relativeLink, resolveLink, uniqueName } from '../core/paths.ts';
+import { createQueue } from './queue.ts';
 import { assetUrl } from './viewers.ts';
 
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -27,12 +28,12 @@ async function assetNames(): Promise<Set<string>> {
   return new Set((await api.list(ASSET)).map((entry) => entry.name));
 }
 
-let saving: Promise<unknown> = Promise.resolve();
+const inTurn = createQueue();
 
 /** Puts a picture into asset/, under a name that is free there, and gives the link to it as seen from the note. */
 export function saveToAsset(noteFile: string, name: string, bytes: Uint8Array): Promise<string> {
   // One at a time: two of the same name must not both find it free.
-  const saved = saving.then(async () => {
+  return inTurn(async () => {
     const taken = await assetNames();
     for (;;) {
       const free = uniqueName(name, taken);
@@ -44,8 +45,6 @@ export function saveToAsset(noteFile: string, name: string, bytes: Uint8Array): 
       taken.add(free);
     }
   });
-  saving = saved.catch(() => undefined);
-  return saved;
 }
 
 /** The link to write for a pasted or dropped file. A picture that is in the project already is not copied. */
