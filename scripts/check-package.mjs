@@ -1,7 +1,7 @@
 // Checks the package that `npm run dist` made for this OS in dist/: what is in it, and that it opens what it is
 // given on the command line, a folder and a file, from where the command was typed. The app runs headless, with a
-// throwaway profile; what it shows is looked at from outside (outside.mjs). `npm run check-package -- <program>` starts
-// another build of it (the AppImage).
+// throwaway profile; what it shows is looked at from outside (outside.mjs). Then it writes in a note there (writing.mjs).
+// `npm run check-package -- <program>` starts another build of it (the AppImage).
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,7 @@ import { extractFile, listPackage, statFile } from '@electron/asar';
 import { FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
 import { hostsAsked } from './netLog.mjs';
 import { startOutside } from './outside.mjs';
+import { checkWriting } from './writing.mjs';
 
 const windows = process.platform === 'win32';
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
@@ -20,6 +21,8 @@ const program = process.argv[2] ? resolve(process.argv[2]) : join(unpacked, wind
 /** What people get. */
 const ARTIFACTS = windows ? [`konai-note Setup ${version}.exe`, `konai-note ${version}.exe`] : [`konai-note-${version}.AppImage`];
 const TIMEOUT_MS = 60000;
+/** It unpacks itself first. */
+const PORTABLE_MS = 180000;
 
 let failed = false;
 const check = (name, ok, reason) => {
@@ -84,13 +87,13 @@ function whoWasAsked(profile, netLog) {
   return existsSync(netLog) ? [...hostsAsked(netLog), ...(existsSync(dictionaries) ? readdirSync(dictionaries) : [])] : ['there is no log of the network'];
 }
 
-/** Starts the app in cwd as `konai-note <arg>`, and gives what it opened and showed, once `wanted` takes that. */
-async function start(name, cwd, arg, wanted) {
+/** Starts exe in cwd as `konai-note <arg>`, and gives what it opened and showed, once `wanted` takes that. */
+async function start(name, cwd, arg, wanted, exe = program, ms = TIMEOUT_MS) {
   const report = join(temp, `${name}.txt`);
   const profile = join(temp, `profile-${name}`);
   const netLog = join(temp, `${name}.json`);
-  const app = startOutside(program, [`--log-net-log=${netLog}`, arg], {
-    cwd, profile, ms: TIMEOUT_MS,
+  const app = startOutside(exe, [`--log-net-log=${netLog}`, arg], {
+    cwd, profile, ms,
     // OWD: as in a terminal that was itself started from an AppImage. The others did something in earlier versions.
     env: { ...process.env, OWD: temp, KONAI_NOTE_CHECK: '1', KONAI_NOTE_TIMING: '1', KONAI_NOTE_REPORT: report, KONAI_NOTE_CONFIRM: 'yes' },
   });
@@ -116,7 +119,10 @@ try {
     writeFileSync(join(project, file), text);
   }
   const root = realpathSync.native(project);
-  for (const [name, arg, file, content] of [['folder', '.', null, null], ['file', 'docs/x.md', 'docs/x.md', 'note']]) {
+  const typed = [['folder', '.', null, null], ['file', 'docs/x.md', 'docs/x.md', 'note']];
+  // Windows takes any case. The names are those on the disk all the same.
+  if (windows) typed.push(['capitals', 'DOCS\\X.MD', 'docs/x.md', 'note']);
+  for (const [name, arg, file, content] of typed) {
     const { shown, opened, status, why, reported, profiled, asked } = await start(name, project, arg, ({ tree, ...now }) => tree.includes('a.md') && now.content === content);
     console.log(`  ${JSON.stringify({ ...shown, opened })}`);
     check(`konai-note ${arg}: starts, shows the list, and ends`, shown !== null && status === 0, why);
@@ -126,6 +132,17 @@ try {
     check(`konai-note ${arg}: keeps to its own profile`, profiled, 'no settings in the profile it was given');
     // With the real network, and pictures and links to the web in the note: nothing is asked for by itself.
     check(`konai-note ${arg}: asks no one on the network for anything`, asked.length === 0, asked.join(', '));
+  }
+  const dir = join(temp, 'writing');
+  await checkWriting({ check, dir, start: (file) => startOutside(program, [file], { cwd: dir, profile: join(temp, 'profile-writing'), ms: TIMEOUT_MS }) });
+
+  // The portable app itself, which unpacks itself at each start, and does not know where the command was typed.
+  if (windows) {
+    const portable = join(dist, ARTIFACTS[1]);
+    const { shown, opened, status, why } = await start('portable', project, '.', ({ tree, content }) => tree.length === 0 && content === null, portable, PORTABLE_MS);
+    check('the portable app . : opens no folder, and says that it needs the whole path', shown !== null && status === 0 && opened.root === null && opened.fullPathNeeded === true, `${JSON.stringify(opened)} ${why}`);
+    const own = join(temp, 'writing-portable');
+    await checkWriting({ check: (name, ...rest) => check(`the portable app, ${name}`, ...rest), dir: own, start: (file) => startOutside(portable, [join(own, file)], { cwd: temp, profile: join(temp, 'profile-portable'), ms: PORTABLE_MS }) });
   }
 } finally {
   // The app may still be letting go of its files.
