@@ -366,7 +366,9 @@ function chosen(named = '') {
   const names = named.replace(/^-/, '').split(',');
   const unknown = names.filter((name) => !all.includes(name));
   if (unknown.length > 0) throw new Error(`KONAI_NOTE_STEPS: there is no step ${unknown.join(', ')}`);
-  return named.startsWith('-') ? all.filter((step) => !names.includes(step)) : names;
+  const steps = named.startsWith('-') ? all.filter((step) => !names.includes(step)) : names;
+  if (steps.length === 0) throw new Error(`KONAI_NOTE_STEPS: ${named} leaves no step`);
+  return steps;
 }
 
 try {

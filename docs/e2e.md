@@ -121,7 +121,7 @@ PR と `main` で作られる。入れ方は `README.md`。
 
 ## 自動のテストが見ていること
 
-CI が、PR に push するたびと、`main` に入ったあとに、Ubuntu と Windows で回す。PR の無いブランチは、Actions の［Run workflow］で回す。手元では `npm test`、`npm run smoke`、`npm run dist` のあとの `npm run check-package`。
+CI が、PR に push するたびと、`main` に入ったあとに、Ubuntu と Windows で回す。PR の無いブランチは、Actions の［Run workflow］で回す。手元では `npm test`、`npm run smoke`、`npm run dist` のあとの `npm run check-package` と、`npm run check-package -- <AppImage か portable のファイル>`。
 smoke は、`KONAI_NOTE_STEPS=images` で 1 つの段だけ、`KONAI_NOTE_STEPS=-images,save` でそのほか全部を動かせる。
 
 - **書く、保存する**：配る形のアプリそのもの（展開したもの、AppImage、portable、インストールしたもの）で、段落、リスト、表、ソース表示、［並べる］に、
