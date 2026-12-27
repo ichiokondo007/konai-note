@@ -62,7 +62,7 @@ function fsEvents(root: string, onName: (name: string) => void, onLost: () => vo
   }
 }
 
-const inRealTime: WatchParts['later'] = (run, ms) => {
+export const inRealTime: WatchParts['later'] = (run, ms) => {
   const timer = setTimeout(run, ms);
   return () => clearTimeout(timer);
 };

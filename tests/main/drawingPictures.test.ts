@@ -1,0 +1,537 @@
+import { after, test } from 'node:test';
+import type { TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type { Drawing } from '../../src/core/api.ts';
+import { drawingContent, EMPTY_DRAWING } from '../../src/core/drawings.ts';
+import { markOf, withMark } from '../../src/core/pngMark.ts';
+import { createDrawingPictures } from '../../src/main/drawingPictures.ts';
+
+const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'konai-note-pictures-')));
+after(() => fs.rm(base, { recursive: true, force: true }));
+let n = 0;
+
+/** A PNG of one pixel; what follows its end tells one from another. */
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const png = (name: string): Uint8Array => Buffer.concat([PIXEL, Buffer.from(name)]);
+const drawn = (what: string, zoom = 1): string => JSON.stringify({ type: 'konai-draw', version: 2, elements: [{ what }], appState: { zoom }, files: {} });
+function hashOf(text: string): string {
+  const content = drawingContent(text);
+  assert.ok(content.kind === 'drawn');
+  return createHash('sha256').update(content.content).digest('hex');
+}
+/** The picture that was made of a drawing with this text. */
+const madeOf = (text: string, name = 'before'): Uint8Array => withMark(png(name), hashOf(text));
+
+interface Render { file: string; text: string; signal: AbortSignal; answer(how: Uint8Array | 'none' | 'failed'): void }
+
+/** Waits for what comes of files being read and written, and not for a time. */
+async function until(what: string, test: () => boolean | Promise<boolean>): Promise<void> {
+  const limit = performance.now() + 20_000;
+  while (!await test()) {
+    assert.ok(performance.now() < limit, `${what}: it does not come`);
+    await new Promise((resolve) => { setImmediate(resolve); });
+  }
+}
+
+/** A project, konai-draw and the clock in the test's hands. auto: what konai-draw gives by itself. */
+async function bench(files: Record<string, string | Uint8Array> = {}) {
+  const root = path.join(base, String(++n), 'proj');
+  await fs.mkdir(path.join(root, 'asset/konai'), { recursive: true });
+  const at = (rel: string): string => path.join(root, rel);
+  const put = async (rel: string, data: string | Uint8Array): Promise<void> => {
+    await fs.mkdir(path.dirname(at(rel)), { recursive: true });
+    await fs.writeFile(at(rel), data);
+  };
+  for (const [rel, data] of Object.entries(files)) await put(rel, data);
+
+  const renders: Render[] = [];
+  const lists: Drawing[][] = [];
+  const failures: string[] = [];
+  let timers: { run: () => void; ms: number }[] = [];
+  const auto: { how: ((text: string) => Uint8Array | 'none' | 'failed') | null } = { how: null };
+  const start = () => createDrawingPictures({
+    root,
+    render: async (file, signal) => {
+      const text = await fs.readFile(file, 'utf8');
+      return new Promise((resolve) => {
+        renders.push({ file, text, signal, answer: resolve });
+        if (auto.how) resolve(auto.how(text));
+      });
+    },
+    onDrawings: (all) => lists.push(all),
+    onDrawFailed: (why) => failures.push(why),
+    later: (run, ms) => {
+      const timer = { run, ms };
+      timers.push(timer);
+      return () => { timers = timers.filter((one) => one !== timer); };
+    },
+  });
+  const pictures = start();
+  const bench = {
+    root, put, renders, lists, failures, pictures, start, auto,
+    remove: (rel: string) => fs.rm(at(rel)),
+    waiting: () => timers.map(({ ms }) => ms),
+    timeUp: () => timers.splice(0).forEach(({ run }) => run()),
+    bytes: async (rel: string): Promise<Uint8Array | null> => fs.readFile(at(rel)).catch(() => null),
+    markAt: async (rel: string): Promise<string | null> => markOf(await fs.readFile(at(rel)).catch(() => new Uint8Array())),
+    render: async (i: number): Promise<Render> => {
+      await until(`render ${i}`, () => renders.length > i);
+      return renders[i]!;
+    },
+    /** All is looked at, and nothing waits or is drawn. */
+    rest: async () => {
+      await pictures.lookAtAll();
+      await until('rest', () => pictures.all.every(({ making }) => !making));
+    },
+    /** What the watcher tells, and that nothing more comes. */
+    change: (...paths: string[]) => {
+      pictures.changed(paths);
+      bench.timeUp();
+    },
+  };
+  return bench;
+}
+
+const D = 'asset/konai/a.konai';
+const P = 'asset/a.png';
+/** All that was drawn, by the text of the drawing. */
+const texts = ({ renders }: { renders: Render[] }): string[] => renders.map(({ text }) => text);
+
+test('three changes in a row are drawn once, with the last content', async () => {
+  const b = await bench({ [D]: drawn('0'), [P]: madeOf(drawn('0')) });
+  await b.rest();
+  for (const what of ['1', '2', '3']) {
+    await b.put(D, drawn(what));
+    b.pictures.changed([D]);
+    assert.deepEqual(b.waiting(), [500]);
+  }
+  assert.equal(b.renders.length, 0);
+  b.timeUp();
+  (await b.render(0)).answer(png('new'));
+  await until('the picture', async () => await b.markAt(P) === hashOf(drawn('3')));
+  await b.rest();
+  assert.deepEqual(texts(b), [drawn('3')]);
+  assert.deepEqual(await b.bytes(P), Buffer.from(madeOf(drawn('3'), 'new')));
+  assert.deepEqual(await fs.readdir(path.join(b.root, 'asset')), ['a.png', 'konai']);
+});
+
+test('changed while it is drawn: the first picture is thrown away, and the last content stays', async () => {
+  const b = await bench({ [D]: drawn('1') });
+  await b.pictures.lookAtAll();
+  const first = await b.render(0);
+  await b.put(D, drawn('2'));
+  b.change(D);
+  first.answer(png('old'));
+  const second = await b.render(1);
+  assert.equal(await b.bytes(P), null);
+  second.answer(png('new'));
+  await until('the picture', async () => await b.markAt(P) === hashOf(drawn('2')));
+  await b.rest();
+  assert.deepEqual(texts(b), [drawn('1'), drawn('2')]);
+});
+
+test('changed while it is drawn, and that fails: it is drawn again, and no one is told', async () => {
+  const b = await bench({ [D]: drawn('1') });
+  await b.pictures.lookAtAll();
+  const first = await b.render(0);
+  await b.put(D, drawn('2'));
+  first.answer('failed');
+  (await b.render(1)).answer(png('new'));
+  await until('the picture', async () => await b.markAt(P) === hashOf(drawn('2')));
+  assert.deepEqual(b.failures, []);
+});
+
+test('gone while it is drawn: nothing is written, and no one is told', async () => {
+  const b = await bench({ [D]: drawn('1') });
+  await b.pictures.lookAtAll();
+  const render = await b.render(0);
+  await b.remove(D);
+  render.answer(png('late'));
+  await until('the end', () => b.lists.at(-1)!.length === 0);
+  assert.deepEqual([await b.bytes(P), b.failures], [null, []]);
+});
+
+test('a picture that comes from outside while it is drawn stays: one with the right mark, and one with none', async () => {
+  for (const pulled of [madeOf(drawn('1'), 'pulled'), png('a person has made it')]) {
+    const b = await bench({ [D]: drawn('0'), [P]: madeOf(drawn('0')) });
+    await b.rest();
+    await b.put(D, drawn('1'));
+    b.change(D);
+    const render = await b.render(0);
+    await b.put(P, pulled);
+    render.answer(png('ours'));
+    await b.rest();
+    assert.deepEqual(await b.bytes(P), Buffer.from(pulled));
+    assert.equal(b.renders.length, 1);
+  }
+});
+
+test('a picture that comes right before the write stays as well', async (t) => {
+  const b = await bench({ [D]: drawn('1') });
+  await b.pictures.lookAtAll();
+  const render = await b.render(0);
+  const pulled = madeOf(drawn('1'), 'pulled');
+  // When the new file is on the disk, beside its place.
+  const { writeFile } = fs;
+  t.mock.method(fs, 'writeFile', async (...args: Parameters<typeof writeFile>) => {
+    await writeFile(...args);
+    if (String(args[0]).endsWith('.tmp')) await writeFile(path.join(b.root, P), pulled);
+  });
+  render.answer(png('ours'));
+  await until('the end', () => !b.pictures.all[0]!.making);
+  assert.deepEqual(await b.bytes(P), Buffer.from(pulled));
+  assert.deepEqual(await fs.readdir(path.join(b.root, 'asset')), ['a.png', 'konai']);
+});
+
+test('saved with another place in view only: nothing is drawn', async () => {
+  const b = await bench({ [D]: drawn('1', 1), [P]: madeOf(drawn('1')) });
+  await b.rest();
+  await b.put(D, drawn('1', 3));
+  b.change(D);
+  await b.rest();
+  assert.equal(b.renders.length, 0);
+});
+
+test('while note was not running: only what is old by its mark is drawn', async () => {
+  const files = {
+    // Pulled as a pair, and then only the drawing was changed.
+    'asset/konai/changed.konai': drawn('2'), 'asset/changed.png': madeOf(drawn('1')),
+    // note was gone before the picture was written.
+    'asset/konai/none.konai': drawn('3'),
+    // As cloned.
+    'asset/konai/right.konai': drawn('4'), 'asset/right.png': madeOf(drawn('4')),
+    // Made by a person, or by another version of note.
+    'asset/konai/unmarked.konai': drawn('5'), 'asset/unmarked.png': png('own'),
+  };
+  const b = await bench(files);
+  b.auto.how = png;
+  await b.rest();
+  assert.deepEqual(texts(b), [drawn('2'), drawn('3')]);
+  assert.deepEqual([await b.markAt('asset/changed.png'), await b.markAt('asset/none.png')], [hashOf(drawn('2')), hashOf(drawn('3'))]);
+  assert.deepEqual(await b.bytes('asset/right.png'), Buffer.from(files['asset/right.png']));
+  assert.deepEqual(await b.bytes('asset/unmarked.png'), Buffer.from(png('own')));
+  // The next start finds nothing to do.
+  const next = b.start();
+  await next.lookAtAll();
+  assert.deepEqual([next.all.length, next.all.some(({ making }) => making), b.renders.length], [4, false, 2]);
+});
+
+test('a picture with no mark: drawn when only its drawing has changed, also when that is seen by lookAtAll', async () => {
+  for (const seenBy of ['notice', 'look'] as const) {
+    const b = await bench({ [D]: drawn('1'), [P]: png('own') });
+    b.auto.how = png;
+    await b.rest();
+    assert.equal(b.renders.length, 0);
+    await b.put(D, drawn('2'));
+    if (seenBy === 'notice') b.change(D);
+    else void b.pictures.lookAtAll();
+    await until('the picture', async () => await b.markAt(P) === hashOf(drawn('2')));
+  }
+});
+
+test('a picture with no mark: not drawn when both have changed, whichever is seen first', async () => {
+  const b = await bench({ [D]: drawn('1'), [P]: png('1') });
+  b.auto.how = png;
+  await b.rest();
+  await b.put(D, drawn('2'));
+  await b.put(P, png('2'));
+  b.change(D, P);
+  await b.rest();
+  // The picture first, and looked at while the notices still come: what is seen between is no pair.
+  await b.put(P, png('3'));
+  b.pictures.changed([P]);
+  await b.pictures.lookAtAll();
+  await b.put(D, drawn('3'));
+  b.change(D);
+  await b.rest();
+  assert.deepEqual([b.renders.length, await b.bytes(P)], [0, Buffer.from(png('3'))]);
+  // From here on they are a pair.
+  await b.put(D, drawn('4'));
+  b.change(D);
+  await until('the picture', async () => await b.markAt(P) === hashOf(drawn('4')));
+});
+
+test('a picture with no mark: half a drawing in between is no change of it', async () => {
+  const b = await bench({ [D]: drawn('1').slice(0, 20), [P]: png('own') });
+  for (const text of [drawn('1'), drawn('1').slice(0, 20), drawn('1')]) {
+    await b.rest();
+    await b.put(D, text);
+    b.change(D);
+  }
+  await b.rest();
+  assert.deepEqual([b.renders.length, await b.bytes(P)], [0, Buffer.from(png('own'))]);
+});
+
+test('a picture with no mark: a failure does not forget that its drawing has changed', async () => {
+  const b = await bench({ [D]: drawn('1'), [P]: png('own') });
+  await b.rest();
+  b.auto.how = () => 'none';
+  await b.put(D, drawn('2'));
+  b.change(D);
+  await until('the failure', () => b.failures.length === 1);
+  b.auto.how = png;
+  await b.rest();
+  assert.equal(await b.markAt(P), hashOf(drawn('2')));
+});
+
+test('an empty drawing, and what is none, are not drawn, and their pictures stay', async () => {
+  const b = await bench({ [D]: drawn('1'), [P]: madeOf(drawn('1')), 'asset/konai/b.konai': 'x', 'asset/b.png': png('b') });
+  await b.rest();
+  await b.put(D, EMPTY_DRAWING);
+  b.change(D);
+  await b.rest();
+  assert.deepEqual(b.pictures.all, [
+    { drawing: D, picture: P, state: 'empty', making: false },
+    { drawing: 'asset/konai/b.konai', picture: 'asset/b.png', state: 'notDrawing', making: false },
+  ]);
+  assert.deepEqual([await b.pictures.redraw(D), await b.pictures.redraw('asset/konai/b.konai')], ['empty', 'notDrawing']);
+  assert.deepEqual([await b.bytes(P), await b.bytes('asset/b.png'), b.renders.length], [Buffer.from(madeOf(drawn('1'))), Buffer.from(png('b')), 0]);
+});
+
+test('a notice of a folder only, or of nothing, and a watcher that is back: what has changed is found', async () => {
+  const b = await bench({ [D]: drawn('0'), [P]: madeOf(drawn('0')) });
+  b.auto.how = png;
+  await b.rest();
+  const ways: [string, () => void][] = [
+    ['asset', () => b.change('asset')], ['asset/konai', () => b.change('asset/konai')], ['the project', () => b.change('')], ['nothing', () => b.change()],
+    ['the picture', () => b.change(P)], ['back', () => void b.pictures.lookAtAll()],
+  ];
+  for (const [name, tell] of ways) {
+    await b.put(D, drawn(name));
+    tell();
+    await until(name, async () => await b.markAt(P) === hashOf(drawn(name)));
+    await b.rest();
+  }
+  // A picture that is gone is made again.
+  await b.remove(P);
+  b.change(P);
+  await until('the picture', async () => await b.bytes(P) !== null);
+});
+
+test('what is no drawing or picture of one is not looked at', async () => {
+  const b = await bench();
+  b.pictures.changed(['docs/a.md', 'asset/a.svg', 'asset2', 'docs/asset/konai/x.konai', 'asset/konai/deep/x.konai', 'asset/deep/a.png']);
+  assert.deepEqual(b.waiting(), []);
+});
+
+test('no watcher: the drawings are listed all the same; a folder, or a link out of the project, is none', async (t) => {
+  const b = await bench({ [D]: drawn('1'), [P]: madeOf(drawn('1')), 'asset/konai/図 #1.konai': EMPTY_DRAWING, 'asset/konai/x.md': 'x', 'asset/konai/U.KONAI': 'x', 'docs/y.konai': drawn('y') });
+  assert.deepEqual([b.pictures.all, b.lists], [[], []]);
+  await fs.mkdir(path.join(b.root, 'asset/konai/dir.konai'));
+  await fs.writeFile(path.join(b.root, '../outside.konai'), drawn('x'));
+  await fs.symlink(path.join(b.root, '../outside.konai'), path.join(b.root, 'asset/konai/out.konai'), 'file').catch((err: unknown) => {
+    if (process.platform !== 'win32') throw err;
+    t.diagnostic('no right to make symlinks');
+  });
+  await b.pictures.lookAtAll();
+  const all = [
+    { drawing: D, picture: P, state: 'drawn', making: false },
+    { drawing: 'asset/konai/図 #1.konai', picture: 'asset/図 #1.png', state: 'empty', making: false },
+  ];
+  assert.deepEqual([b.pictures.all, b.lists, b.renders.length], [all, [all], 0]);
+});
+
+test('no folder for drawings, or one in other capitals: there are none, on every OS', async () => {
+  for (const folder of ['', 'asset', 'Asset/konai', 'asset/Konai']) {
+    const b = await bench();
+    await fs.rm(path.join(b.root, 'asset'), { recursive: true });
+    if (folder !== '') await b.put(`${folder}/a.konai`, drawn('1'));
+    await b.pictures.lookAtAll();
+    assert.deepEqual([b.pictures.all, b.renders.length], [[], 0], folder);
+  }
+});
+
+test('a drawing is deleted or gets another name: the list follows, and its picture stays', async () => {
+  const b = await bench({ [D]: drawn('1'), [P]: madeOf(drawn('1')), 'asset/konai/b.konai': drawn('b'), 'asset/b.png': madeOf(drawn('b')) });
+  b.auto.how = png;
+  await b.rest();
+  await b.remove(D);
+  await fs.rename(path.join(b.root, 'asset/konai/b.konai'), path.join(b.root, 'asset/konai/c.konai'));
+  b.change(D, 'asset/konai/b.konai', 'asset/konai/c.konai');
+  await b.rest();
+  assert.deepEqual(b.pictures.all, [{ drawing: 'asset/konai/c.konai', picture: 'asset/c.png', state: 'drawn', making: false }]);
+  assert.deepEqual(b.lists.at(-1), b.pictures.all);
+  assert.deepEqual([await b.bytes(P), await b.bytes('asset/b.png')], [Buffer.from(madeOf(drawn('1'))), Buffer.from(madeOf(drawn('b')))]);
+  assert.deepEqual(texts(b), [drawn('b')]);
+});
+
+test('stop: nothing is written or told after it, and what was asked for has failed', async () => {
+  const b = await bench({ [D]: drawn('1'), 'asset/konai/b.konai': drawn('b') });
+  await b.pictures.lookAtAll();
+  const render = await b.render(0);
+  const asked = b.pictures.redraw('asset/konai/b.konai');
+  await until('the wait', () => b.lists.length > 0);
+  b.pictures.changed([D]);
+  const told = b.lists.length;
+  const over = b.pictures.stop();
+  assert.deepEqual([render.signal.aborted, b.waiting()], [true, []]);
+  render.answer(png('late'));
+  await over;
+  assert.deepEqual([await asked, await b.pictures.redraw(D)], ['failed', 'failed']);
+  b.pictures.changed([D]);
+  assert.deepEqual(b.waiting(), []);
+  await b.pictures.lookAtAll();
+  assert.deepEqual([await b.bytes(P), await b.bytes('asset/b.png'), b.renders.length, b.lists.length, b.failures], [null, null, 1, told, []]);
+});
+
+test('stop: also while a look or a write is on its way', async (t) => {
+  const looked = await bench({ [D]: drawn('1') });
+  const look = looked.pictures.lookAtAll();
+  void looked.pictures.stop();
+  await look;
+  assert.deepEqual([looked.lists, looked.renders], [[], []]);
+
+  const b = await bench({ [D]: drawn('1') });
+  await b.pictures.lookAtAll();
+  const render = await b.render(0);
+  const { writeFile } = fs;
+  let over: Promise<void> | null = null;
+  t.mock.method(fs, 'writeFile', async (...args: Parameters<typeof writeFile>) => {
+    await writeFile(...args);
+    over = b.pictures.stop();
+  });
+  render.answer(png('late'));
+  await until('the write', () => over !== null);
+  await over;
+  assert.deepEqual(await fs.readdir(path.join(b.root, 'asset')), ['konai']);
+});
+
+test('no konai-draw: told once for ten drawings, and again when it has drawn and then fails', async () => {
+  const names = Array.from({ length: 10 }, (_, i) => `asset/konai/${i}.konai`);
+  const b = await bench(Object.fromEntries(names.map((name) => [name, drawn(name)])));
+  b.auto.how = () => 'none';
+  await b.rest();
+  assert.deepEqual([b.renders.length, b.failures], [10, ['none']]);
+  await b.rest();
+  assert.deepEqual(b.failures, ['none']);
+  // It was installed: found at the next change, whatever that is of.
+  b.auto.how = png;
+  await b.put(names[0]!, drawn('new'));
+  b.change(names[0]!);
+  await until('all pictures', async () => (await fs.readdir(path.join(b.root, 'asset'))).filter((name) => name.endsWith('.png')).length === 10);
+  await b.rest();
+  assert.deepEqual(b.failures, ['none']);
+  b.auto.how = () => 'none';
+  for (const what of ['newer', 'newest']) {
+    await b.put(names[1]!, drawn(what));
+    b.change(names[1]!);
+    await b.rest();
+  }
+  assert.deepEqual(b.failures, ['none', 'none']);
+  // Another reason is another word.
+  b.auto.how = () => 'failed';
+  await b.rest();
+  assert.deepEqual(b.failures, ['none', 'none', 'failed']);
+});
+
+test('a drawing that can never be drawn: not told again for each other one that is, and it comes after them', async () => {
+  const b = await bench({ [D]: drawn('bad'), 'asset/konai/b.konai': drawn('b') });
+  b.auto.how = (text) => (text === drawn('bad') ? 'failed' : png(text));
+  await b.rest();
+  assert.deepEqual([texts(b), b.failures], [[drawn('bad'), drawn('b')], ['failed']]);
+  await b.put('asset/konai/b.konai', drawn('c'));
+  b.change('asset/konai/b.konai');
+  await b.rest();
+  assert.equal(b.renders[2]!.text, drawn('c'));
+  assert.deepEqual(b.failures, ['failed']);
+  // Changed, and still not to be drawn: that is news.
+  b.auto.how = (text) => (text === drawn('c') ? png(text) : 'failed');
+  await b.put(D, drawn('worse'));
+  b.change(D);
+  await b.rest();
+  assert.deepEqual(b.failures, ['failed', 'failed']);
+});
+
+test('making: only while it waits or is drawn, and not after a failure', async () => {
+  const b = await bench({ [D]: drawn('1'), 'asset/konai/b.konai': drawn('b'), 'asset/konai/c.konai': drawn('c'), 'asset/c.png': madeOf(drawn('c')) });
+  const making = (): boolean[] => b.lists.at(-1)!.map((one) => one.making);
+  await b.pictures.lookAtAll();
+  assert.deepEqual(making(), [true, true, false]);
+  (await b.render(0)).answer('failed');
+  const second = await b.render(1);
+  assert.deepEqual(making(), [false, true, false]);
+  second.answer(png('b'));
+  await until('the end', () => !making().includes(true));
+  assert.deepEqual([b.renders.length, b.failures], [2, ['failed']]);
+});
+
+test('one at a time, and nothing else waits for it: the list goes on, and what is asked for comes next', async () => {
+  const b = await bench({ [D]: drawn('1'), 'asset/konai/b.konai': drawn('b'), 'asset/konai/c.konai': drawn('c') });
+  await b.pictures.lookAtAll();
+  const first = await b.render(0);
+  const asked = b.pictures.redraw('asset/konai/c.konai');
+  await b.put('asset/konai/d.konai', EMPTY_DRAWING);
+  await b.pictures.lookAtAll();
+  assert.deepEqual([b.pictures.all.length, b.renders.length], [4, 1]);
+  first.answer(png('1'));
+  (await b.render(1)).answer(png('c'));
+  assert.equal(await asked, 'made');
+  (await b.render(2)).answer(png('b'));
+  await b.rest();
+  assert.deepEqual(texts(b), [drawn('1'), drawn('c'), drawn('b')]);
+});
+
+test('redraw: draws whatever the mark says, and gives how it went', async () => {
+  const b = await bench({ [D]: drawn('1'), [P]: madeOf(drawn('1')), 'asset/konai/own.konai': drawn('2'), 'asset/own.png': png('own') });
+  await b.rest();
+  const answers: [Uint8Array | 'none' | 'failed', string][] = [[png('before'), 'same'], [png('other'), 'made'], ['none', 'none'], ['failed', 'failed'], [Buffer.from('no PNG'), 'failed']];
+  const errors = test.mock.method(console, 'error', () => {});
+  try {
+    for (const [i, [answer, wanted]] of answers.entries()) {
+      const asked = b.pictures.redraw(D);
+      (await b.render(i)).answer(answer);
+      assert.equal(await asked, wanted);
+    }
+  } finally {
+    errors.mock.restore();
+  }
+  assert.deepEqual(await b.bytes(P), Buffer.from(madeOf(drawn('1'), 'other')));
+  // The person asks for it: also in place of one with no mark. No one is told of what was asked for.
+  const asked = b.pictures.redraw('asset/konai/own.konai');
+  (await b.render(answers.length)).answer(png('new'));
+  assert.deepEqual([await asked, await b.markAt('asset/own.png'), b.failures], ['made', hashOf(drawn('2')), []]);
+});
+
+test('redraw: changed while it is drawn, it is drawn again; a picture from outside stays', async () => {
+  const b = await bench({ [D]: drawn('1'), [P]: png('own') });
+  await b.rest();
+  const asked = b.pictures.redraw(D);
+  const first = await b.render(0);
+  await b.put(D, drawn('2'));
+  first.answer(png('old'));
+  const second = await b.render(1);
+  await b.put(P, png('pulled'));
+  second.answer(png('new'));
+  assert.equal(await asked, 'same');
+  assert.deepEqual([await b.bytes(P), b.renders.length], [Buffer.from(png('pulled')), 2]);
+});
+
+test('redraw: a drawing that is new is found, and made by itself before; what is none is refused', async () => {
+  const b = await bench();
+  await b.pictures.lookAtAll();
+  await b.put(D, drawn('1'));
+  b.auto.how = png;
+  assert.equal(await b.pictures.redraw(D), 'same');
+  assert.deepEqual([b.renders.length, await b.markAt(P)], [2, hashOf(drawn('1'))]);
+  await b.put('docs/x.konai', drawn('x'));
+  for (const drawing of ['asset/konai/gone.konai', 'docs/x.konai', '../x.konai', '', P]) assert.equal(await b.pictures.redraw(drawing), 'failed', drawing);
+  assert.equal(b.renders.length, 2);
+});
+
+test('one bad file does not stop the others: a picture that may not be written is not even drawn', async (t) => {
+  const b = await bench({ [D]: drawn('1'), 'asset/A.png': png('own'), 'asset/konai/b.konai': drawn('b'), 'asset/konai/c.konai': drawn('c') });
+  await fs.mkdir(path.join(b.root, 'asset/b.png'));
+  await fs.symlink(path.join(b.root, 'asset/A.png'), path.join(b.root, 'asset/bl.png'), 'file').then(() => b.put('asset/konai/bl.konai', drawn('l')), (err: unknown) => {
+    if (process.platform !== 'win32') throw err;
+    t.diagnostic('no right to make symlinks');
+  });
+  b.auto.how = png;
+  await b.rest();
+  assert.deepEqual([texts(b), b.failures], [[drawn('c')], ['failed']]);
+  assert.equal(await b.markAt('asset/c.png'), hashOf(drawn('c')));
+  assert.deepEqual([await b.bytes('asset/A.png'), await b.pictures.redraw(D)], [Buffer.from(png('own')), 'failed']);
+});

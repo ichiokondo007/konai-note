@@ -28,6 +28,20 @@ export function isMenuAction(v: unknown): v is MenuAction {
 export interface FetchedImage { bytes: Uint8Array; type: string }
 
 /**
+ * A drawing of konai-draw and its picture (drawings.ts), as they are named on the disk; the picture may not be there yet.
+ * empty: there is nothing in it to be drawn; notDrawing: it cannot be read as a drawing. Neither gets a new picture, and
+ * the old one stays. making: its picture waits to be made, or is being made: with some konai-draw that takes 10 seconds
+ * and more for each.
+ */
+export interface Drawing { drawing: string; picture: string; state: 'drawn' | 'empty' | 'notDrawing'; making: boolean }
+
+/**
+ * same: the picture stays as it was, as it is the right one, or another one came from outside meanwhile. none: there is
+ * no konai-draw. failed: also when konai-draw gives no answer, and when another folder was opened meanwhile.
+ */
+export type Redrawn = 'made' | 'same' | 'empty' | 'notDrawing' | 'none' | 'failed';
+
+/**
  * root is the folder's absolute path in the OS's form, only to be shown; null when no folder is open. fullPathNeeded: the command line named something that cannot be
  * found, because it is not known where that was typed. notFound: what it named, as it was typed, when nothing is there.
  * sandboxed is of the app, not of the folder.
@@ -112,6 +126,17 @@ export interface KonaiNoteApi<OsFile> {
    * is shown. What was changed until then is not told: it has to be looked for.
    */
   follow(): Promise<boolean>;
+  /** All that there are, by their names. Empty after a folder was opened, until it was looked at: that comes with follow. */
+  drawings(): Promise<Drawing[]>;
+  /** The drawings are others now, or something of one is; all of them are given each time. */
+  onDrawings(cb: (all: Drawing[]) => void): void;
+  /**
+   * Makes the picture of a drawing anew, whatever is there, also in place of one that a person has made. It may take a
+   * minute, and longer when another one is being made. How it went is only told here, not by onDrawFailed.
+   */
+  redraw(drawing: string): Promise<Redrawn>;
+  /** A picture could not be made by itself. Told once for each reason, and again after one was made. */
+  onDrawFailed(cb: (why: 'none' | 'failed') => void): void;
   onMenu(cb: (action: MenuAction) => void): void;
   /** The window is about to close: cb saves, and gives how that went. */
   onFlush(cb: () => Promise<Flushed>): void;

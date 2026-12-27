@@ -23,7 +23,7 @@ function without(code: string, from: string, to: string): string {
   return code.slice(0, at) + code.slice(code.indexOf(to, at + from.length));
 }
 
-test('the app that ships is the one of the smoke test, without the debug object and its answers', async () => {
+test('the app that ships is the one of the smoke test, without the debug object, its answers and its konai-draw', async () => {
   const [shipped, smoke] = [await made(false), await made(true)];
   assert.deepEqual([...shipped.keys()].sort(), ['app.css', 'app.js', 'main.cjs', 'preload.cjs']);
   for (const [name, text] of shipped) assert.doesNotMatch(text, /konaiNoteDebug|installDebug|KONAI_NOTE_|no text node has/, name);
@@ -34,7 +34,8 @@ test('the app that ships is the one of the smoke test, without the debug object 
   page = without(page, '// src/editor/debug.ts\n', '// src/');
   page = without(page, 'function viewOf(pane) {', 'async function createPane(');
   page = without(page, '  KONAI_NOTE_DEBUG: installDebug({', '  folder.followSoon().catch(');
-  const main = without(smoke.get('main.cjs')!, 'KONAI_NOTE_DEBUG: answersYes = ', 'async function confirm(');
+  let main = without(smoke.get('main.cjs')!, 'KONAI_NOTE_DEBUG: answersYes = ', 'async function confirm(');
+  main = without(main, 'KONAI_NOTE_DEBUG: fixedDraw = ', 'var openRoot = ');
   for (const [name, text] of [['app.js', page], ['main.cjs', main], ['app.css', smoke.get('app.css')!], ['preload.cjs', smoke.get('preload.cjs')!]] as const) {
     const [want, got] = [plain(shipped.get(name)!).split('\n'), plain(text).split('\n')];
     const at = want.findIndex((line, i) => line !== got[i]);

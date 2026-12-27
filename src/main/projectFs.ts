@@ -235,9 +235,10 @@ export const tmpBeside = (file: string): string => path.join(path.dirname(file),
 
 /**
  * Written beside the file and put in its place: no one sees half a file, and a failure leaves the old one. abs is taken
- * as it is, wherever it leads: for what the page names there is write.
+ * as it is, wherever it leads: for what the page names there is write. may is asked last, when all is on the disk: false,
+ * and the old one stays, when it says no.
  */
-export async function writeAtomic(abs: string, data: string | Uint8Array): Promise<void> {
+export async function writeAtomic(abs: string, data: string | Uint8Array, may: () => Promise<boolean> = async () => true): Promise<boolean> {
   // Through a symlink, the file it leads to is written and the link stays.
   const file = await orNull(fs.realpath(abs)) ?? abs;
   const old = await orNull(fs.stat(file));
@@ -249,7 +250,12 @@ export async function writeAtomic(abs: string, data: string | Uint8Array): Promi
     await fs.writeFile(tmp, data, { flag: 'wx', flush: true, mode });
     // The umask may have taken some of the old permissions away.
     if (old) await fs.chmod(tmp, mode);
-    await replaceFile(tmp, file);
+    if (await may()) {
+      await replaceFile(tmp, file);
+      return true;
+    }
+    await fs.rm(tmp, { force: true });
+    return false;
   } catch (err) {
     await fs.rm(tmp, { force: true }).catch(() => undefined);
     throw err;
