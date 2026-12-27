@@ -3,15 +3,13 @@
 import type { View } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
 import type { CrepeLabels } from '../core/labels.ts';
-import {
-  outsideChange, saveStep, saveWait, standing, staysFailed, writeStep,
-  type Bar, type FailureReason, type Outside, type Question, type SaveState, type WriteFailure,
-} from '../core/saving.ts';
+import { outsideChange, staysFailed, type Bar } from '../core/saving.ts';
 import { canShow, viewFor } from '../core/view.ts';
 import { createComposition } from './composition.ts';
 import { createImages, type ImagesHost } from './images.ts';
 import { createNoteBar, type BarAction, type NoteBarHost } from './noteBar.ts';
 import { byteLength, createNoteFile, splitFile } from './noteFile.ts';
+import { createNoteSaving, type NoteSavingHost } from './noteSaving.ts';
 import type { EditorPane } from './preview.ts';
 import type { SourcePane } from './source.ts';
 import { createViews } from './views.ts';
@@ -71,46 +69,24 @@ export interface ViewState {
   forced: boolean;
 }
 
-/** seen: the bar on the screen when it was asked for. */
-interface SaveRequest { cause: 'pause' | 'key'; seen: Question | null }
-
 /** onRefused of ImagesHost: a file that was to be a picture of the note. */
-export interface NoteHost extends ImagesHost, Pick<NoteBarHost, 'say' | 'onRetry' | 'onCopy' | 'onDiscard'> {
+export interface NoteHost extends ImagesHost, NoteSavingHost, Pick<NoteBarHost, 'say' | 'onRetry' | 'onCopy' | 'onDiscard'> {
   say: NoteBarHost['say'];
   labels(): CrepeLabels;
   /** Called at every change of it, and once at the start. */
-  onState(state: SaveState): void;
-  /** The same, for the view. */
   onView(state: ViewState): void;
   /** The person wants to see the front matter. */
   onFrontMatter(): void;
-  /** The note was saved under another name, and is that file from now on. Comes before the state of it. */
-  onMoved(path: string): void;
   /** The file could not be read, or not shown: the note stays as it was. A failed save is in the state. */
   onOutsideFailed(cause: unknown): void;
   /** The file is to be shown as it is now, and is no text any more. */
   onUnreadable(): void;
 }
 
-/** The main process has said why. */
-class NotWritten extends Error {
-  readonly why: WriteFailure;
-  constructor(why: WriteFailure) {
-    super(`not written: ${why}`);
-    this.why = why;
-  }
-}
-
 /** fileText is the file as it is on the disk; wanted, the view when the note is not large. */
 export async function openNote(host: HTMLElement, path: string, fileText: string, wanted: View, on: NoteHost): Promise<Note> {
   host.classList.add('note');
 
-  /** Goes up with everything that is typed. */
-  let edits = 0;
-  /** What is to be done when the conversion is over. */
-  let afterComposition: { save: SaveRequest | null; check: boolean } = { save: null, check: false };
-  let timer = 0;
-  let closed = false;
   const first = splitFile(fileText);
   const file = createNoteFile(path, first, showView);
   const firstView = viewFor(file.bytes, wanted);
@@ -122,7 +98,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   const views = await createViews(host, root, { view: firstView, content: first.content }, images, {
     say: on.say,
     labels: on.labels,
-    onChange: changed,
+    onChange: () => saving.changed(),
     composing: () => composition.isOn,
     onDropBeside: () => on.onRefused('dropOnSource'),
     onFrontMatter: on.onFrontMatter,
@@ -136,140 +112,31 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     say: on.say, onRetry: on.onRetry, onCopy: on.onCopy, onDiscard: on.onDiscard,
     path: file.now,
     answer: (action) => void note.answer(action),
-    saveAs: async (to) => {
-      let failure: 'taken' | FailureReason | null = null;
-      await enqueue(async () => { failure = await saveAs(to); });
-      return failure;
-    },
+    saveAs: (to) => saving.saveAs(to),
     focusNote: () => views.pane.focus(),
   });
 
-  const text = (): string => file.textOf(views.content());
-  const isDirty = (): boolean => text() !== file.disk;
-  const saving = (seen: Question | null) => ({ dirty: isDirty(), composing: composition.isOn, bar: bar.now, seen });
-
-  // The file is read and written by one thing at a time: a change is never compared with a save half done.
-  let queue: Promise<void> = Promise.resolve();
-  function enqueue(work: () => Promise<void>): Promise<void> {
-    const done = queue.then(() => (closed ? undefined : work()));
-    queue = done.catch(() => undefined);
-    return done;
-  }
-  /** For what no one waits for: a failed save has been said in the state by then. */
-  const inTurn = (work: () => Promise<void>): Promise<void> => enqueue(work).catch((cause: unknown) => console.error(cause));
-
-  const checkInTurn = (): Promise<void> => enqueue(checkFile).catch(on.onOutsideFailed);
-
-  /** Says whether all is saved. A note whose file is gone is not, whatever was typed. */
-  function showState(): void {
-    if (bar.now?.kind === 'failed') on.onState('failed');
-    else on.onState(bar.now?.kind !== 'missing' && !isDirty() ? 'saved' : 'unsaved');
-  }
-
-  function changed(): void {
-    edits++;
-    // Not compared with the disk here: that makes the Markdown of the whole note, at every key.
-    on.onState('unsaved');
-    schedule();
-  }
-
-  function schedule(): void {
-    clearTimeout(timer);
-    timer = window.setTimeout(() => void inTurn(() => saveFor({ cause: 'pause', seen: null })), saveWait(views.cost));
-  }
-
-  async function saveFor(request: SaveRequest): Promise<void> {
-    const step = saveStep(request.cause, saving(request.seen));
-    if (step === 'wait') {
-      // What the person asked for counts more than a pause.
-      if (request.cause === 'key' || !afterComposition.save) afterComposition.save = request;
-    }
-    else if (step === 'overwrite') await write(bar.now!.kind as Outside);
-    else if (step === 'write') {
-      const before = bar.now;
-      try {
-        await write(standing(bar.now));
-      } catch (cause) {
-        if (request.cause === 'key') bar.failedAgain(before);
-        throw cause;
-      }
-    }
-    // Changed and changed back.
-    else if (bar.now?.kind === 'failed') showBar(null);
-    else showState();
-  }
-
-  /**
-   * Writes the note's text. What something else has written meanwhile is not lost: the file is read before, and a
-   * change there that the person was not asked about brings the bar instead. answered is the bar they answered with
-   * "mine". When it fails, the bar says so, and this rejects.
-   */
-  async function write(answered: Outside | null): Promise<void> {
-    let gone = answered === 'missing';
-    try {
-      const content = views.content();
-      const mine = file.textOf(content);
-      const now = await file.read(mine);
-      const step = writeStep(outsideChange(now, file.disk, mine), answered);
-      if (step !== 'write') return showBar({ kind: step });
-      gone = now.kind === 'missing';
-      // The person has decided. When the write fails, it is tried again as any other.
-      if (answered === 'changed' && now.kind === 'text') {
-        file.found(now.text);
-        showBar(null);
-      }
-      if (now.kind !== 'text' || now.text !== mine) {
-        on.onState('saving');
-        const failure = await file.write(mine, gone);
-        if (failure) throw new NotWritten(failure);
-      }
-      file.holds(content, mine);
-      showBar(null);
-    } catch (cause) {
-      showBar({ kind: 'failed', why: cause instanceof NotWritten ? cause.why : 'other', gone });
-      throw cause;
-    }
-  }
+  const saving = createNoteSaving({ file, views, images, composition, bar }, on);
+  /** To be looked at when the conversion is over. */
+  let checkAfter = false;
 
   function showView(): void {
     // The buttons may be those of another note by now.
-    if (closed) return;
+    if (saving.closed) return;
     on.onView({ view: views.view, bytes: file.bytes, making, forced });
   }
 
-  function showBar(next: Question | null): void {
-    bar.put(next);
-    showState();
-  }
-
-  /**
-   * Makes a new file of the text, and is the note of that one from now on: the old file is not touched any more. Gives
-   * why that was not done, or null.
-   */
-  async function saveAs(to: string): Promise<'taken' | FailureReason | null> {
-    // A picture that is being saved belongs to the text.
-    await images.settled();
-    const content = views.content();
-    const mine = file.textOf(content);
-    const made = await file.makeNew(to, mine);
-    if (made !== true) return made === false ? 'taken' : made;
-    images.moved();
-    on.onMoved(to);
-    // What was typed meanwhile is saved there as well: its pause comes, or has come and waits for its turn.
-    file.holds(content, mine);
-    showBar(null);
-    return null;
-  }
+  const checkInTurn = (): Promise<void> => saving.enqueue(checkFile).catch(on.onOutsideFailed);
 
   async function checkFile(): Promise<void> {
     // Nor before a picture that is being saved is in it.
     await images.settled();
     // The editor must not be replaced under a conversion.
     if (composition.isOn) {
-      afterComposition.check = true;
+      checkAfter = true;
       return;
     }
-    const now = await file.read(text());
+    const now = await file.read(saving.text());
     const content = views.content();
     const mine = file.textOf(content);
     const change = outsideChange(now, file.disk, mine);
@@ -278,25 +145,25 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     switch (change) {
       case 'same':
         file.holds(content, mine);
-        return showBar(null);
+        return saving.tell(null);
       case 'nothing':
         // Our own save, or the other one has taken its change back.
         if (bar.now) {
-          showBar(null);
-          if (isDirty()) schedule();
+          saving.tell(null);
+          if (saving.dirty) saving.soon();
         }
         return;
       case 'reload': return reload(false);
-      case 'ask': return showBar({ kind: 'changed' });
-      case 'missing': return showBar({ kind: 'missing' });
+      case 'ask': return saving.tell({ kind: 'changed' });
+      case 'missing': return saving.tell({ kind: 'missing' });
     }
   }
 
   /** Shows the file as it is now. What was typed goes only when the person said so (discarding). */
   async function reload(discarding: boolean): Promise<void> {
     const now = await file.readAnew();
-    if (!discarding && (composition.isOn || isDirty())) return checkFile();
-    if (now.kind === 'missing') return showBar({ kind: 'missing' });
+    if (!discarding && (composition.isOn || saving.dirty)) return checkFile();
+    if (now.kind === 'missing') return saving.tell({ kind: 'missing' });
     if (now.kind !== 'text') {
       // Nothing more can be typed that would go with it.
       views.root.inert = true;
@@ -307,25 +174,12 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     const view = canShow(byteLength(now.text), views.view) ? views.view : 'source';
     const moved = view !== views.view;
     const typedIn = views.pane;
-    if (!await views.show(view, next.content, () => discarding || !(composition.isOn || images.busy || isDirty()))) return checkFile();
+    if (!await views.show(view, next.content, () => discarding || !(composition.isOn || images.busy || saving.dirty))) return checkFile();
     if (views.pane !== typedIn) composition.paneGone();
     forced ||= moved;
-    clearTimeout(timer);
+    saving.notSoon();
     file.shows(next);
-    showBar(null);
-  }
-
-  /**
-   * Saves until nothing is left that was typed meanwhile. false when that cannot be done before a bar is answered;
-   * rejects when a save fails.
-   */
-  async function saveAll(): Promise<boolean> {
-    for (;;) {
-      const step = saveStep('leave', saving(null));
-      if (step === 'nothing') return true;
-      if (step === 'refuse') return false;
-      await write(standing(bar.now));
-    }
+    saving.tell(null);
   }
 
   /** The content, when the panes can be made anew. */
@@ -334,21 +188,21 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     await images.settled();
     // Making a preview may stop the page for seconds, and the window may be closed meanwhile. What cannot be saved
     // stays in the note, and that has been said.
-    await saveAll().catch((cause: unknown) => console.error(cause));
+    await saving.saveAll().catch((cause: unknown) => console.error(cause));
     return views.content();
   }
 
   /** Has show make the panes anew with content. false when something was typed meanwhile: it is to be done again. */
   async function remake(content: string, show: (still: () => boolean) => Promise<boolean>): Promise<boolean> {
     const typedIn = views.pane;
-    if (!await show(() => !closed && !images.busy && views.content() === content)) return false;
+    if (!await show(() => !saving.closed && !images.busy && views.content() === content)) return false;
     if (views.pane !== typedIn) composition.paneGone();
     return true;
   }
 
   /** false when the note is too large for the view. */
   async function setView(next: View): Promise<boolean> {
-    while (!closed && next !== views.view) {
+    while (!saving.closed && next !== views.view) {
       const content = await readyContent();
       // By what is typed by now, which may not be in the file.
       if (!canShow(byteLength(file.textOf(content)), next)) return false;
@@ -363,22 +217,21 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   async function relabel(): Promise<void> {
     bar.relabel();
     images.relabel();
-    for (let done = false; !closed && !done;) {
+    for (let done = false; !saving.closed && !done;) {
       const content = await readyContent();
       done = await remake(content, (still) => views.relabel(content, still));
     }
   }
 
   function compositionOver(): void {
-    const { save, check: toCheck } = afterComposition;
-    afterComposition = { save: null, check: false };
+    const toCheck = checkAfter;
+    checkAfter = false;
     if (toCheck) void checkInTurn();
-    if (save) void inTurn(() => saveFor(save));
+    saving.compositionOver();
   }
 
   async function destroy(): Promise<void> {
-    closed = true;
-    clearTimeout(timer);
+    saving.close();
     bar.close();
     await views.destroy();
     images.destroy();
@@ -386,43 +239,27 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
 
   const note: Note = {
     get path() { return file.now(); },
-    get dirty() { return isDirty(); },
+    get dirty() { return saving.dirty; },
     get bar() { return bar.now?.kind ?? null; },
     get pane() { return views.pane; },
     get view() { return views.view; },
     setView: async (view) => {
       let shown = true;
-      await enqueue(async () => { shown = await setView(view); });
+      await saving.enqueue(async () => { shown = await setView(view); });
       return shown;
     },
-    relabel: () => enqueue(relabel),
+    relabel: () => saving.enqueue(relabel),
     find: views.find,
-    text,
-    save: () => {
-      // Not now: while a name is typed, that may be a question the person has not been asked yet.
-      const { seen } = bar;
-      return inTurn(() => saveFor({ cause: 'key', seen }));
-    },
-    pause: () => inTurn(() => saveFor({ cause: 'pause', seen: null })),
-    flush: async () => {
-      await composition.end();
-      await images.settled();
-      const before = edits;
-      try {
-        await enqueue(async () => {
-          if (!await saveAll()) throw new Error('the note was changed outside, and the person has not answered yet');
-        });
-      } catch (cause) {
-        if (edits === before && !composition.isOn) bar.focusFailed();
-        throw cause;
-      }
-    },
+    text: saving.text,
+    save: saving.save,
+    pause: saving.pause,
+    flush: saving.flush,
     checkFile: checkInTurn,
     answer: async (action) => {
       if (action !== 'reload') return note.save();
       const asked = bar.now;
       // Not when the question has gone meanwhile: what was typed is no longer to be thrown away.
-      await enqueue(async () => { if (asked && bar.now === asked) await reload(true); }).catch(on.onOutsideFailed);
+      await saving.enqueue(async () => { if (asked && bar.now === asked) await reload(true); }).catch(on.onOutsideFailed);
     },
     undo: () => views.pane.undo(),
     redo: () => views.pane.redo(),
@@ -434,7 +271,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     discard: destroy,
     giveUp: async (ask) => {
       let given = false;
-      await enqueue(async () => {
+      await saving.enqueue(async () => {
         // It may have been saved by now.
         if (bar.now?.kind !== 'failed' || !await ask(bar.now.gone)) return;
         given = true;
@@ -443,7 +280,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
       return given;
     },
   };
-  showState();
+  saving.tellState();
   showView();
   return note;
 }
