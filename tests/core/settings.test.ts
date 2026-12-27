@@ -9,7 +9,7 @@ test('checkSettings: whatever comes, the settings have their form', () => {
     { ...DEFAULTS, theme: 'dark', fontSize: 24, view: 'split' },
   );
   for (const value of [undefined, 1, 'x', [], {}, { more: 1 }]) assert.deepEqual(checkSettings(value, DEFAULTS), DEFAULTS);
-  const all = { lang: 'ja', theme: 'light', fontSize: 18, sidebar: false, view: 'source', lastRoot: '/a' } as const;
+  const all = { lang: 'ja', theme: 'light', fontSize: 18, sidebar: false, view: 'source', lastRoot: '/a', window: { x: -5, y: 6, width: 700, height: 500, maximized: true } } as const;
   assert.deepEqual(checkSettings({ ...all, more: 1 }, DEFAULTS), all);
 });
 

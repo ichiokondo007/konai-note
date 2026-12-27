@@ -103,7 +103,7 @@ exports.guarded = ({ check, dialog, expectSoon, message, press }) => async (debu
       write: [['a.md'], ['a.md', 1], [1, 'x'], ['a.md', one], [['a.md'], 'x']], writeBytes: [['a.md', 'x'], ['a.md', [1]], ['a.md', new ArrayBuffer(1)], [1, one]],
       createFile: [['new.md', 'x'], ['new.md'], [null, one]], writableDir: [[], [1]], copyText: [[], [1]], create: [['new.md'], ['new.md', 1], ['new.md', 'yes'], [1, true]],
       rename: [['a.md'], ['a.md', 1], [1, 'b.md']], trash: [[], [1], [['a.md']]], confirm: [[], ['x'], ['x', 1]],
-      openWithOs: [[], [1]], revealInFolder: [[], [1]], fetchImage: [[], [1]], relativePath: [[], [1]],
+      openWithOs: [[], [1]], revealInFolder: [[], [1]], fetchImage: [[], [1]], showing: [[], [1], [{}]], relativePath: [[], [1]],
     };
     const answered = [];
     for (const [name, all] of Object.entries(calls)) for (const args of all) {

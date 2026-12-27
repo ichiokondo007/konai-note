@@ -120,6 +120,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     pathText.textContent = path;
     // The first thing in the bar to be cut.
     pathText.title = path;
+    api.showing(path || null).catch((cause: unknown) => console.error(cause));
   }
 
   /** The frame has the new language already; the rest of the page takes it on in its turn. */

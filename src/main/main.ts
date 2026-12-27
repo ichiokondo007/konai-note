@@ -10,6 +10,8 @@ import type { KonaiNoteApi, MenuAction, Opened } from '../core/api.ts';
 import { langOf, t, type Key, type Lang } from '../core/i18n.ts';
 import { checkSettings, DEFAULTS } from '../core/settings.ts';
 import { shownName } from '../core/shownName.ts';
+import { SMALLEST } from '../core/windowPlace.ts';
+import { windowTitle } from '../core/windowTitle.ts';
 import { needsFullPath, target, typedIn } from './args.ts';
 import type { Target } from './args.ts';
 import { askThrough } from './ask.ts';
@@ -24,6 +26,7 @@ import { cutOff, keepQuiet } from './quiet.ts';
 import { openSettings, type SettingsFile } from './settingsFile.ts';
 import { showTextMenu } from './textMenu.ts';
 import { watch } from './watch.ts';
+import { placeFor, rememberPlace } from './window.ts';
 import { writableDir } from './writableDir.ts';
 import { orWhyNot } from './writeFailure.ts';
 
@@ -83,14 +86,16 @@ function statKind(p: string): 'dir' | 'file' | null {
   }
 }
 
+/** The root of a drive has no name of its own. */
+const nameOf = (root: string): string => path.basename(root) || root;
+
 function openedNow(): Opened {
   const sandboxed = isSandboxed((name) => app.commandLine.hasSwitch(name));
   if (!current) {
     const fullPathNeeded = needsFullPath(launchArgs(), typedAt);
     return { root: null, rootName: '', file: null, fullPathNeeded, notFound: fullPathNeeded ? null : launchArgs()[0] ?? null, sandboxed };
   }
-  // The root of a drive has no name of its own.
-  return { root: current.root, rootName: path.basename(current.root) || current.root, file: current.file, fullPathNeeded: false, notFound: null, sandboxed };
+  return { root: current.root, rootName: nameOf(current.root), file: current.file, fullPathNeeded: false, notFound: null, sandboxed };
 }
 
 function openRoot(): string {
@@ -122,10 +127,16 @@ function follow(): boolean {
   return followed;
 }
 
+/** What the title of the window says: file, or only the folder. */
+function showTitle(file: string | null): void {
+  BrowserWindow.getAllWindows()[0]?.setTitle(windowTitle(APP_NAME, current && nameOf(current.root), file));
+}
+
 /** The opened folder is another one: no more is told of the one before, and this one is opened at the next start. */
 function openedFolder(): void {
   stopWatching();
   stopWatching = () => {};
+  showTitle(null);
   if (current) settings.change({ lastRoot: current.root }).catch((cause: unknown) => console.error(cause));
 }
 
@@ -186,13 +197,14 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'on
   settings: async () => settings.now,
   saveSettings: async (value) => {
     const before = settings.now;
-    const saved = settings.change({ ...checkSettings(value, before), lastRoot: before.lastRoot });
+    const saved = settings.change({ ...checkSettings(value, before), lastRoot: before.lastRoot, window: before.window });
     const { lang, theme } = settings.now;
     if (lang !== before.lang) Menu.setApplicationMenu(buildMenu(lang));
     nativeTheme.themeSource = theme;
     await saved;
   },
   opened: async () => openedNow(),
+  showing: async (file) => showTitle(file === null ? null : str(file)),
   pickFolder: async () => {
     const { canceled, filePaths } = await showOpenDialog({ properties: ['openDirectory'] });
     if (canceled || !filePaths[0]) return false;
@@ -391,12 +403,12 @@ function saveBeforeClosing(win: BrowserWindow): void {
 const backgroundColor = (): string => (nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#ffffff');
 
 function createWindow(): void {
+  const { window: saved } = settings.now;
   const win = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    minWidth: 640,
-    minHeight: 480,
-    title: APP_NAME,
+    ...placeFor(saved),
+    minWidth: SMALLEST.width,
+    minHeight: SMALLEST.height,
+    title: windowTitle(APP_NAME, current && nameOf(current.root), null),
     backgroundColor: backgroundColor(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -407,6 +419,7 @@ function createWindow(): void {
       spellcheck: false,
     },
   });
+  if (saved?.maximized) win.maximize();
   own.add(win.webContents);
   win.loadURL(page);
   // This app never navigates away from its own page or opens other windows.
@@ -414,6 +427,8 @@ function createWindow(): void {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.on('page-title-updated', (e) => e.preventDefault());
   showTextMenu(win, say);
+  // Before saveBeforeClosing: that waits until the settings are written.
+  rememberPlace(win, saved, (place) => { settings.change({ window: place }).catch((cause: unknown) => console.error(cause)); });
   saveBeforeClosing(win);
 }
 

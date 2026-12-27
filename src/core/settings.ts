@@ -1,6 +1,7 @@
 // What the app remembers from one start to the next.
 import type { View } from './api.ts';
 import type { Lang } from './i18n.ts';
+import { checkPlace, type WindowPlace } from './windowPlace.ts';
 
 export const THEMES = ['system', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
@@ -17,6 +18,8 @@ export interface Settings {
   view: View;
   /** The folder that was open last, as an absolute path of the OS. */
   lastRoot: string | null;
+  /** null: the app has not been closed yet. */
+  window: WindowPlace | null;
 }
 
 /** 100% */
@@ -25,7 +28,7 @@ const SMALLEST = 12;
 const LARGEST = 24;
 
 /** lang is only a stand-in: the main process puts that of the OS in its place. */
-export const DEFAULTS: Settings = { lang: 'en', theme: 'system', fontSize: FONT_SIZE, sidebar: true, view: 'preview', lastRoot: null };
+export const DEFAULTS: Settings = { lang: 'en', theme: 'system', fontSize: FONT_SIZE, sidebar: true, view: 'preview', lastRoot: null, window: null };
 
 /** On Linux, or on Windows (a drive, or a folder of the network). */
 const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
@@ -44,6 +47,7 @@ export function checkSettings(value: unknown, defaults: Settings): Settings {
     sidebar: typeof sidebar === 'boolean' ? sidebar : defaults.sidebar,
     view: oneOf(['preview', 'source', 'split'], given.view, defaults.view),
     lastRoot: lastRoot === null || (typeof lastRoot === 'string' && ABSOLUTE.test(lastRoot)) ? lastRoot : defaults.lastRoot,
+    window: checkPlace(given.window) ?? defaults.window,
   };
 }
 

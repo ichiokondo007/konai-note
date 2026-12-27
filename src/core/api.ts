@@ -42,10 +42,12 @@ export interface KonaiNoteApi {
   settings(): Promise<Settings>;
   /**
    * Holds for the whole app at once (the colours of the page come from there, too), also when it rejects because it
-   * could not be written. lastRoot is the main process's own: what is given for it does not count.
+   * could not be written. lastRoot and window are the main process's own: what is given for them does not count.
    */
   saveSettings(settings: Settings): Promise<void>;
   opened(): Promise<Opened>;
+  /** What is shown now, for the title of the window; null: nothing. */
+  showing(path: string | null): Promise<void>;
   /** Asks for a folder; false when the user cancels. The opened folder stays as it is until openPicked. */
   pickFolder(): Promise<boolean>;
   /** The folder picked last becomes the opened one. Save and close what is open before: its paths are of the old one. */
