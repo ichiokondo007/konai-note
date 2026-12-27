@@ -17,12 +17,13 @@ import { osActions } from './osActions.ts';
 import { painted } from './painted.ts';
 import { createSideEdge } from './sideEdge.ts';
 import { createSettingsBar } from './settingsBar.ts';
+import { createTextViewer, type TextViewer } from './textViewer.ts';
 import { createTree, type Tree } from './tree.ts';
 import { createViewButtons, whyNot } from './viewButtons.ts';
-import { noticeView, pictureView, textView } from './viewers.ts';
+import { noticeView, pictureView } from './viewers.ts';
 
-/** What is on the right. kind is a FileKind, a FileContent's kind when that cannot be shown, `failed`, or `none`. */
-interface Shown { file: string | null; kind: string; note: Note | null }
+/** What is on the right. kind is a FileKind, a FileContent's kind when that cannot be shown, `failed`, or `none`. text: a file that is only shown. */
+interface Shown { file: string | null; kind: string; note: Note | null; text?: TextViewer }
 const NOTHING: Shown = { file: null, kind: 'none', note: null };
 
 /** What the bottom bar says of a note. */
@@ -133,6 +134,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     showHint();
     return keepingFocus(content, noteNow, () => inTurn('viewFailed', async () => {
       await shown.note?.relabel();
+      shown.text?.relabel();
       // A message in the place of a file.
       if (shown.file !== null && !shown.note && content.querySelector('.notice')) await showAgain(shown.file);
     }));
@@ -215,6 +217,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   }
 
   function empty(): void {
+    shown.text?.close();
     shown = NOTHING;
     message.clear(NOTE_MESSAGES);
     fileName.textContent = '';
@@ -301,7 +304,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   }
 
   /** Puts what path is into host. */
-  async function fill(host: HTMLElement, path: string): Promise<{ kind: string; note: Note | null }> {
+  async function fill(host: HTMLElement, path: string): Promise<Omit<Shown, 'file'>> {
     const kind = fileKind(path);
     if (kind === 'image') {
       const picture = await pictureView(path);
@@ -325,8 +328,9 @@ export async function startShell(app: HTMLElement): Promise<void> {
         if (file.notSavable) message.show('notSavable');
         return { kind, note };
       }
-      host.append(textView(file.text));
-      return { kind, note: null };
+      const text = createTextViewer(file.text, say);
+      host.append(text.element);
+      return { kind, note: null, text };
     }
     if (file.kind === 'missing') host.append(noticeView(say('missing')));
     else if (file.kind === 'tooLarge') host.append(withOs(say('tooLarge', { size: (file.bytes / 1024 / 1024).toFixed(1) }), path));
@@ -569,7 +573,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
       case 'save': if (shown.note) void save(shown.note); break;
       case 'undo':
       case 'redo': stepHistory(action); break;
-      case 'find': shown.note?.find(); break;
+      case 'find': (shown.note ?? shown.text)?.find(); break;
       case 'toggleSide': toggleSide(); break;
       case 'preview':
       case 'source':

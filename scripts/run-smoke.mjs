@@ -189,7 +189,11 @@ const STEPS = {
     })]];
   },
   daily: () => {
-    const dir = project('daily', { 'docs/api.md': '# API\n', 'x.ts': 'const x = 1;\n', 'note.md': NOTE });
+    const dir = project('daily', { 'docs/api.md': '# API\n', 'x.ts': 'const x = 1;\n', 'note.md': NOTE,
+      // At its end, a line that is wider than the window.
+      'long.ts': `${Array.from({ length: 200 }, (_, i) => `const value${i} = ${i};`).join('\n')}\n// Value ${'-'.repeat(400)} farthest\n`,
+      'large.txt': 'a line of a large file, as some logs are\n'.repeat(120000),
+    });
     project('daily-other', { 'other.md': '' });
     // The screens of the headless window. On Windows it is a real one, on the screens there are.
     const TWO = '--screen-info={1600x1000}{1200x900}';
@@ -198,6 +202,9 @@ const STEPS = {
       if (process.platform === 'win32') settings.window.x += 20000;
       writeFileSync(settingsOf('daily'), JSON.stringify(settings));
       return ['--screen-info={740x500}', dir];
+    }, () => {
+      rmSync(settingsOf('daily'));
+      return [TWO, dir];
     }];
   },
   settings: () => {

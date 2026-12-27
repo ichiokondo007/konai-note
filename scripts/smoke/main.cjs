@@ -18,6 +18,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { failedSave } = require('./failedSave.cjs');
+const { daily } = require('./daily.cjs');
 const { windowChecks } = require('./window.cjs');
 const { framesCanCall, guarded } = require('./guarded.cjs');
 
@@ -3314,7 +3315,7 @@ const steps = {
   outside: [outside],
   images: [images, imagesBlocked, emptyParagraphs],
   view: [view],
-  daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone })],
+  daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }), daily({ check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };
 
@@ -3346,8 +3347,8 @@ app.whenReady().then(async () => {
     check(name, there, `not in the console: ${pattern}`);
     for (let i = problems.length - 1; i >= 0; i--) if (pattern.test(problems[i])) problems.splice(i, 1);
   };
-  // Nearer to the size a person has; the headless window is small.
-  if (process.env.KONAI_NOTE_SHOTS) BrowserWindow.fromWebContents(wc).setContentSize(1100, 700);
+  // Nearer to the size a person has; the headless window is small, but for the step daily, which says how large the screens are.
+  if (process.env.KONAI_NOTE_SHOTS && step !== 'daily') BrowserWindow.fromWebContents(wc).setContentSize(1100, 700);
   // The page puts it there when it has shown what it was started with.
   const up = await until(() => js('!!window.__konaiNoteDebug').catch(() => false), Boolean, 300);
   check('the page starts', up, problems.join(' | '));
