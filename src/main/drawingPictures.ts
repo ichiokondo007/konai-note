@@ -10,10 +10,21 @@ import { ASSET } from '../core/mayWrite.ts';
 import { markOf, withMark } from '../core/pngMark.ts';
 import { drawingFile, listDrawings, putPicture, readPicture } from './drawingFiles.ts';
 import type { KonaiDraw } from './konaiDraw.ts';
+import { orNull, whileHeld } from './projectFs.ts';
 import { inRealTime, type WatchParts } from './watch.ts';
 
 /** How long nothing may have changed before it is looked at: one save, or a `git pull`, is many changes. */
 const QUIET_MS = 500;
+/** How long that is waited for in a folder that is never quiet. */
+const LONGEST_MS = 10_000;
+/**
+ * How late the notice of a change may come, at the most: the watcher gathers them for a moment (watch.ts), and this
+ * process may be busy. What was seen less long ago may be half of a `git pull`.
+ */
+const LATE_MS = 5000;
+/** How long one that has failed is left alone; twice as long each time that it fails again, up to the second. */
+const AGAIN_MS = 60_000;
+const AGAIN_AT_MOST_MS = 60 * 60_000;
 
 /** For one folder: another one gets its own. None of these rejects. */
 export interface DrawingPictures {
@@ -22,8 +33,8 @@ export interface DrawingPictures {
   /** What the watcher tells. All is looked at when it is about a drawing or a picture, or does not say what it is about. */
   changed(paths: string[]): void;
   /**
-   * To be called at each try to follow the folder, whether that works or not. Resolves when all was looked at; what is
-   * drawn after it is not waited for.
+   * To be called at each try to follow the folder, whether that works or not, and when there is another konai-draw: also
+   * what has failed is tried again at once. Resolves when all was looked at; what is drawn after it is not waited for.
    */
   lookAtAll(): Promise<void>;
   /** See KonaiNoteApi. */
@@ -44,13 +55,16 @@ export interface DrawingPicturesHost {
   onDrawFailed(why: 'none' | 'failed'): void;
   /** For the tests. */
   later?: WatchParts['later'];
+  /** ms since any time. */
+  now?: () => number;
 }
 
 /** A drawing and its picture, as they were read. */
 interface Pair {
   /** The drawing itself (links followed), for konai-draw. */
   file: string;
-  state: Drawing['state'];
+  /** unreadable: it is there, but another program holds it, or it may not be read. */
+  state: Drawing['state'] | 'unreadable';
   /** Of what is drawn; '' when that is nothing. */
   hash: string;
   /** Of all bytes of the picture; null: there is none. */
@@ -60,16 +74,24 @@ interface Pair {
   writable: boolean;
 }
 
+/**
+ * What is known of a drawing: by looks, and by the picture that was written here. What else is seen while that is made may
+ * be half of a change.
+ */
 interface Known {
+  /** One that could not be read yet counts as drawn: it is named as one, and that it fails is told. */
   state: Drawing['state'];
-  hash: string;
+  /** Its picture. */
+  png: string | null;
   /**
-   * The drawing that was there when its picture was first seen as it is now: another one by now was changed after it.
-   * null: that is not known.
+   * The hash of the drawing that this picture belongs to: the one that was there when the picture was first seen, and all
+   * was quiet. Another one by now was changed after it. null: that is not known.
    */
-  since: { hash: string; png: string | null } | null;
-  /** The last failure: why, and with what hash. null: none, or it was made since. */
-  failed: string | null;
+  since: string | null;
+  /** When the picture, or since, was first seen. */
+  at: number;
+  /** The last failure, with what it was of (sameAs), and until when that is left alone. null: none, or it was made since. */
+  failed: { why: 'none' | 'failed'; hash: string; of: string; wait: number; until: number } | null;
 }
 
 const sha256 = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
@@ -77,7 +99,10 @@ const sha256 = (data: string | Uint8Array): string => createHash('sha256').updat
 /** Whether a notice of this path may be about a drawing or its picture. Windows may only tell the folder. */
 const isAbout = (path: string): boolean => ['', ASSET, DRAWINGS].includes(path) || pictureOf(path) !== null || drawingOf(path) !== null;
 
-export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, later = inRealTime }: DrawingPicturesHost): DrawingPictures {
+/** The same for two pairs when neither the drawing nor the picture is another one. */
+const sameAs = ({ state, hash, png, writable }: Pair): string => [state, hash, png, writable].join();
+
+export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, later = inRealTime, now = () => performance.now() }: DrawingPicturesHost): DrawingPictures {
   const over = new AbortController();
   const known = new Map<string, Known>();
   let told: Drawing[] = [];
@@ -86,12 +111,13 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
 
   /** Those whose picture is to be made, each with who has asked for it: no one when it is by itself. */
   const waiting = new Map<string, ((how: Redrawn) => void)[]>();
-  /** The one that is being made. */
+  /** The one that is being made, and of what. */
   let current: string | null = null;
+  let making: Pair | null = null;
   let atWork: Promise<void> | null = null;
 
-  /** Something has changed that was not looked at yet, and more may come. */
-  let stirred = false;
+  /** Since when something has changed that was not looked at in quiet yet, and more may come; null: there is nothing. */
+  let stirred: number | null = null;
   let cancel = (): void => {};
 
   function tell(): void {
@@ -103,69 +129,94 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
     onDrawings(all);
   }
 
+  async function readDrawing(file: string): Promise<Pick<Pair, 'state' | 'hash'> | null> {
+    try {
+      const text = await orNull(whileHeld(() => fs.readFile(file, 'utf8')));
+      if (text === null) return null;
+      const content = drawingContent(text);
+      return { state: content.kind, hash: content.kind === 'drawn' ? sha256(content.content) : '' };
+    } catch {
+      return { state: 'unreadable', hash: '' };
+    }
+  }
+
   /** null: there is no such drawing. */
   async function readPair(drawing: string): Promise<Pair | null> {
     const file = await drawingFile(root, drawing).catch(() => null);
-    if (file === null) return null;
-    // One that cannot be read is no drawing for now.
-    const content = drawingContent(await fs.readFile(file, 'utf8').catch(() => ''));
-    const read = { file, state: content.kind, hash: content.kind === 'drawn' ? sha256(content.content) : '' };
+    const read = file === null ? null : await readDrawing(file);
+    if (file === null || read === null) return null;
     try {
       const png = await readPicture(root, pictureOf(drawing)!);
-      return { ...read, png: png && sha256(png), mark: png && markOf(png), writable: true };
+      return { file, ...read, png: png && sha256(png), mark: png && markOf(png), writable: true };
     } catch {
-      return { ...read, png: null, mark: null, writable: false };
+      return { file, ...read, png: null, mark: null, writable: false };
     }
   }
 
-  /** Reads a pair, and notes what is known by it. isListed: it was just found; else only one that is known is noted. */
-  async function see(drawing: string, isListed = false): Promise<Pair | null> {
-    const pair = await readPair(drawing);
-    const before = known.get(drawing);
-    if (pair === null) known.delete(drawing);
-    else if (before || isListed) {
-      let since = before?.since ?? null;
-      if (pair.writable && pair.state !== 'notDrawing' && (since === null || since.png !== pair.png)) {
-        // While more may come, a picture may be there before its drawing: that is no pair.
-        since = stirred ? null : { hash: pair.hash, png: pair.png };
-      }
-      known.set(drawing, { state: pair.state, hash: pair.hash, since, failed: before?.failed ?? null });
-    }
-    return pair;
+  /** Notes what a look has seen. */
+  function note(drawing: string, { state, hash, png, writable }: Pair): Known {
+    let one = known.get(drawing);
+    if (!one || (writable && one.png !== png)) one = { state: one?.state ?? 'drawn', png, since: null, at: now(), failed: one?.failed ?? null };
+    known.set(drawing, one);
+    if (state !== 'unreadable') one.state = state;
+    // While more may come, a picture may be there before its drawing: that is no pair.
+    if (one.since === null && stirred === null && writable && (state === 'drawn' || state === 'empty')) Object.assign(one, { since: hash, at: now() });
+    return one;
   }
 
-  /** Whether the picture is to be made by itself. */
-  function isOld(drawing: string, { hash, png, mark }: Pair): boolean {
-    const since = known.get(drawing)?.since ?? null;
-    return mustMake(hash, png === null ? null : { mark }, since !== null && since.png === png && since.hash !== hash);
+  /** Whether the picture is to be made by itself. It is not when it is another one than that of the last look. */
+  function isOld({ since, png }: Known, pair: Pair): boolean {
+    return pair.png === png && mustMake(pair.hash, png === null ? null : { mark: pair.mark }, since !== null && since !== pair.hash);
   }
+
+  /** Whether the picture is not just coming from outside, maybe with a drawing that is not there yet. */
+  const isSettled = ({ at }: Known): boolean => stirred === null || now() - at >= LATE_MS;
 
   /** null: the drawing is gone. */
   async function make(drawing: string, isAsked: boolean): Promise<Redrawn | null> {
-    let anyway = isAsked;
-    for (let pair = await see(drawing); ;) {
+    for (;;) {
+      const pair = await readPair(drawing);
       if (over.signal.aborted) return 'failed';
-      if (pair === null) return null;
+      const one = known.get(drawing);
+      if (pair === null || !one) {
+        known.delete(drawing);
+        return null;
+      }
+      const before = making;
+      making = pair;
+      // Another picture came meanwhile: that one stays, or the next look has it made. What was asked for was to replace
+      // the one that was there then.
+      if (isAsked && before && pair.png !== null && pair.png !== before.png) return 'same';
+      if (pair.state === 'unreadable') return 'failed';
+      one.state = pair.state;
       if (pair.state !== 'drawn') return pair.state;
-      const before = pair;
-      if (!before.writable) return 'failed';
-      if (!anyway && !isOld(drawing, before)) return 'same';
-      const png = await render(before.file, over.signal);
+      if (!pair.writable) return 'failed';
+      if (!isAsked && !isOld(one, pair)) return 'same';
+
+      const png = await render(pair.file, over.signal);
       if (png === 'none') return png;
-      const isStill = async (): Promise<boolean> => isDeepStrictEqual(await see(drawing), before) && !over.signal.aborted;
+      const isStill = async (): Promise<boolean> => isDeepStrictEqual(await readPair(drawing), pair) && !over.signal.aborted;
       if (png === 'failed') {
         // It may have been given half a file.
         if (await isStill()) return png;
-      } else {
-        const put = await putPicture(root, pictureOf(drawing)!, withMark(png, before.hash), isStill);
-        if (put !== 'refused') {
-          toldWhy.clear();
-          return put === 'written' ? 'made' : 'same';
-        }
+        continue;
       }
-      pair = await see(drawing);
-      // What was asked for was to replace the picture that was there then.
-      anyway &&= pair?.png === before.png;
+      const marked = withMark(png, pair.hash);
+      let isLeft = false;
+      const put = await putPicture(root, pictureOf(drawing)!, marked, async () => {
+        const is = known.get(drawing);
+        // A notice has come since the look: the next one decides.
+        isLeft = !isAsked && !(is && isSettled(is));
+        return !isLeft && await isStill();
+      });
+      if (put === 'refused') {
+        if (isLeft) return 'same';
+        continue;
+      }
+      toldWhy.clear();
+      // These belong together, whatever comes: no look is needed to know that.
+      Object.assign(known.get(drawing) ?? {}, { png: sha256(marked), since: pair.hash, at: -Infinity });
+      return put === 'written' ? 'made' : 'same';
     }
   }
 
@@ -180,6 +231,7 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
       const drawing = current;
       const askers = waiting.get(drawing)!;
       waiting.delete(drawing);
+      making = null;
       tell();
       const how = await make(drawing, askers.length > 0).catch((cause: unknown) => {
         console.error(cause);
@@ -194,15 +246,18 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
 
   function noteFailure(drawing: string, how: Redrawn | null, isAsked: boolean): void {
     const one = known.get(drawing);
-    if (!one) return;
+    if (!one || !making) return;
     if (how !== 'none' && how !== 'failed') {
       one.failed = null;
       return;
     }
     const before = one.failed;
-    one.failed = `${how} ${one.hash}`;
+    const { hash } = making;
+    const of = sameAs(making);
+    const wait = before?.why === 'failed' && before.of === of ? Math.min(2 * before.wait, AGAIN_AT_MOST_MS) : AGAIN_MS;
+    one.failed = { why: how, hash, of, wait, until: now() + wait };
     // One that fails each time is not told again for each other one that is made between.
-    if (isAsked || before === one.failed || toldWhy.has(how)) return;
+    if (isAsked || (before?.why === how && before.hash === hash) || toldWhy.has(how)) return;
     toldWhy.add(how);
     onDrawFailed(how);
   }
@@ -212,16 +267,30 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
     tell();
   }
 
+  /** Whether a look has the picture made. isEager: what has failed is not left alone. */
+  function isTurn(drawing: string, one: Known, pair: Pair, isEager: boolean): boolean {
+    if (waiting.has(drawing) || (drawing === current && making && sameAs(making) === sameAs(pair))) return false;
+    // No program is started where there is none: that may be tried each time.
+    if (!isEager && one.failed?.why === 'failed' && one.failed.of === sameAs(pair) && now() < one.failed.until) return false;
+    // Where it cannot be read, or no picture can be written, the person is to hear of it.
+    if (pair.state === 'unreadable' || (pair.state === 'drawn' && !pair.writable)) return true;
+    return pair.state === 'drawn' && isSettled(one) && isOld(one, pair);
+  }
+
+  /** The next look is eager: see isTurn. */
+  let eager = false;
   async function look(): Promise<void> {
     if (over.signal.aborted) return;
+    const isEager = eager;
+    eager = false;
     try {
       const drawings = await listDrawings(root);
       for (const drawing of known.keys()) if (!drawings.includes(drawing)) known.delete(drawing);
       for (const drawing of drawings) {
-        const pair = await see(drawing, true);
+        const pair = await readPair(drawing);
         if (over.signal.aborted) return;
-        // Where none can be written, the person is to hear of it.
-        if (pair?.state === 'drawn' && (!pair.writable || isOld(drawing, pair)) && !waiting.has(drawing)) waiting.set(drawing, []);
+        if (pair === null) known.delete(drawing);
+        else if (isTurn(drawing, note(drawing, pair), pair, isEager)) waiting.set(drawing, []);
       }
     } catch (cause) {
       console.error(cause);
@@ -232,7 +301,7 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
   /** One look after another; one that has not begun is enough for all who ask. */
   let looks: Promise<void> = Promise.resolve();
   let nextLook: Promise<void> | null = null;
-  function lookAtAll(): Promise<void> {
+  function lookSoon(): Promise<void> {
     nextLook ??= looks = looks.then(() => {
       nextLook = null;
       return look();
@@ -240,21 +309,38 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
     return nextLook;
   }
 
+  /** Looks when nothing has changed for a moment. In between, when that takes too long: not in quiet, and it waits on. */
+  function waitForQuiet(): void {
+    cancel();
+    const left = stirred! + LONGEST_MS - now();
+    cancel = later(() => {
+      if (left < QUIET_MS) {
+        stirred = now();
+        waitForQuiet();
+      } else stirred = null;
+      void lookSoon();
+    }, Math.max(Math.min(left, QUIET_MS), 0));
+  }
+
   return {
     get all() { return told; },
     changed: (paths) => {
-      if (over.signal.aborted || (paths.length > 0 && !paths.some(isAbout))) return;
-      cancel();
-      stirred = true;
-      cancel = later(() => {
-        stirred = false;
-        void lookAtAll();
-      }, QUIET_MS);
+      if (over.signal.aborted) return;
+      if (paths.length === 0 || paths.some(isAbout)) {
+        stirred ??= now();
+        // The change may have been there before its notice: what was a pair just now may be half of it.
+        for (const one of known.values()) if (now() - one.at < LATE_MS) one.since = null;
+      }
+      // Whatever else changes: it may be of the same `git pull`, which goes on.
+      if (stirred !== null) waitForQuiet();
     },
-    lookAtAll,
+    lookAtAll: () => {
+      eager = true;
+      return lookSoon();
+    },
     redraw: async (drawing) => {
       // A new one; or none, or another name for one: only the names on the disk are taken.
-      if (!known.has(drawing)) await lookAtAll();
+      if (!known.has(drawing)) await lookSoon();
       if (over.signal.aborted || !known.has(drawing)) return 'failed';
       return new Promise((resolve) => {
         waiting.set(drawing, [...waiting.get(drawing) ?? [], resolve]);

@@ -30,8 +30,9 @@ export interface FetchedImage { bytes: Uint8Array; type: string }
 /**
  * A drawing of konai-draw and its picture (drawings.ts), as they are named on the disk; the picture may not be there yet.
  * empty: there is nothing in it to be drawn; notDrawing: it cannot be read as a drawing. Neither gets a new picture, and
- * the old one stays. making: its picture waits to be made, or is being made: with some konai-draw that takes 10 seconds
- * and more for each.
+ * the old one stays. One that another program holds just now is as it was before, or drawn when it is new. making: its
+ * picture waits to be made, or is being made: with some konai-draw that takes 10 seconds and more for each. One that
+ * could not be made is tried again later, and is not making until then.
  */
 export interface Drawing { drawing: string; picture: string; state: 'drawn' | 'empty' | 'notDrawing'; making: boolean }
 

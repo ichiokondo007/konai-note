@@ -214,20 +214,23 @@ async function isSavable(root: string, rel: string): Promise<boolean> {
   }
 }
 
-/** The waits (ms) between the tries of a rename. */
+/** The waits (ms) between the tries of whileHeld. */
 const WAITS = [20, 50, 100, 200, 400];
 
-/** On Windows a rename fails while another program (a virus scanner, an indexer) holds the file, mostly for a moment. */
-async function replaceFile(tmp: string, file: string): Promise<void> {
+/**
+ * Does something with a file, again when it fails: on Windows it does while another program (a virus scanner, an indexer)
+ * holds the file, mostly for a moment.
+ */
+export async function whileHeld<T>(work: () => Promise<T>): Promise<T> {
   for (const wait of process.platform === 'win32' ? WAITS : []) {
     try {
-      return await fs.rename(tmp, file);
+      return await work();
     } catch (err) {
       if (!['EPERM', 'EBUSY', 'EACCES'].includes(String(codeOf(err)))) throw err;
       await sleep(wait);
     }
   }
-  await fs.rename(tmp, file);
+  return work();
 }
 
 /** Another form needs another pattern in leftovers.ts. */
@@ -235,8 +238,8 @@ export const tmpBeside = (file: string): string => path.join(path.dirname(file),
 
 /**
  * Written beside the file and put in its place: no one sees half a file, and a failure leaves the old one. abs is taken
- * as it is, wherever it leads: for what the page names there is write. may is asked last, when all is on the disk: false,
- * and the old one stays, when it says no.
+ * as it is, wherever it leads: for what the page names there is write. may is asked last, when all is on the disk, and
+ * before each try: false, and the old one stays, when it says no.
  */
 export async function writeAtomic(abs: string, data: string | Uint8Array, may: () => Promise<boolean> = async () => true): Promise<boolean> {
   // Through a symlink, the file it leads to is written and the link stays.
@@ -250,12 +253,13 @@ export async function writeAtomic(abs: string, data: string | Uint8Array, may: (
     await fs.writeFile(tmp, data, { flag: 'wx', flush: true, mode });
     // The umask may have taken some of the old permissions away.
     if (old) await fs.chmod(tmp, mode);
-    if (await may()) {
-      await replaceFile(tmp, file);
+    const isWritten = await whileHeld(async () => {
+      if (!await may()) return false;
+      await fs.rename(tmp, file);
       return true;
-    }
-    await fs.rm(tmp, { force: true });
-    return false;
+    });
+    if (!isWritten) await fs.rm(tmp, { force: true });
+    return isWritten;
   } catch (err) {
     await fs.rm(tmp, { force: true }).catch(() => undefined);
     throw err;

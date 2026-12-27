@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DRAWINGS, drawingName, drawingOf, EMPTY_DRAWING, pictureOf } from '../core/drawings.ts';
 import { ASSET } from '../core/mayWrite.ts';
 import { basename, dirname, fileKind, join } from '../core/paths.ts';
-import { changeablePath, createAt, locateChangeable, orNull, writablePath, writeAtomic } from './projectFs.ts';
+import { changeablePath, createAt, locateChangeable, orNull, whileHeld, writablePath, writeAtomic } from './projectFs.ts';
 
 /**
  * The file itself (symlinks followed) of a drawing, for konai-draw; fails when it is not right in asset/konai/, when it is
@@ -98,15 +98,17 @@ async function picturePath(root: string, picture: string): Promise<string> {
 
 /** The picture of a drawing as it is now; null: there is none. Fails where putPicture would, for its place. */
 export async function readPicture(root: string, picture: string): Promise<Uint8Array | null> {
-  return orNull(fs.readFile(await picturePath(root, picture)));
+  const abs = await picturePath(root, picture);
+  return orNull(whileHeld(() => fs.readFile(abs)));
 }
 
 /**
  * Puts the picture of a drawing in its place. One with the same bytes is left as it is: it is a file that is committed.
- * Fails where picturePath does. may is asked right before it takes its place; refused: it said no, and nothing has changed.
+ * Fails where picturePath does. may is asked right before it takes its place, and before it is said to be the same;
+ * refused: it said no, and nothing has changed.
  */
-export async function putPicture(root: string, picture: string, png: Uint8Array, may?: () => Promise<boolean>): Promise<'written' | 'same' | 'refused'> {
+export async function putPicture(root: string, picture: string, png: Uint8Array, may: () => Promise<boolean> = async () => true): Promise<'written' | 'same' | 'refused'> {
   const abs = await picturePath(root, picture);
-  if ((await orNull(fs.stat(abs)))?.size === png.length && (await fs.readFile(abs)).equals(png)) return 'same';
+  if ((await orNull(fs.stat(abs)))?.size === png.length && (await fs.readFile(abs)).equals(png)) return await may() ? 'same' : 'refused';
   return await writeAtomic(abs, png, may) ? 'written' : 'refused';
 }
