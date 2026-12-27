@@ -2,10 +2,10 @@
 // gets into the Markdown.
 import type { Key } from '../core/i18n.ts';
 import { imageName, type NoteImage } from '../core/imageName.ts';
+import { ASSET } from '../core/mayWrite.ts';
 import { basename, fileKind, isExternal, relativeLink, resolveLink, uniqueName } from '../core/paths.ts';
 import { assetUrl } from './viewers.ts';
 
-const ASSET = 'asset';
 const MAX_BYTES = 20 * 1024 * 1024;
 
 /** Why a file was not put into the note: key is what the person is told. Nothing went wrong in the app. */

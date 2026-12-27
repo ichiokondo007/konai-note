@@ -1,8 +1,7 @@
 // The settings in their file. Node only (no electron), so that the tests run it as it is.
 import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { checkSettings, type Settings } from '../core/settings.ts';
-import { write } from './projectFs.ts';
+import { writeAtomic } from './projectFs.ts';
 
 export interface SettingsFile {
   readonly now: Settings;
@@ -32,7 +31,7 @@ export function openSettings(file: string, defaults: Settings): SettingsFile {
       const done = queue.then(async () => {
         const text = textOf(now);
         if (text === written) return;
-        await write(path.dirname(file), path.basename(file), text);
+        await writeAtomic(file, text);
         written = text;
       });
       queue = done.catch(() => undefined);

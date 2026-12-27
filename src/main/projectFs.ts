@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Entry, FileContent } from '../core/api.ts';
+import { isAssetPicture, isNoteFile } from '../core/mayWrite.ts';
 import { openKind } from '../core/openKind.ts';
 import { compareEntries, fileKind, join } from '../core/paths.ts';
 
@@ -141,12 +142,23 @@ export async function relativePath(root: string, absolute: string): Promise<stri
   }
 }
 
-/** entryPath for what will be changed, moved or deleted: fails for the project's `.git` and all in it as well. */
-export async function changeablePath(root: string, rel: string): Promise<string> {
-  const { abs, real } = await locateEntry(root, rel);
-  for (const p of [path.relative(root, abs), real]) {
+async function locateChangeable(root: string, rel: string): Promise<Place> {
+  const place = await locateEntry(root, rel);
+  for (const p of [path.relative(root, place.abs), place.real]) {
     if (p.split(path.sep)[0].toLowerCase() === '.git') throw new Error('.git is not to be changed');
   }
+  return place;
+}
+
+/** entryPath for what will be changed, moved or deleted: fails for the project's `.git` and all in it as well. */
+export async function changeablePath(root: string, rel: string): Promise<string> {
+  return (await locateChangeable(root, rel)).abs;
+}
+
+/** changeablePath for a file to be written: also fails unless `may` (mayWrite.ts) takes it, and the file it leads to. */
+async function writablePath(root: string, rel: string, may: (path: string, real: string) => boolean): Promise<string> {
+  const { abs, real } = await locateChangeable(root, rel);
+  if (!may(rel, path.basename(real))) throw new Error('not a file to write');
   return abs;
 }
 
@@ -207,8 +219,11 @@ async function replaceFile(tmp: string, file: string): Promise<void> {
 /** Another form needs another pattern in leftovers.ts. */
 export const tmpBeside = (file: string): string => path.join(path.dirname(file), `.konai-note-${randomUUID()}.tmp`);
 
-/** Written beside the file and put in its place: no one sees half a file, and a failure leaves the old one. */
-async function writeAtomic(abs: string, data: string | Uint8Array): Promise<void> {
+/**
+ * Written beside the file and put in its place: no one sees half a file, and a failure leaves the old one. abs is taken
+ * as it is, wherever it leads: for what the page names there is write.
+ */
+export async function writeAtomic(abs: string, data: string | Uint8Array): Promise<void> {
   // Through a symlink, the file it leads to is written and the link stays.
   const file = await orNull(fs.realpath(abs)) ?? abs;
   const old = await orNull(fs.stat(file));
@@ -227,23 +242,24 @@ async function writeAtomic(abs: string, data: string | Uint8Array): Promise<void
   }
 }
 
+/** Only for a note. */
 export async function write(root: string, rel: string, text: string): Promise<void> {
-  await writeAtomic(await changeablePath(root, rel), text);
+  await writeAtomic(await writablePath(root, rel, isNoteFile), text);
 }
 
-/** Makes the folders on the way. */
+/** write for a note whose folder may be gone: makes the folders on the way. */
 export async function writeBytes(root: string, rel: string, bytes: Uint8Array): Promise<void> {
-  const abs = await changeablePath(root, rel);
+  const abs = await writablePath(root, rel, isNoteFile);
   await fs.mkdir(path.dirname(abs), { recursive: true });
   await writeAtomic(abs, bytes);
 }
 
 /**
- * writeBytes for a new file: false, and nothing written, when the name is taken by then. No one sees half a file: it
- * gets its name when all of it is on the disk.
+ * writeBytes for a new file, a note or a picture in asset/: false, and nothing written, when the name is taken by then.
+ * No one sees half a file: it gets its name when all of it is on the disk.
  */
 export async function createFile(root: string, rel: string, bytes: Uint8Array): Promise<boolean> {
-  const abs = await changeablePath(root, rel);
+  const abs = await writablePath(root, rel, (path, real) => isNoteFile(path, real) || isAssetPicture(path, real));
   await fs.mkdir(path.dirname(abs), { recursive: true });
   const tmp = tmpBeside(abs);
   try {
@@ -263,9 +279,9 @@ export async function createFile(root: string, rel: string, bytes: Uint8Array): 
   }
 }
 
-/** An empty file or folder; fails when the name is taken. */
+/** An empty note or folder; fails when the name is taken. */
 export async function create(root: string, rel: string, dir: boolean): Promise<void> {
-  const abs = await changeablePath(root, rel);
+  const abs = await (dir ? changeablePath(root, rel) : writablePath(root, rel, isNoteFile));
   if (dir) await fs.mkdir(abs);
   else await fs.writeFile(abs, '', { flag: 'wx' });
 }

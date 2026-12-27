@@ -102,8 +102,9 @@ test('nothing under .git is changed, and it can be read', async (t) => {
   assert.deepEqual(await fs.readdir(path.join(root, '.git')), ['config']);
   assert.deepEqual(await read(root, '.git/config'), { kind: 'text', text: 'c' });
   // Only that name: these are ordinary files.
-  await write(root, '.gitignore', 'x');
-  await write(root, '.github', 'x');
+  await rename(root, 'a.md', '.gitignore');
+  await create(root, '.github', true);
+  await write(root, '.github/a.md', 'x');
 });
 
 test('namesAnother: what Windows would take for another name, only there', () => {
@@ -234,19 +235,19 @@ test('write puts the text as it is and leaves no temporary file', async () => {
 });
 
 test('a write that fails leaves nothing behind', async () => {
-  await fs.mkdir(path.join(root, 'dir'));
+  await fs.mkdir(path.join(root, 'dir.md'));
   // The temporary file is written; putting it in the place of a folder is what fails.
-  await assert.rejects(write(root, 'dir', 'x'));
-  await assert.rejects(write(root, 'none/a.md', 'x'));
-  assert.deepEqual(await fs.readdir(root), ['dir']);
-  assert.deepEqual(await fs.readdir(path.join(root, 'dir')), []);
+  await assert.rejects(write(root, 'dir.md', 'x'), { code: /EISDIR|EPERM|EACCES/ });
+  await assert.rejects(write(root, 'none/a.md', 'x'), { code: 'ENOENT' });
+  assert.deepEqual(await fs.readdir(root), ['dir.md']);
+  assert.deepEqual(await fs.readdir(path.join(root, 'dir.md')), []);
 });
 
 test('write keeps the permissions', { skip: process.platform === 'win32' }, async () => {
-  await put('run.sh', 'old');
-  await fs.chmod(path.join(root, 'run.sh'), 0o777);
-  await write(root, 'run.sh', 'new');
-  assert.equal((await fs.stat(path.join(root, 'run.sh'))).mode & 0o777, 0o777);
+  await put('run.md', 'old');
+  await fs.chmod(path.join(root, 'run.md'), 0o777);
+  await write(root, 'run.md', 'new');
+  assert.equal((await fs.stat(path.join(root, 'run.md'))).mode & 0o777, 0o777);
 });
 
 test('the temporary file is never more open than the file', { skip: process.platform === 'win32' }, async (t) => {
@@ -298,9 +299,46 @@ test('rename changes only the case', async () => {
 
 test('writeBytes makes the folders on the way', async () => {
   const bytes = new Uint8Array([0x89, 0x50, 0, 0xff]);
-  await writeBytes(root, 'docs/asset/a.png', bytes);
-  assert.deepEqual(new Uint8Array(await fs.readFile(path.join(root, 'docs', 'asset', 'a.png'))), bytes);
-  assert.deepEqual(await fs.readdir(path.join(root, 'docs', 'asset')), ['a.png']);
+  await writeBytes(root, 'docs/deep/a.md', bytes);
+  assert.deepEqual(new Uint8Array(await fs.readFile(path.join(root, 'docs', 'deep', 'a.md'))), bytes);
+  assert.deepEqual(await fs.readdir(path.join(root, 'docs', 'deep')), ['a.md']);
+});
+
+test('only notes are written, and pictures in asset/ made', async () => {
+  await put('run.sh', 'old');
+  const none = new Uint8Array();
+  const refused = { message: 'not a file to write' };
+  for (const rel of ['run.sh', 'new.sh', 'new', '.bashrc', 'package.json', 'a.png', 'docs/a.png', 'asset/a.sh', 'asset/x/a.png', 'a.md/../run.sh', 'asset/../b.png']) {
+    await assert.rejects(write(root, rel, 'x'), refused, rel);
+    await assert.rejects(writeBytes(root, rel, none), refused, rel);
+    await assert.rejects(createFile(root, rel, none), refused, rel);
+    await assert.rejects(create(root, rel, false), refused, rel);
+  }
+  // Pictures are only made, never written over.
+  await assert.rejects(writeBytes(root, 'asset/a.png', none), refused);
+  await assert.rejects(write(root, 'asset/a.png', ''), refused);
+  assert.deepEqual(await fs.readdir(root), ['run.sh']);
+  assert.equal(await get('run.sh'), 'old');
+  assert.equal(await createFile(root, 'docs/b.md', none), true);
+  assert.equal(await createFile(root, 'asset/a.svg', none), true);
+});
+
+test('a link with the name of a note is written through only to a text', async (t) => {
+  await fs.mkdir(path.join(root, 'bin'));
+  for (const rel of ['bin/run.sh', 'Makefile', 'b.md', 'c.txt']) await put(rel, 'old');
+  if (!await link(t, path.join(root, 'bin', 'run.sh'), 'sh.md', 'file')) return;
+  await link(t, path.join(root, 'Makefile'), 'make.md', 'file');
+  await link(t, path.join(root, 'sh.md'), 'twice.md', 'file');
+  await link(t, path.join(root, 'b.md'), 'note.md', 'file');
+  await link(t, path.join(root, 'c.txt'), 'text.md', 'file');
+  for (const rel of ['sh.md', 'make.md', 'twice.md']) {
+    await assert.rejects(write(root, rel, 'new'), { message: 'not a file to write' }, rel);
+    await assert.rejects(writeBytes(root, rel, new Uint8Array()), { message: 'not a file to write' }, rel);
+    assert.deepEqual(await read(root, rel), { kind: 'text', text: 'old' });
+  }
+  await write(root, 'note.md', 'new');
+  await write(root, 'text.md', 'new');
+  assert.deepEqual([await get('bin/run.sh'), await get('Makefile'), await get('b.md'), await get('c.txt')], ['old', 'old', 'new', 'new']);
 });
 
 test('read: for a note that is open, what it holds itself is never too large or binary', async () => {
