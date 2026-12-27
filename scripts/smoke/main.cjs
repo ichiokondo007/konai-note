@@ -225,14 +225,20 @@ async function roundtrip(debug) {
   }
 }
 
-/** Waits until what `get` gives passes `test` (5 s at most, by default), and gives the last one. */
+/**
+ * Waits until what `get` gives passes `test` (5 s at most, by default), and gives the last one. When `get` throws,
+ * something it reads is not there yet (a file is being put in its place, a pane is being made); the last time, it is thrown.
+ */
 async function until(get, test, tries = 50) {
-  let value = await get();
-  for (let i = 0; i < tries && !test(value); i++) {
+  for (let i = 0; ; i++) {
+    try {
+      const value = await get();
+      if (i >= tries || test(value)) return value;
+    } catch (err) {
+      if (i >= tries) throw err;
+    }
     await sleep(100);
-    value = await get();
   }
-  return value;
 }
 
 /** `expected` against what `get` gives, once it is so or the time is up. */
@@ -262,6 +268,75 @@ async function click(wc, selector, button = 'left', hold = 0) {
   wc.sendInputEvent({ type: 'mouseDown', x, y, button, clickCount: 1 });
   await sleep(hold);
   wc.sendInputEvent({ type: 'mouseUp', x, y, button, clickCount: 1 });
+}
+
+/**
+ * CodeMirror says this when it needs more than 6 rounds to find out what is on the screen, as after a far jump in a long
+ * text: it guesses the heights of the lines it has not drawn, and scrolls when it knows better. It stops there, and asks
+ * for no other round itself; the scrolling it did brings one at the next frame. The source does not say that there always
+ * was some, so this is let go only when the editors on the page are seen to come to rest after it.
+ */
+const LOOP = 'Measure loop restarted more than 5 times';
+/**
+ * Notes in the page what comes of each LOOP: `true` when for two frames all that is on the screen was drawn, and the
+ * cursor in the line it is in; `gone` when no editor is left that was there; what is wrong when that takes over 5 s.
+ */
+const WATCH_LOOPS = `(() => {
+  window.__loops = [];
+  const wrong = (editor) => {
+    const box = editor.querySelector('.cm-scroller').getBoundingClientRect();
+    const seen = (r) => r.height > 0 && r.bottom > box.top && r.top < box.bottom;
+    if ([...editor.querySelectorAll('.cm-gap')].some((e) => seen(e.getBoundingClientRect()))) return 'not drawn';
+    const content = editor.querySelector('.cm-content');
+    const cursor = editor.querySelector('.cm-cursor-primary')?.getBoundingClientRect();
+    if (document.activeElement !== content || !cursor || !getSelection().isCollapsed) return null;
+    const at = getSelection().anchorNode;
+    const line = (at instanceof Element ? at : at.parentElement).closest('.cm-line')?.getBoundingClientRect();
+    if (!line || !seen(line)) return null;
+    const middle = (cursor.top + cursor.bottom) / 2;
+    return middle > line.top && middle < line.bottom ? null : 'the cursor is not in its line';
+  };
+  const { warn } = console;
+  console.warn = (...args) => {
+    warn(...args);
+    if (args[0] !== '${LOOP}') return;
+    const editors = [...document.querySelectorAll('.cm-editor')];
+    const place = window.__loops.push('waiting') - 1;
+    const end = performance.now() + 5000;
+    let still = 0;
+    const look = () => {
+      const left = editors.filter((e) => e.isConnected);
+      const why = left.map(wrong).find(Boolean) ?? null;
+      still = why ? 0 : still + 1;
+      if (left.length === 0) window.__loops[place] = 'gone';
+      else if (still === 2) window.__loops[place] = true;
+      else if (performance.now() > end) window.__loops[place] = why;
+      else requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  };
+})()`;
+
+/**
+ * Checks that the source has come to rest: all that is on the screen is drawn, the cursor stands in the line it is in,
+ * and `key`, one that goes to a line with another text, takes it there.
+ */
+async function sourceAtRest(js, wc, name, key) {
+  const look = () => js(`(() => {
+    const box = document.querySelector('.source .cm-scroller').getBoundingClientRect();
+    const seen = (r) => r.height > 0 && r.bottom > box.top && r.top < box.bottom;
+    const at = getSelection().anchorNode;
+    const line = (at instanceof Element ? at : at.parentElement).closest('.source .cm-line');
+    const [r, cursor] = [line, document.querySelector('.source .cm-cursor-primary')].map((e) => e.getBoundingClientRect());
+    const middle = (cursor.top + cursor.bottom) / 2;
+    return { line: line.textContent, cursor: seen(cursor) && middle > r.top && middle < r.bottom, drawn: ![...document.querySelectorAll('.source .cm-gap')].some((e) => seen(e.getBoundingClientRect())) };
+  })()`);
+  await js(`document.querySelector('.source .cm-content').focus({ preventScroll: true })`);
+  const before = await until(look, ({ cursor, drawn }) => cursor && drawn).catch(String);
+  press(wc, key);
+  const after = await until(look, ({ line, cursor, drawn }) => cursor && drawn && line !== before.line).catch(String);
+  const ok = [before, after].every(({ cursor, drawn }) => cursor && drawn) && before.line !== after.line;
+  check(name, ok, JSON.stringify([before, after]));
 }
 
 /** Presses an item of the menu bar. */
@@ -1559,7 +1634,8 @@ async function view(debug, js, wc, logged) {
   await expectSoon('view:split:scroll', async () => { const [l, r] = [await ratio(LEFT), await ratio('.note-scroll')]; return [Math.abs(l - 0.5) < 0.1, Math.abs(l - r) < 0.02]; }, [true, true]);
   // It moves the right by itself while it finds that out; when it is still, so is the right.
   const place = () => js(`document.querySelector('${LEFT}').scrollTop`);
-  const left = await place();
+  let before = null;
+  const left = await until(place, (now) => { const still = now === before; before = now; return still; });
   await until(async () => {
     await js(`document.querySelector('.note-scroll').scrollTop = 0; 0`);
     await sleep(300);
@@ -1741,6 +1817,7 @@ async function view(debug, js, wc, logged) {
   await expectSoon('view:large:split', async () => [await viewNow(), await message()], ['source', NO_SPLIT]);
   await type('大');
   await expectSoon('view:large:saved', async () => [disk('large.md').endsWith('\n大'), await dirty()], [true, false]);
+  await sourceAtRest(js, wc, 'view:large:at-rest', 'Up');
   // Ctrl+/ goes past the view it cannot have, and says that it is at work.
   await js(`(() => {
     window.said = [];
@@ -1763,6 +1840,7 @@ async function view(debug, js, wc, logged) {
   await js(`saying.disconnect()`);
   await keys('control+/');
   await expectSoon('view:large:key:back', viewNow, 'source');
+  await sourceAtRest(js, wc, 'view:large:key:back:at-rest', 'Down');
   await debug('open', 'README.md');
   await debug('setView', 'preview');
   await debug('open', 'huge.md');
@@ -1771,12 +1849,14 @@ async function view(debug, js, wc, logged) {
   await expectSoon('view:huge:key', message, '1 MB を超えるノートは、ソース表示だけで開けます');
   await debug('setView', 'split');
   check('view:huge:stays', await viewNow() === 'source', await viewNow());
+  await sourceAtRest(js, wc, 'view:huge:at-rest', 'Down');
   await debug('open', 'README.md');
   await expectSoon('view:large:over', async () => [await viewNow(), await notice()], ['preview', '']);
   // A small note that has become very large outside is not made into a preview.
   put('README.md', disk('huge.md'));
   tell('README.md');
   await expectSoon('view:grown-outside', async () => [await viewNow(), await text() === disk('huge.md'), await pressed(), await notice()], ['source', true, buttons(S, P, B), '大きいノートなので、ソース表示で開きました']);
+  await sourceAtRest(js, wc, 'view:grown-outside:at-rest', 'Down');
 }
 
 /** Drops files of the disk on the note, where the cursor is. Real ones, with their paths: the page cannot make them. */
@@ -2295,7 +2375,8 @@ async function imagesBlocked(debug, js) {
 }
 
 const settingsFile = path.join(profile, 'settings.json');
-const kept = () => { try { return JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch { return null; } };
+/** What is in it; nothing when it cannot be read. The app writes it a moment after a change: wait for what is wanted. */
+const kept = () => { try { return JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch { return {}; } };
 /** Everything the page says: its texts, and what the names, hints and placeholders of its parts are. */
 const SAID = `(() => {
   const said = [];
@@ -2339,8 +2420,8 @@ const slashItems = (js) => js(`[...document.querySelectorAll('.milkdown-slash-me
 async function settingsChanged(debug, js, wc, logged) {
   const { dir, disk, put, stamp, type, text, dirty, status, message, startComposition, endComposition } = noteTools('settings', debug, js);
   const { select, typeKeys } = typingTools(js, wc);
-  const project = kept();
-  check('settings:first', project?.lang === 'ja' && project.theme === 'system' && project.fontSize === 15 && project.sidebar && project.view === 'preview' && project.lastRoot === dir, JSON.stringify(project));
+  await expectSoon('settings:first', () => { const { lang, theme, fontSize, sidebar, view, lastRoot } = kept(); return { lang, theme, fontSize, sidebar, view, lastRoot }; },
+    { lang: 'ja', theme: 'system', fontSize: 15, sidebar: true, view: 'preview', lastRoot: dir });
   await expectSoon('settings:first:bar', () => js(BAR), ['−', '100%', '+', 'OS に合わせる', '日本語', 'EN']);
 
   // --- Language: nothing is lost by it, and nothing is written that no one has changed ---
@@ -2363,7 +2444,8 @@ async function settingsChanged(debug, js, wc, logged) {
   const toEnglish = async () => { await click(wc, OTHER_LANGUAGE); await expectSoon('settings:language:english', () => js(`document.documentElement.lang`), 'en'); };
   check('settings:english:menu-bar', !menuLabels().some((label) => JAPANESE.test(label)), String(menuLabels()));
   await back();
-  check('settings:japanese:menu-bar', menuLabels().includes('ファイル') && menuLabels().includes('文字を大きく'), String(menuLabels()));
+  // The page has the language first; the menu bar gets it from the main process.
+  await expectSoon('settings:japanese:menu-bar', () => ['ファイル', '文字を大きく'].filter((label) => menuLabels().includes(label)), ['ファイル', '文字を大きく']);
   await debug('open', 'README.md');
   await select('p', 4);
   press(wc, 'F', ['control']);
@@ -2567,6 +2649,7 @@ async function settingsChanged(debug, js, wc, logged) {
   await expectSoon('settings:size:source', () => js(`parseFloat(getComputedStyle(document.querySelector('.source .cm-content')).fontSize)`), 16.8);
   await debug('open', 'large.md');
   await expectSoon('settings:view:large', async () => [(await debug('state')).view, kept().view], ['source', 'split']);
+  await sourceAtRest(js, wc, 'settings:view:large:at-rest', 'Down');
   await debug('open', 'README.md');
   await expectSoon('settings:view', async () => (await debug('state')).view, 'split');
   press(wc, 'L', ['control', 'shift']);
@@ -2657,9 +2740,9 @@ async function openUnprotected(debug, js, wc) {
   await click(wc, OTHER_LANGUAGE);
   await expectSoon('open:unprotected:english', () => js(UNPROTECTED), 'Running without protection (the sandbox). See “sandbox” in the README');
   // On the disk, too, one after the other: the next start reads it there.
-  await expectSoon('open:unprotected:english:kept', () => kept()?.lang, 'en');
+  await expectSoon('open:unprotected:english:kept', () => kept().lang, 'en');
   await click(wc, OTHER_LANGUAGE);
-  await expectSoon('open:unprotected:japanese', async () => [await js(`document.documentElement.lang`), kept()?.lang], ['ja', 'ja']);
+  await expectSoon('open:unprotected:japanese', async () => [await js(`document.documentElement.lang`), kept().lang], ['ja', 'ja']);
 }
 
 /** The portable app is given `.`: it cannot know what that is, does not open its own folder, and says so. */
@@ -2670,9 +2753,9 @@ async function openPortable(debug, js, wc) {
   await click(wc, OTHER_LANGUAGE);
   await expectSoon('open:portable:english', said, 'The portable app cannot tell where it was called from. Give the full path of the folder or file.');
   // On the disk, too, one after the other: the next start reads it there.
-  await expectSoon('open:portable:english:kept', () => kept()?.lang, 'en');
+  await expectSoon('open:portable:english:kept', () => kept().lang, 'en');
   await click(wc, OTHER_LANGUAGE);
-  await expectSoon('open:portable:japanese', async () => [await js(`document.documentElement.lang`), kept()?.lang], ['ja', 'ja']);
+  await expectSoon('open:portable:japanese', async () => [await js(`document.documentElement.lang`), kept().lang], ['ja', 'ja']);
 }
 
 /** What is named on the command line is not there: that is said, and not only an empty window shown. */
@@ -2733,7 +2816,7 @@ async function settingsBroken(debug, js, wc) {
   check('settings:broken:left', fs.readFileSync(settingsFile, 'utf8') === '{broken', fs.readFileSync(settingsFile, 'utf8'));
   // On the welcome, too.
   await click(wc, OTHER_LANGUAGE);
-  await expectSoon('settings:welcome:english', async () => [await button(), kept()?.lang], ['Open folder', 'en']);
+  await expectSoon('settings:welcome:english', async () => [await button(), kept().lang], ['Open folder', 'en']);
   await click(wc, OTHER_LANGUAGE);
   await expectSoon('settings:welcome:japanese', button, 'フォルダを開く');
   if (process.env.KONAI_NOTE_SHOTS) {
@@ -2866,6 +2949,7 @@ async function writing(debug, js, wc) {
   await expectSoon('writing:table:last:tab:conversion', async () => (await cell())?.[2], 'yへ');
   await js(`window.addEventListener('keydown', (e) => { window.__inConversion = e.isComposing; }, { capture: true, once: true }); 0`);
   await key('Tab');
+  await until(() => js('window.__inConversion'), (there) => there !== undefined);
   check('writing:table:last:tab:composing', await js('window.__inConversion') === true && await rows() === 2 && (await cell())?.[2] === 'yへ', JSON.stringify([await js('window.__inConversion'), await rows(), await cell()]));
   await wc.debugger.sendCommand('Input.insertText', { text: 'へ' });
   await sleep(600);
@@ -2933,7 +3017,7 @@ async function writing(debug, js, wc) {
     await sleep(250);
     await keys();
     await sleep(1200);
-    check(`writing:line:${name}`, disk('line.md') === wanted, JSON.stringify(disk('line.md')));
+    await expectSoon(`writing:line:${name}`, () => disk('line.md'), wanted);
   };
   await splitLine('enter-at-start', async () => { await typeKeys('xy'); await key('Home'); await enter(); }, 'a\n\nxy\n\nb\\-c\n');
   await splitLine('enter-inside', async () => { await typeKeys('xy'); await key('Left'); await enter(); }, 'a\n\nx\n\ny\n\nb\\-c\n');
@@ -3188,7 +3272,11 @@ app.whenReady().then(async () => {
   // Chromium says this now and then when a note is opened: Crepe's handle beside a block (floating-ui) moves while the
   // text gets its size, and is told of that one frame later. Nothing is lost by it.
   const LATE = 'ResizeObserver loop completed with undelivered notifications.';
-  wc.on('console-message', (e) => { if (e.message !== LATE && (e.level === 'error' || e.level === 'warning')) problems.push(`${e.level}: ${e.message}`); });
+  let loops = 0;
+  wc.on('console-message', (e) => {
+    if (e.message === LOOP) loops++;
+    else if (e.message !== LATE && (e.level === 'error' || e.level === 'warning')) problems.push(`${e.level}: ${e.message}`);
+  });
   const js = (code) => wc.executeJavaScript(code);
   /** Checks that the page logged this, and takes it from the problems. */
   const logged = async (name, pattern) => {
@@ -3201,7 +3289,12 @@ app.whenReady().then(async () => {
   // The page puts it there when it has shown what it was started with.
   const up = await until(() => js('!!window.__konaiNoteDebug').catch(() => false), Boolean, 300);
   check('the page starts', up, problems.join(' | '));
+  if (up) await js(WATCH_LOOPS);
   if (up) await run((name, ...args) => js(`window.__konaiNoteDebug.${name}(...${JSON.stringify(args)})`), js, wc, logged);
+  if (loops > 0) {
+    const ends = await until(() => js('window.__loops'), (all) => all.length >= loops && !all.includes('waiting'), 60).catch((err) => [String(err)]);
+    if (ends.length < loops || !ends.every((end) => end === true || end === 'gone')) problems.push(`warning: ${LOOP}: ${loops} times, and then: ${ends}`);
+  }
   check('the page has no errors or warnings', problems.length === 0, problems.join(' | '));
   // The runner fails a run without this line: it ended before all was checked.
   console.log(`done ${step} ${process.env.KONAI_NOTE_RUN}`);
