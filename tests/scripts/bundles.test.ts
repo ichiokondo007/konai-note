@@ -33,7 +33,7 @@ test('the app that ships is the one of the smoke test, without the debug object 
   page = without(page, '// src/editor/debug.ts\ninit_dist();\n', '\n// ').replace('\n\n\n', '\n\n');
   page = without(page, '// src/editor/debug.ts\n', '// src/');
   page = without(page, 'function viewOf(pane) {', 'async function createPane(');
-  page = without(page, '  KONAI_NOTE_DEBUG: installDebug({', '  followSoon().catch(');
+  page = without(page, '  KONAI_NOTE_DEBUG: installDebug({', '  folder.followSoon().catch(');
   const main = without(smoke.get('main.cjs')!, 'KONAI_NOTE_DEBUG: answersYes = ', 'async function confirm(');
   for (const [name, text] of [['app.js', page], ['main.cjs', main], ['app.css', smoke.get('app.css')!], ['preload.cjs', smoke.get('preload.cjs')!]] as const) {
     const [want, got] = [plain(shipped.get(name)!).split('\n'), plain(text).split('\n')];

@@ -1,6 +1,6 @@
 // The window's frame: the file list on the left, what is opened on the right, a bar under both. One thing is
 // shown on the right at a time.
-import type { MenuAction, Opened } from '../core/api.ts';
+import type { MenuAction } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
 import { dirname, isWithin } from '../core/paths.ts';
 import { dropFiles, findIn, installDebug, pasteFile, selectedIn, typeAtEnd } from './debug.ts';
@@ -10,10 +10,9 @@ import { listenToKeys } from './keys.ts';
 import { createLanguage } from './language.ts';
 import type { Note } from './note.ts';
 import { createOsRequests } from './osActions.ts';
-import { painted } from './painted.ts';
+import { createProjectFolder } from './projectFolder.ts';
 import { createRightSide } from './rightSide.ts';
 import { createTurns } from './turns.ts';
-import { createTree, type Tree } from './tree.ts';
 
 export async function startShell(app: HTMLElement): Promise<void> {
   const api = window.konaiNote;
@@ -21,38 +20,36 @@ export async function startShell(app: HTMLElement): Promise<void> {
   const language = createLanguage(first.lang);
   const { say } = language;
 
-  let tree: Tree | null = null;
-
   const frame = createFrame(app, first, language, {
-    onPickFolder: () => void pickFolder(),
+    onPickFolder: () => void folder.pick(),
     onView: (view) => void right.views.choose(view),
     onLanguage: () => void relabel(),
-    onWatchAgain: () => void followFolder(),
+    onWatchAgain: () => void folder.follow(),
   });
   const { content, message, settings } = frame;
   const turns = createTurns(message);
-  const { enqueue, inTurn } = turns;
+  const { enqueue } = turns;
   const goOn = createGoOn();
   const os = createOsRequests(message);
   const right = createRightSide(frame, say, { turns, goOn, os }, {
-    onShown: (path, keyboard) => tree?.select(path, keyboard),
+    onShown: (path, keyboard) => folder.tree?.select(path, keyboard),
     onNewNote: () => void newNote(),
   });
+  const folder = createProjectFolder(frame, say, { turns, goOn, right }, { open: right.open, openNew: right.openNew, create, rename, trash, ...os });
 
   /** The frame has the new language already; the rest of the page takes it on in its turn. */
   function relabel(): Promise<void> {
-    tree?.relabel();
-    if (!tree) showWelcome();
+    folder.relabel();
     return right.relabel();
   }
 
   // --- Changes from the list ---
   /** Does work in its turn. Gives why it was not done (`failure` when it rejects), or null. */
   function change<T>(failure: Key, work: () => Promise<Key | null | T>): Promise<Key | null | T> {
-    const from = tree;
+    const from = folder.tree;
     return enqueue(async () => {
       // The paths are of the folder that was open when it was asked for.
-      if (tree !== from) throw new Error('another folder was opened meanwhile');
+      if (folder.tree !== from) throw new Error('another folder was opened meanwhile');
       message.clear();
       return work();
     }).catch((cause: unknown) => {
@@ -87,7 +84,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
 
   /** Asks for its name in the list: beside the open note, or in the project's folder. */
   async function newNote(): Promise<void> {
-    if (!tree) return pickFolder();
+    const { tree } = folder;
+    if (!tree) return folder.pick();
     // The input is in the list.
     if (!settings.now.sidebar) frame.toggleSide();
     await tree.newNote(right.note ? dirname(right.note.path) : '');
@@ -112,66 +110,6 @@ export async function startShell(app: HTMLElement): Promise<void> {
     return failure;
   }
 
-  // --- The folder ---
-  function pickFolder(): Promise<void> {
-    return inTurn('folderFailed', async () => {
-      message.clear();
-      goOn.forget();
-      if (await api.pickFolder()) await openPicked();
-    });
-  }
-
-  async function openPicked(): Promise<void> {
-    // Before the main process changes folders: what is written later would go into the new one.
-    if (await right.close()) {
-      if (right.note?.bar === 'failed') goOn.later(null, () => inTurn('folderFailed', openPicked));
-      return;
-    }
-    await showProject(await api.openPicked());
-    followSoon().catch((cause: unknown) => console.error(cause));
-  }
-
-  /** What the welcome says. */
-  let welcome = (): string => say('welcome');
-  function showWelcome(): void {
-    frame.showWelcome(welcome());
-  }
-
-  /** The right side must be empty by now. */
-  async function showProject(opened: Opened): Promise<void> {
-    // Files of the old folder that are still waiting are not opened.
-    right.dropWaiting();
-    frame.showWatchLost(false);
-    frame.showUnprotected(!opened.sandboxed);
-    const { fullPathNeeded, notFound } = opened;
-    welcome = () => (notFound === null ? say(fullPathNeeded ? 'fullPathNeeded' : 'welcome') : say('notFound', { path: notFound }));
-    if (opened.root === null) return showWelcome();
-    frame.showProject(opened.rootName, opened.root);
-    right.listed(true);
-    tree = createTree(frame.list, say, { open: right.open, openNew: right.openNew, create, rename, trash, ...os, listed: right.listed });
-    await tree.refresh();
-    if (opened.file !== null) await right.show(opened.file);
-  }
-
-  /** Follows the changes in the folder from now on. What was changed before that is looked for: no one tells of it. */
-  async function followFolder(): Promise<void> {
-    const from = tree;
-    const now = await api.follow();
-    if (!from || tree !== from) return;
-    frame.showWatchLost(!now);
-    if (!now) return;
-    void right.note?.checkFile();
-    // What is in the project's folder, and in all that are open.
-    void tree.refreshAround(['']);
-  }
-
-  /** followFolder, when what the folder was opened with can be seen: the main process may be busy with it for a second. */
-  async function followSoon(): Promise<void> {
-    if (!tree) return;
-    await painted();
-    await followFolder();
-  }
-
   // --- Keys and the menu bar ---
   /** In the note, but in an ordinary input (a link's address, a picture's caption) on what was typed there. */
   function stepHistory(step: 'undo' | 'redo'): void {
@@ -183,7 +121,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   function act(action: MenuAction): void {
     switch (action) {
       case 'newNote': void newNote(); break;
-      case 'openFolder': void pickFolder(); break;
+      case 'openFolder': void folder.pick(); break;
       case 'save': void right.save(); break;
       case 'undo':
       case 'redo': stepHistory(action); break;
@@ -208,7 +146,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   api.onChanged((paths) => {
     const { note } = right;
     if (note && paths.some((path) => isWithin(note.path, path))) void note.checkFile();
-    void tree?.refreshAround(paths);
+    void folder.tree?.refreshAround(paths);
   });
 
   api.onFollowLost(() => frame.showWatchLost(true));
@@ -224,7 +162,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     }
   });
 
-  await inTurn('folderFailed', async () => showProject(await api.opened()));
+  await folder.openFirst();
 
   function openedNote(): Note {
     if (!right.note) throw new Error('no note is open');
@@ -235,8 +173,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
   KONAI_NOTE_DEBUG: installDebug({
     open: right.open,
     treeAction: async (action, path, name) => {
-      if (!tree) throw new Error('no folder is open');
-      return tree.act(action, path, name);
+      if (!folder.tree) throw new Error('no folder is open');
+      return folder.tree.act(action, path, name);
     },
     type: async (text) => typeAtEnd(openedNote().pane, text),
     paste: async (bytes, name) => pasteFile(openedNote().pane, bytes, name),
@@ -258,5 +196,5 @@ export async function startShell(app: HTMLElement): Promise<void> {
       tree: [...app.querySelectorAll<HTMLElement>('.tree [data-path]')].map((row) => row.dataset.path!),
     }),
   });
-  followSoon().catch((cause: unknown) => console.error(cause));
+  folder.followSoon().catch((cause: unknown) => console.error(cause));
 }
