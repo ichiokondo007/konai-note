@@ -1,5 +1,7 @@
 // Which picture belongs to which drawing of konai-draw, and when the picture is made again.
 // `asset/name.png` is made from `asset/konai/name.konai`; any other picture is only a picture.
+import type { Drawing } from './api.ts';
+import type { Key } from './i18n.ts';
 import { validName } from './paths.ts';
 
 export const DRAWINGS = 'asset/konai';
@@ -73,4 +75,20 @@ export function mustMake(drawing: string, picture: { mark: string | null } | nul
   if (picture === null) return true;
   // A PNG with no mark may be a person's own: only a change to its drawing replaces it.
   return picture.mark === null ? live : picture.mark !== drawing;
+}
+
+/** The drawing of a picture. platform is navigator.platform: Windows finds a file by its name in other capitals, too. */
+export function drawingWith(all: Drawing[], picture: string, platform: string): Drawing | undefined {
+  const nameOf = (path: string): string => (platform.startsWith('Win') ? path.toLowerCase() : path);
+  return all.find((one) => nameOf(one.picture) === nameOf(picture));
+}
+
+/** What a note says in the place of a picture; null: the picture is shown. isThere: whether its file can be. */
+export function saidInstead(drawing: Drawing | undefined, isThere: boolean): Key | null {
+  // The picture of what was drawn there once is not that of the drawing any more.
+  if (drawing?.state === 'empty') return 'imageNotDrawn';
+  if (isThere) return null;
+  if (!drawing) return 'imageNotFound';
+  if (drawing.state === 'notDrawing') return 'imageNotDrawing';
+  return drawing.making ? 'imageMaking' : 'imageNotYet';
 }

@@ -51,8 +51,8 @@ export interface DrawingPicturesHost {
   root: string;
   render: KonaiDraw['render'];
   onDrawings(all: Drawing[]): void;
-  /** One could not be made by itself: once for each reason, until one was made. */
-  onDrawFailed(why: 'none' | 'failed'): void;
+  /** One could not be made by itself: once for each reason, until one was made. null: see KonaiNoteApi. */
+  onDrawFailed(why: 'none' | 'failed' | null): void;
   /** For the tests. */
   later?: WatchParts['later'];
   /** ms since any time. */
@@ -121,6 +121,8 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
   let absent: Again | null = null;
   /** What onDrawFailed was given since the last picture was made. */
   const toldWhy = new Set<string>();
+  /** Someone was told of a failure, here or as the answer to redraw, and not yet that it is over. */
+  let isFailureTold = false;
 
   /** Those whose picture is to be made, each with who has asked for it: no one when it is by itself. */
   const waiting = new Map<string, ((how: Redrawn) => void)[]>();
@@ -140,6 +142,11 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
 
   function tell(): void {
     if (over.signal.aborted) return;
+    if (isFailureTold && ![...known.values()].some(({ failed }) => failed)) {
+      isFailureTold = false;
+      toldWhy.clear();
+      onDrawFailed(null);
+    }
     const all = [...known].sort(([a], [b]) => (a < b ? -1 : 1))
       .map(([drawing, { state }]): Drawing => ({ drawing, picture: pictureOf(drawing)!, state, making: waiting.has(drawing) || drawing === current }));
     if (isDeepStrictEqual(all, told)) return;
@@ -313,9 +320,11 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
     const of = sameAs(making);
     if (how === 'none') absent = after(absent);
     one.failed = { why: how, hash, of, again: how === 'none' ? null : after(before?.of === of ? before.again : null) };
+    if (isAsked) isFailureTold = true;
     // One that fails each time is not told again for each other one that is made between.
     if (isAsked || (before?.why === how && before.hash === hash) || toldWhy.has(how)) return;
     toldWhy.add(how);
+    isFailureTold = true;
     onDrawFailed(how);
   }
 

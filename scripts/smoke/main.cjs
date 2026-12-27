@@ -7,13 +7,13 @@
 //   KONAI_NOTE_STEP=images     pictures: shown, pasted, dropped, and from outside when pressed
 //   KONAI_NOTE_STEP=view       the three views of a note, and find in the note
 //   KONAI_NOTE_STEP=daily      the window's place and title, the width of the list, find in a file that is no note
-//   KONAI_NOTE_STEP=draw       the pictures of drawings, made by a stand-in for konai-draw (KONAI_NOTE_DRAW)
+//   KONAI_NOTE_STEP=draw       the pictures of drawings, made by a stand-in for konai-draw (KONAI_NOTE_DRAW), and in a note
 //   KONAI_NOTE_STEP=settings   language, theme, size and what else is kept; the `/` menu, tables, undo
 // KONAI_NOTE_SHOTS=<folder> also saves pictures of the window there, to look at.
 // KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
 // KONAI_NOTE_RUN is which start of the step this is (from 0); scripts/run-smoke.mjs has the files and arguments of each.
 const { spawnSync } = require('node:child_process');
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, session, shell } = require('electron');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -23,7 +23,7 @@ const { failedSave } = require('./failedSave.cjs');
 const { latePicture, latePictureAtTheEnd } = require('./latePicture.cjs');
 const { daily } = require('./daily.cjs');
 const { inTheBin, ownClipboard, realBin } = require('./desktop.cjs');
-const { draw } = require('./draw.cjs');
+const { draw, drawing, drawInNote, drawWithout } = require('./draw.cjs');
 const { pictureInPanes } = require('./pictureInPanes.cjs');
 const { windowChecks } = require('./window.cjs');
 const { drags } = require('./drags.cjs');
@@ -49,6 +49,10 @@ ipcMain.handle = (name, answer) => {
     return given;
   });
 };
+/** How the pictures of the project are given to the page: a check may hold one back. */
+const pictures = { answer: (request, real) => real(request) };
+const handleScheme = protocol.handle.bind(protocol);
+protocol.handle = (scheme, real) => handleScheme(scheme, (request) => pictures.answer(request, real));
 if (process.env.KONAI_NOTE_TRASH) {
   shell.trashItem = async (file) => {
     fs.mkdirSync(process.env.KONAI_NOTE_TRASH, { recursive: true });
@@ -106,6 +110,8 @@ const changeDocs = () => {
     fs.writeFileSync(path.join(docs, 'api.md'), '# API\n');
   };
 };
+// Before the app asks it what it is: that is remembered.
+if (step === 'draw' && process.env.KONAI_NOTE_RUN === '2') process.env.FAKE_DRAW = 'silent';
 let takeBack = () => {};
 if (step === 'open' && process.env.KONAI_NOTE_RUN === '1') whileWatchStarts = () => { takeBack = changeDocs(); };
 if (step === 'open' && process.env.KONAI_NOTE_RUN === '6') framesCanCall();
@@ -2345,6 +2351,22 @@ async function images(debug, js, wc, logged) {
   const asked = await js(`Promise.all(['http://localhost/a.png', 'file:///etc/hostname', 1].map((url) => window.konaiNote.fetchImage(url).catch((e) => /string is expected/.test(e.message))))`);
   check('images:outside:refused', JSON.stringify(asked) === '[null,null,true]', JSON.stringify(asked));
 
+  // --- Not there at first; here no notice of a change comes ---
+  put('gone.md', 'text\n\n![1](asset/gone.png)\n');
+  await debug('open', 'gone.md');
+  await expectSoon('images:gone', shown, [LOST]);
+  await select('p');
+  await pastePicture(js, 'gone.png');
+  await expectSoon('images:gone:pasted', async () => [await shown(), disk('gone.md')], [[PICTURE, PICTURE], 'text\n\n![gone.png](asset/gone.png)\n\n![1](asset/gone.png)\n']);
+  put('gone.md', '![1](asset/gone-later.png)\n');
+  await debug('open', 'README.md');
+  await debug('open', 'gone.md');
+  await expectSoon('images:gone:later', shown, [LOST]);
+  put('asset/gone-later.png', PIXEL);
+  await debug('setView', 'source');
+  await debug('setView', 'preview');
+  await expectSoon('images:gone:other-view', shown, [PICTURE]);
+
   // --- To look at ---
   if (process.env.KONAI_NOTE_SHOTS) {
     PICTURES['/plan.png'][1] = await wc.capturePage({ x: 0, y: 0, width: 500, height: 200 }).then((image) => image.toPNG());
@@ -2598,6 +2620,24 @@ async function settingsChanged(debug, js, wc, logged) {
   await expectSoon('settings:english:list-menu', () => js(`[...document.querySelectorAll('.context-menu .label')].map((e) => e.textContent)`), ['New note', 'New folder', 'Rename', 'Delete', 'Open with the default app', 'Show in folder']);
   press(wc, 'Escape');
   await back();
+  // What stands in the place of a drawing's picture, and what is said of one that cannot be made.
+  process.env.FAKE_DRAW = 'renderFails';
+  put('asset/konai/late.konai', drawing(1));
+  await debug('open', 'drawings.md');
+  // Here no notice of a change comes: all is looked at when the folder is followed.
+  await js('window.konaiNote.follow()');
+  const DRAWINGS = `[...document.querySelectorAll('.content .ProseMirror img')].map((img) => img.getAttribute('aria-label'))`;
+  await expectSoon('settings:japanese:drawings', async () => [await js(DRAWINGS), await message()],
+    [['empty — まだ描かれていません', 'broken — 図を読めません', 'late — 絵がまだありません'], '図の絵を作れませんでした'], 300);
+  process.env.FAKE_DRAW = 'new';
+  await toEnglish();
+  await expectSoon('settings:english:drawings', async () => [await js(DRAWINGS), await message()],
+    [['empty — Not drawn yet', 'broken — The drawing cannot be read', 'late — There is no picture yet'], 'The picture of a drawing could not be made']);
+  await click(wc, '.content .ProseMirror img', 'right');
+  await expectSoon('settings:english:drawings:menu', () => js(`[...document.querySelectorAll('.context-menu .label')].map((e) => e.textContent)`), ['Make the picture again']);
+  await allEnglish('drawings:page');
+  press(wc, 'Escape');
+  await back();
   await debug('open', 'bin.dat');
   await expectSoon('settings:notice:japanese', () => js(NOTICE), '表示できません');
   await toEnglish();
@@ -2804,7 +2844,7 @@ async function settingsChanged(debug, js, wc, logged) {
   answers.saveSettings = saveSettings;
   await click(wc, '.settings-bar .smaller');
   await expectSoon('settings:saved-again', async () => [kept().fontSize, await message()], [18, '']);
-  check('settings:not-in-the-project', fs.readdirSync(dir).sort().join() === ['README.md', 'bin.dat', 'code.ts', 'docs', 'large.md'].sort().join(), String(fs.readdirSync(dir)));
+  check('settings:not-in-the-project', fs.readdirSync(dir).sort().join() === ['README.md', 'asset', 'bin.dat', 'code.ts', 'docs', 'drawings.md', 'large.md'].sort().join(), String(fs.readdirSync(dir)));
 }
 
 /** A message is seen in the narrowest window, whatever else is in the bottom bar. Saving the settings fails by now. */
@@ -3393,7 +3433,11 @@ const steps = {
   images: [images, imagesBlocked, emptyParagraphs, drags({ check, expectSoon, noteTools, press, until })],
   view: [view, changingView({ answers, check, expectSoon, kept, menuItem, noteTools, until }), pictureInPanes({ answers, check, expectSoon, noteTools, until })],
   daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }), daily({ answers, check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
-  draw: [draw({ check, dialog, expectSoon, menuItem, until, windowGone })],
+  draw: [
+    draw({ check, dialog, expectSoon, menuItem, until, windowGone }),
+    drawInNote({ answers, check, click, expectSoon, menuItem, noteTools, pictures, press, shot, sleep, typingTools, until, windowGone }),
+    drawWithout({ check, click, expectSoon, noteTools, sleep, until }),
+  ],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };
 

@@ -78,7 +78,7 @@ export function createProjectFolder(
     if (!from || tree !== from) return;
     frame.showWatchLost(!now);
     if (!now) return;
-    void right.note?.checkFile();
+    right.changed(['']);
     // What is in the project's folder, and in all that are open.
     void tree.refreshAround(['']);
   }

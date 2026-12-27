@@ -96,6 +96,7 @@ export async function createViews(
 
   async function makePreview(content: string): Promise<Preview> {
     const { frontMatter, body } = splitFrontMatter(content);
+    images.forget();
     const loading = document.createElement('div');
     loading.className = 'loading';
     scroller.append(loading);

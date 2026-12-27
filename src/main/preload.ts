@@ -38,7 +38,7 @@ const api: KonaiNoteApi<File> = {
   },
   redraw: (drawing) => ipcRenderer.invoke('redraw', drawing),
   onDrawFailed: (cb) => {
-    ipcRenderer.on('drawFailed', (_e, why: 'none' | 'failed') => cb(why));
+    ipcRenderer.on('drawFailed', (_e, why: 'none' | 'failed' | null) => cb(why));
   },
   onMenu: (cb) => {
     ipcRenderer.on('menu', (_e, action: unknown) => { if (isMenuAction(action)) cb(action); });
