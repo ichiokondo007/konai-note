@@ -33,3 +33,7 @@ test('nothing there, or no argument', () => {
 test('only the first argument counts', () => {
   assert.equal(target(['nope', '.'], at('/w/proj'), stat), null);
 });
+test('where the command was typed is not known: only an absolute path', () => {
+  for (const arg of ['.', 'docs', '']) assert.equal(target([arg], null, () => 'dir'), null);
+  assert.deepEqual(target([at('/w/proj')], null, stat), { root: at('/w/proj'), file: null });
+});

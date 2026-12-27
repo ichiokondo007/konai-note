@@ -7,11 +7,13 @@ export interface Target { root: string; file: string | null }
 /**
  * args are what is left after the program and its flags; only the first one counts. A folder is the root itself.
  * For a file, the root is the nearest folder above it that has a `.git` (in a Git worktree that is a file), or
- * else the file's own folder. null when there is no argument or nothing is there.
+ * else the file's own folder. null when there is no argument or nothing is there. cwd is where the command was typed;
+ * null when that is not known: then only an absolute path is taken.
  */
-export function target(args: string[], cwd: string, stat: (p: string) => 'dir' | 'file' | null): Target | null {
+export function target(args: string[], cwd: string | null, stat: (p: string) => 'dir' | 'file' | null): Target | null {
   if (args[0] === undefined) return null;
-  const abs = path.resolve(cwd, args[0]);
+  if (cwd === null && !path.isAbsolute(args[0])) return null;
+  const abs = path.resolve(cwd ?? '', args[0]);
   const kind = stat(abs);
   if (kind === null) return null;
   if (kind === 'dir') return { root: abs, file: null };

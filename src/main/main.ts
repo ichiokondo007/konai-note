@@ -15,6 +15,7 @@ import { ask } from './ask.ts';
 import { fetchImage } from './fetchImage.ts';
 import * as projectFs from './projectFs.ts';
 import { openSettings, type SettingsFile } from './settingsFile.ts';
+import { reportStart } from './startReport.ts';
 import { watch } from './watch.ts';
 
 const APP_NAME = 'konai-note';
@@ -34,7 +35,15 @@ const say = (key: Key, vars?: Record<string, string>): string => t(settings.now.
  * The opened folder, and the file named on the command line. Only the command line, the folder dialog and what these
  * have opened the last time set it.
  */
-let current: Target | null = target(launchArgs(), process.env.OWD ?? process.cwd(), statKind);
+let current: Target | null = target(launchArgs(), typedIn(), statKind);
+
+/**
+ * The folder the command was typed in; an AppImage gives it in OWD. The portable Windows app does not tell it: that is
+ * started in the folder it has unpacked itself to, which is deleted when the app ends.
+ */
+function typedIn(): string | null {
+  return process.env.PORTABLE_EXECUTABLE_FILE ? null : process.env.OWD ?? process.cwd();
+}
 
 /** The folder chosen in the dialog, until the page has closed what it has open and asks for it (openPicked). */
 let picked: string | null = null;
@@ -134,7 +143,7 @@ async function showAbout(): Promise<void> {
 }
 
 /** The handlers of window.konaiNote, one for each method that asks something of this process. */
-const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'onFollowLost' | 'onMenu' | 'onFlush'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi[K]> } = {
+const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'onFollowLost' | 'onMenu' | 'onFlush' | 'ready'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi[K]> } = {
   settings: async () => settings.now,
   saveSettings: async (value) => {
     const before = settings.now;
@@ -376,6 +385,18 @@ app.whenReady().then(() => {
   if (launchArgs().length === 0 && lastRoot !== null && statKind(lastRoot) === 'dir') current = { root: lastRoot, file: null };
   // Before the page reads any file: a change after that must not go unheard.
   openedFolder();
+  reportStart(process.env, {
+    stdout: process.stdout,
+    // Nothing comes with it, and what does is not looked at.
+    onReady: (then) => { ipcMain.once('ready', () => { then().catch((cause: unknown) => console.error(cause)); }); },
+    startedAt: () => process.getCreationTime(),
+    root: () => current?.root ?? null,
+    shown: async () => BrowserWindow.getAllWindows()[0]!.webContents.executeJavaScript('window.__konaiNoteDebug.state()'),
+    end: async (status) => {
+      await settings.settled();
+      app.exit(status);
+    },
+  });
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

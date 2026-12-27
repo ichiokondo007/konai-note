@@ -493,4 +493,5 @@ export async function startShell(app: HTMLElement): Promise<void> {
       tree: [...app.querySelectorAll<HTMLElement>('.tree [data-path]')].map((row) => row.dataset.path!),
     }),
   });
+  api.ready();
 }

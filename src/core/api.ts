@@ -87,4 +87,6 @@ export interface KonaiNoteApi {
   onMenu(cb: (action: MenuAction) => void): void;
   /** The window is about to close: cb saves, and gives whether nothing is left unsaved. The person is asked if not. */
   onFlush(cb: () => Promise<boolean>): void;
+  /** Tells that what the app was started with is there: the note can be typed in, or the list is shown when no note is open. */
+  ready(): void;
 }

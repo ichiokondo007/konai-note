@@ -1,6 +1,7 @@
 # Checks konai-note on Linux and Windows: the types, the unit tests (core, and the file operations in a temporary
-# folder), the build, and the smoke test (the round trip of Markdown, and the window) in the real app, headless.
-# Nothing is packaged or released here: that comes with the packages, last in phase 1.
+# folder), the build, and the smoke test (the round trip of Markdown, and the window) in the real app, headless. Then
+# it makes the packages (the AppImage; the installer and the portable app for Windows), starts what is in them, and
+# keeps them with the run as artifacts. Nothing is signed or released.
 name: ci
 on:
   push:
@@ -41,3 +42,20 @@ jobs:
       - name: smoke test (the real app)
         if: ${{ !cancelled() && runner.os != 'Linux' }}
         run: npm run smoke
+      - name: package
+        id: package
+        if: ${{ !cancelled() }}
+        run: npm run dist
+      # What is in it, and that it opens a folder and a file named on the command line.
+      - name: the packaged app
+        id: packaged
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: npm run check-package
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.packaged.outcome == 'success' }}
+        with:
+          name: konai-note-${{ runner.os }}
+          path: |
+            dist/*.AppImage
+            dist/*.exe
+          if-no-files-found: error

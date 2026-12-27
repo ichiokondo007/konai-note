@@ -127,3 +127,23 @@
 | マウスを、メニューが出るあたりに置いたまま `/` を押し、↓ と Enter で選ぶ | マウスの下の項目ではなく、キーで選んだものが入る。マウスを動かすと、その下の項目が選ばれる |
 | Windows のソース表示で、打ってから Ctrl+Z、続けて Ctrl+Shift+Z と Ctrl+Y | どちらでもやり直せる |
 | 表のセルの境目の［+］、つまみのボタン（そろえる、消す） | そのとおりに変わる |
+
+## 端末からの起動と、配る形（Linux と Windows）
+
+`npm run check-package` は、パッケージの中のアプリを `.` と `docs/x.md` で起動して、打った場所のフォルダとファイルが開くことを
+確かめている（画面は出さない）。次は人が確かめる。まだ誰も確かめていない。
+
+用意：GitHub の Actions で `ci` の実行を開き、Artifacts の `konai-note-Linux` か `konai-note-Windows` をダウンロードして展開する。
+入れ方と PATH の通し方は `README.md`。`docs/x.md` のあるフォルダを用意し、端末でそこへ移る。
+
+| すること | 見えること |
+|---|---|
+| Linux：AppImage を `~/Applications/` に置き、`~/.local/bin/konai-note` に symlink して、`konai-note .` と打つ | そのフォルダが開く |
+| 同じ端末で `konai-note docs/x.md` と打つ | `docs/x.md` が開く。左は、Git のリポジトリならその最上位、違えば `docs` |
+| Windows：`konai-note Setup <版>.exe` を実行する | SmartScreen の警告のあと、入れる場所を選べる。終わると、スタートメニューにある |
+| Windows：入れたフォルダを PATH に足し、新しい端末（cmd と PowerShell）で `konai-note .` と `konai-note docs\x.md` | Linux と同じ |
+| Windows：入れた版で、打つ、表で Tab、スクリーンショットの貼り付け、メモ帳での変更、ごみ箱（上の表） | 上の表のとおり |
+| Windows：もう一度インストーラーを実行する。アンインストールする | 上書きできる。消したあとも、開いていたフォルダのファイルは残っている |
+| Windows：portable を、`README.md` の `konai-note.cmd` で起動する（`konai-note .`、`konai-note docs\x.md`、引数なし） | 打った場所のフォルダとファイルが開く。引数なしは前回のフォルダ |
+| Windows：portable の exe に `.` を直に渡す | 「フォルダを開く」の画面が出る（exe が一時フォルダに展開される作りのため、打った場所が分からない） |
+| Windows：PowerShell で `$env:KONAI_NOTE_TIMING = '1'; $env:KONAI_NOTE_REPORT = "$env:TEMP\startup.txt"` としてから、5 回開いて閉じる | `startup.txt` に `startup <ミリ秒>` が 5 行。`docs/startup.md` の Windows の行に書く |
