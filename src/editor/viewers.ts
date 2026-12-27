@@ -1,4 +1,4 @@
-// What is shown for a file that is not edited here: a picture, plain text, or a message.
+// What is shown for a file that is not edited here: a picture or a message. Text: textViewer.ts.
 
 /** The URL that shows a picture of the project (the main process answers it). */
 export function assetUrl(path: string): string {
@@ -23,16 +23,6 @@ export async function pictureView(path: string): Promise<HTMLElement | null> {
   });
   view.append(img);
   return loaded ? view : null;
-}
-
-/** Text that can be selected but not changed. */
-export function textView(text: string): HTMLElement {
-  const pre = document.createElement('pre');
-  pre.className = 'text';
-  // So that the keyboard can scroll it.
-  pre.tabIndex = 0;
-  pre.textContent = text;
-  return pre;
 }
 
 /** A message, with a button under it when there is something to do. */

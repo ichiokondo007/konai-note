@@ -31,14 +31,15 @@ function isTooWide(dir: string, home: string, real: (p: string) => string): bool
  * else the file's own folder: also when that `.git` is in the person's home (dotfiles) or in a folder that holds it, or
  * in the root of a drive, as everything there would be the project. null when there is no argument or nothing is there.
  * cwd is where the command was typed; null when that is not known: then only an absolute path is taken.
- * home is absolute; real as in typedIn.
+ * home is absolute; real as in typedIn. named gives an absolute path with the names there are on the disk (onDisk.ts).
  */
-export function target(args: string[], cwd: string | null, stat: (p: string) => 'dir' | 'file' | null, home: string, real: (p: string) => string): Target | null {
+export function target(args: string[], cwd: string | null, stat: (p: string) => 'dir' | 'file' | null, home: string, real: (p: string) => string, named: (p: string) => string): Target | null {
   if (args[0] === undefined) return null;
   if (needsFullPath(args, cwd)) return null;
-  const abs = path.resolve(cwd ?? '', args[0]);
-  const kind = stat(abs);
+  const typed = path.resolve(cwd ?? '', args[0]);
+  const kind = stat(typed);
   if (kind === null) return null;
+  const abs = named(typed);
   if (kind === 'dir') return { root: abs, file: null };
   let root = path.dirname(abs);
   for (let dir = root; ; dir = path.dirname(dir)) {

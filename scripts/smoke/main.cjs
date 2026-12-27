@@ -6,6 +6,7 @@
 //   KONAI_NOTE_STEP=outside    changes made outside the app: the note and the file list follow them
 //   KONAI_NOTE_STEP=images     pictures: shown, pasted, dropped, and from outside when pressed
 //   KONAI_NOTE_STEP=view       the three views of a note, and find in the note
+//   KONAI_NOTE_STEP=daily      the window's place and title, the width of the list, find in a file that is no note
 //   KONAI_NOTE_STEP=settings   language, theme, size and what else is kept; the `/` menu, tables, undo
 // KONAI_NOTE_SHOTS=<folder> also saves pictures of the window there, to look at.
 // KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
@@ -17,6 +18,8 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { failedSave } = require('./failedSave.cjs');
+const { daily } = require('./daily.cjs');
+const { windowChecks } = require('./window.cjs');
 const { framesCanCall, guarded } = require('./guarded.cjs');
 
 const step = process.env.KONAI_NOTE_STEP;
@@ -787,7 +790,7 @@ async function files(debug, js, wc, logged) {
   await js(`document.querySelector('.content .ProseMirror').id = 'same-note'; 0`);
   await act('delete', 'docs/memo.md');
   // Asked once, and the note is the very same: with its cursor and what can be undone.
-  await expectSoon('files:delete:cancelled', async () => [disk('docs').includes('memo.md'), await file(), asked, await js(`!!document.querySelector('#same-note')`)], [true, 'docs/memo.md', [['memo.md をごみ箱に移しますか？', 'ごみ箱に移す']], true]);
+  await expectSoon('files:delete:cancelled', async () => [disk('docs').includes('memo.md'), await file(), asked, await js(`!!document.querySelector('#same-note')`)], [true, 'docs/memo.md', [['「memo.md」をごみ箱に移しますか？', 'ごみ箱に移す']], true]);
   dialog.showMessageBox = showMessageBox;
   process.env.KONAI_NOTE_CONFIRM = 'yes';
   await act('delete', 'docs/memo.md');
@@ -1955,7 +1958,7 @@ async function images(debug, js, wc, logged) {
   const IMG = '.content .ProseMirror img:not(.ProseMirror-separator)';
   const shown = () => js(`[...document.querySelectorAll('${IMG}')].map((img) => [img.complete && img.naturalWidth, img.getAttribute('src')?.startsWith('data:') ? [...new DOMParser().parseFromString(decodeURIComponent(img.src.replace(/^[^,]*,|#.*$/g, '')), 'image/svg+xml').querySelectorAll('text')].map((e) => e.textContent).join('|') : img.src.split(':')[0]])`);
   const PICTURE = [1, 'konai-asset'];
-  const outside = (host = 'example.com') => [360, `外部の画像（押すと読み込む）|${host}`];
+  const outside = (host = 'example.com') => [360, `外部の画像（押すか Enter で読み込む）|${host}`];
   const LOST = [360, '画像が見つかりません|'];
   const TIME = /image-\d{8}-\d{6}(-\d+)?\.png/;
 
@@ -2227,7 +2230,7 @@ async function images(debug, js, wc, logged) {
   await debug('open', 'outside.md');
   await expectSoon('images:outside', shown, [...names2.map(() => outside(host)), outside(`127.0.0.1:${port}`), outside(host)]);
   check('images:outside:nothing-asked', served.length === 0 && requests.length === 0, JSON.stringify([served, requests]));
-  const FAILED = (h = host) => [360, `読み込めませんでした（押すともう一度）|${h}`];
+  const FAILED = (h = host) => [360, `読み込めませんでした（押すか Enter でもう一度）|${h}`];
   const pressAt = async (i) => {
     await js(`(() => { document.querySelector('#pressed')?.removeAttribute('id'); const img = document.querySelectorAll('${IMG}')[${i}]; img.id = 'pressed'; img.scrollIntoView({ block: 'center' }); })()`);
     await sleep(100);
@@ -2515,7 +2518,7 @@ async function settingsChanged(debug, js, wc, logged) {
   // Out of the bar, the cursor is where it was.
   press(wc, 'Escape');
   await expectSoon('settings:english:find:cursor', () => js(`(() => { const { anchorNode: at, anchorOffset } = getSelection(); return [at?.parentElement?.closest('p')?.textContent.slice(0, 10), anchorOffset, !!document.activeElement.closest('.content .ProseMirror')]; })()`), ['Some words', 4, true]);
-  await expectSoon('settings:english:pictures', () => js(`[...document.querySelectorAll('.content .ProseMirror img')].filter((img) => img.src.startsWith('data:')).map((img) => decodeURIComponent(img.src)).map((s) => [s.includes('press to load'), s.includes('not found')])`), [[true, false], [false, true]]);
+  await expectSoon('settings:english:pictures', () => js(`[...document.querySelectorAll('.content .ProseMirror img')].filter((img) => img.src.startsWith('data:')).map((img) => decodeURIComponent(img.src)).map((s) => [s.includes('press or Enter to load'), s.includes('not found')])`), [[true, false], [false, true]]);
   await click(wc, '.tree [data-path="README.md"]', 'right');
   await expectSoon('settings:english:list-menu', () => js(`[...document.querySelectorAll('.context-menu .label')].map((e) => e.textContent)`), ['New note', 'New folder', 'Rename', 'Delete', 'Open with the default app', 'Show in folder']);
   press(wc, 'Escape');
@@ -2549,7 +2552,7 @@ async function settingsChanged(debug, js, wc, logged) {
   delete process.env.KONAI_NOTE_CONFIRM;
   await debug('treeAction', 'delete', 'code.ts');
   menuItem(wc, 'Help', 'About konai-note');
-  await expectSoon('settings:english:questions', () => asked.map(({ message, buttons }) => [message, buttons]), [['Move code.ts to the trash?', ['Move to Trash', 'Cancel']], ['konai-note', ['OK']]]);
+  await expectSoon('settings:english:questions', () => asked.map(({ message, buttons }) => [message, buttons]), [['Move “code.ts” to the trash?', ['Move to Trash', 'Cancel']], ['konai-note', ['OK']]]);
   dialog.showMessageBox = showMessageBox;
   process.env.KONAI_NOTE_CONFIRM = 'yes';
   check('settings:english:questions:kept', fs.existsSync(path.join(dir, 'code.ts')), 'it was deleted');
@@ -3312,6 +3315,7 @@ const steps = {
   outside: [outside],
   images: [images, imagesBlocked, emptyParagraphs],
   view: [view],
+  daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }), daily({ answers, check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };
 
@@ -3343,8 +3347,8 @@ app.whenReady().then(async () => {
     check(name, there, `not in the console: ${pattern}`);
     for (let i = problems.length - 1; i >= 0; i--) if (pattern.test(problems[i])) problems.splice(i, 1);
   };
-  // Nearer to the size a person has; the headless window is small.
-  if (process.env.KONAI_NOTE_SHOTS) BrowserWindow.fromWebContents(wc).setContentSize(1100, 700);
+  // Nearer to the size a person has; the headless window is small, but for the step daily, which says how large the screens are.
+  if (process.env.KONAI_NOTE_SHOTS && step !== 'daily') BrowserWindow.fromWebContents(wc).setContentSize(1100, 700);
   // The page puts it there when it has shown what it was started with.
   const up = await until(() => js('!!window.__konaiNoteDebug').catch(() => false), Boolean, 300);
   check('the page starts', up, problems.join(' | '));

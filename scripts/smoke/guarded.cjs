@@ -103,7 +103,7 @@ exports.guarded = ({ check, dialog, expectSoon, message, press }) => async (debu
       write: [['a.md'], ['a.md', 1], [1, 'x'], ['a.md', one], [['a.md'], 'x']], writeBytes: [['a.md', 'x'], ['a.md', [1]], ['a.md', new ArrayBuffer(1)], [1, one]],
       createFile: [['new.md', 'x'], ['new.md'], [null, one]], writableDir: [[], [1]], copyText: [[], [1]], create: [['new.md'], ['new.md', 1], ['new.md', 'yes'], [1, true]],
       rename: [['a.md'], ['a.md', 1], [1, 'b.md']], trash: [[], [1], [['a.md']]], confirm: [[], ['x'], ['x', 1]],
-      openWithOs: [[], [1]], revealInFolder: [[], [1]], fetchImage: [[], [1]], relativePath: [[], [1]],
+      openWithOs: [[], [1]], revealInFolder: [[], [1]], fetchImage: [[], [1]], showing: [[], [1], [{}]], relativePath: [[], [1]],
     };
     const answered = [];
     for (const [name, all] of Object.entries(calls)) for (const args of all) {
@@ -151,9 +151,9 @@ exports.guarded = ({ check, dialog, expectSoon, message, press }) => async (debu
   };
   // This start has the language of the computer.
   const japanese = await js(`document.documentElement.lang`) === 'ja';
-  const RENAMES = (from, to) => (japanese ? `${from} の名前を ${to} に変えますか？ 拡張子が変わると、開くアプリや、ファイルの働き方が変わります。`
-    : `Rename ${from} to ${to}? With another extension, the file opens in another app, or works in another way.`);
-  const TRASH = (name) => (japanese ? `${name} をごみ箱に移しますか？` : `Move ${name} to the trash?`);
+  const RENAMES = (from, to) => (japanese ? `「${from}」の名前を「${to}」に変えますか？ 拡張子が変わると、開くアプリや、ファイルの働き方が変わります。`
+    : `Rename “${from}” to “${to}”? With another extension, the file opens in another app, or works in another way.`);
+  const TRASH = (name) => (japanese ? `「${name}」をごみ箱に移しますか？` : `Move “${name}” to the trash?`);
   for (const [from, to] of [['a.md', 'new.sh'], ['a.md', 'package.json'], ['a.md', 'Makefile'], ['run.sh', 'run.md']]) await calls(`rename:no:${to}`, `rename('${from}', '${to}')`, ['false', RENAMES(from, to)]);
   check('open:guarded:rename:no:disk', disk('a.md') === 'one two\n' && disk('run.sh') === 'old' && !['new.sh', 'package.json', 'Makefile', 'run.md'].some((rel) => fs.existsSync(at(rel))), String(fs.readdirSync(dir)));
   await calls('trash:no', `trash('a.md')`, ['false', TRASH('a.md')]);

@@ -1,9 +1,11 @@
-// Find in the preview: a small bar over the note, and the matches coloured without touching the document (CSS
+// Find in the preview and in a file that is only shown: a small bar over it, and the matches coloured without touching the document (CSS
 // Custom Highlight API). The source view has CodeMirror's own search.
 import { EditorView } from '@codemirror/view';
 import { findAll } from '../core/find.ts';
 import type { Key } from '../core/i18n.ts';
-import type { EditorPane } from './preview.ts';
+
+/** What is searched. */
+export interface Searched { readonly root: HTMLElement; focus(): void }
 
 export interface FindBar {
   /** Opens it, or goes back to it. */
@@ -26,6 +28,11 @@ const ALL = 'find';
 const CURRENT = 'find-current';
 /** From a change of the document to the next search. */
 const AGAIN_MS = 100;
+/**
+ * How many matches have a colour before and after the current one. With all of the 600000 that a letter has in a file of
+ * 5 MB, each step takes 2 seconds.
+ */
+const COLOURED = 2000;
 
 const BLOCKS = 'p, h1, h2, h3, h4, h5, h6, th, td, pre, dt, dd';
 /** Words of the editor's own parts in the document: buttons, the language of a code block, the numbers of a list. */
@@ -72,7 +79,7 @@ function matchesIn(root: HTMLElement, query: string): Match[] {
     else if (node instanceof HTMLElement && node.classList.contains('cm-editor')) {
       endBlock();
       const code = EditorView.findFromDOM(node);
-      if (code) matches.push(...matchesInCode(code, query));
+      if (code) for (const match of matchesInCode(code, query)) matches.push(match);
       // Past what is in it.
       let next = walker.nextSibling();
       while (!next && walker.parentNode() && walker.currentNode !== root) next = walker.nextSibling();
@@ -99,8 +106,8 @@ function matchesInCode(code: EditorView, query: string): Match[] {
   });
 }
 
-/** The bar goes into body, over scroller, in which the pane to search is. note is the whole note: Esc is heard there. */
-export function createFindBar(note: HTMLElement, body: HTMLElement, scroller: HTMLElement, pane: () => EditorPane | null, say: (key: Key) => string): FindBar {
+/** The bar goes into body, over scroller, in which what is searched is. note is all of it: Esc is heard there. */
+export function createFindBar(note: HTMLElement, body: HTMLElement, scroller: HTMLElement, pane: () => Searched | null, say: (key: Key) => string): FindBar {
   const input = document.createElement('input');
   input.type = 'text';
   const count = document.createElement('span');
@@ -154,11 +161,12 @@ export function createFindBar(note: HTMLElement, body: HTMLElement, scroller: HT
   function paint(): void {
     count.textContent = input.value === '' ? '' : `${matches.length > 0 ? current + 1 : 0} / ${matches.length}`;
     const range = matches[current]?.range;
-    const others = matches.flatMap((match, i) => (match.range && i !== current ? [match.range] : []));
     CSS.highlights.delete(ALL);
     CSS.highlights.delete(CURRENT);
     if (matches.length === 0) return;
-    CSS.highlights.set(ALL, new Highlight(...others));
+    const all = new Highlight();
+    for (const match of matches.slice(Math.max(0, current - COLOURED), current + COLOURED)) if (match.range && match !== matches[current]) all.add(match.range);
+    CSS.highlights.set(ALL, all);
     CSS.highlights.set(CURRENT, range ? new Highlight(range) : new Highlight());
   }
 
@@ -173,6 +181,8 @@ export function createFindBar(note: HTMLElement, body: HTMLElement, scroller: HT
     const [at, seen] = [match.range.getBoundingClientRect(), scroller.getBoundingClientRect()];
     // Not under the bar either.
     if (at.top < seen.top + 48 || at.bottom > seen.bottom) scroller.scrollTop += at.top - seen.top - seen.height / 2;
+    // A long line of a file that is only shown.
+    if (at.left < seen.left || at.right > seen.right) scroller.scrollLeft += at.left - seen.left - seen.width / 2;
   }
 
   function step(by: 1 | -1): void {

@@ -100,7 +100,7 @@ export async function createViews(
     loading.className = 'loading';
     scroller.append(loading);
     try {
-      const pane = await createPane(loading, body, { labels: on.labels(), domUrl: images.domUrl, takeFiles: images.take });
+      const pane = await createPane(loading, body, { labels: on.labels(), domUrl: images.domUrl, pressPicture: images.press, takeFiles: images.take });
       return {
         pane, content, frontMatter, first: '',
         uncover: () => { loading.className = ''; },
@@ -211,6 +211,7 @@ export async function createViews(
       took = performance.now() - start;
       if (gone || view !== 'split') return void next.takeDown();
       next.pane.setReadonly(true);
+      images.named(next.pane.root);
       const { scrollTop } = scroller;
       showFailure(false);
       place(next);

@@ -6,6 +6,7 @@ const api: KonaiNoteApi = {
   settings: () => ipcRenderer.invoke('settings'),
   saveSettings: (settings) => ipcRenderer.invoke('saveSettings', settings),
   opened: () => ipcRenderer.invoke('opened'),
+  showing: (path) => ipcRenderer.invoke('showing', path),
   pickFolder: () => ipcRenderer.invoke('pickFolder'),
   openPicked: () => ipcRenderer.invoke('openPicked'),
   list: (dir) => ipcRenderer.invoke('list', dir),

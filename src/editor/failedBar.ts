@@ -2,7 +2,7 @@
 // buttons.
 import type { Key } from '../core/i18n.ts';
 import { basename, dirname, join, noteName, uniqueName, validName } from '../core/paths.ts';
-import type { FailureReason } from '../core/saving.ts';
+import type { FailureReason, Question } from '../core/saving.ts';
 import { barView } from './barView.ts';
 import { openNameInput, type NameInput } from './nameInput.ts';
 
@@ -31,6 +31,8 @@ export interface FailedBar {
   focus(): void;
   /** The person has tried again, and it failed: says so, each time in other words (the time), also beside the input. */
   again(why: FailureReason): void;
+  /** While a name is asked for, this has become what is to be said of the note (null: it is saved): says so beside the input. */
+  meanwhile(now: Question | null): void;
   /** Gives up asking. */
   close(): void;
 }
@@ -50,6 +52,11 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
   let input: NameInput | null = null;
   /** Where that is said while the name is typed. */
   let answer: HTMLElement | null = null;
+  let said = '';
+  function sayBeside(now: string): void {
+    said = now;
+    if (answer) answer.textContent = said;
+  }
 
   async function askName(): Promise<void> {
     if (asking) return;
@@ -67,6 +74,7 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
     // Not when the person has gone back into the note meanwhile: the rest of what they type would be the name.
     if (!element.isConnected || (at !== pressedAt && !element.contains(at))) {
       asking = false;
+      said = '';
       on.asked();
       return;
     }
@@ -83,6 +91,9 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
     }
     answer = document.createElement('div');
     answer.className = 'warning';
+    answer.setAttribute('role', 'status');
+    // It may have come while the names were read.
+    answer.textContent = said;
     where.append(answer);
     const place = document.createElement('div');
     element.replaceChildren(where, place);
@@ -104,6 +115,7 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
       closed: (focused) => {
         input = null;
         answer = null;
+        said = '';
         asking = false;
         element.replaceChildren(...before);
         if (focused) another!.focus();
@@ -119,9 +131,14 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
     focus: () => { if (!asking) first!.focus(); },
     again: (why) => {
       const time = new Date().toLocaleTimeString(document.documentElement.lang);
-      const said = `${say('notSaved', { why: say(REASONS[why]) })} — ${say('savedNotAgain', { time })}`;
-      text.textContent = said;
-      if (answer) answer.textContent = said;
+      const failed = `${say('notSaved', { why: say(REASONS[why]) })} — ${say('savedNotAgain', { time })}`;
+      text.textContent = failed;
+      if (asking) sayBeside(failed);
+    },
+    meanwhile: (now) => {
+      if (now === null) sayBeside('');
+      else if (now.kind === 'failed') sayBeside(say('notSaved', { why: say(REASONS[now.why]) }));
+      else sayBeside(say(now.kind === 'changed' ? 'changedWhileNaming' : 'missingWhileNaming'));
     },
     close: () => input?.close(),
   };
