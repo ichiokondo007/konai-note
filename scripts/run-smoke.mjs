@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { hostsAsked } from './netLog.mjs';
+import { realBin } from './smoke/desktop.cjs';
 
 // The page loads out/app.js, so build it first: a stale bundle must not pass the smoke test.
 const built = spawnSync(process.execPath, ['scripts/build.mjs', '--debug'], { stdio: 'inherit' });
@@ -310,9 +311,9 @@ function run(step, index, args) {
       ...process.env,
       KONAI_NOTE_STEP: step, KONAI_NOTE_RUN: String(index), KONAI_NOTE_PROFILE: join(profile, step), KONAI_NOTE_TEMP: temp,
       // A delete is not asked about, and the person's own trash stays clean: on Linux the real one is told to be
-      // here; Windows has no such setting, so there another takes its place, except on CI, which uses the real one.
+      // here; Windows has no such setting, so there another takes its place, but not on GitHub Actions: see desktop.cjs.
       KONAI_NOTE_CONFIRM: 'yes', XDG_DATA_HOME: join(temp, 'data'),
-      ...(process.platform === 'win32' && !process.env.CI ? { KONAI_NOTE_TRASH: join(temp, 'trash') } : {}),
+      ...(process.platform === 'win32' && !realBin ? { KONAI_NOTE_TRASH: join(temp, 'trash') } : {}),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

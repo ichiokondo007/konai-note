@@ -1,14 +1,16 @@
-// What of the person's desktop a check may touch: the clipboard, and the recycle bin of Windows. See main.cjs.
+// What of the person's desktop a check may touch: the clipboard, and the recycle bin of Windows. For the smoke test and
+// check-installer.mjs.
 const fs = require('node:fs');
 const path = require('node:path');
 
-/** CI's Windows is no person's: nothing on it is spoiled. */
-const noPerson = process.platform === 'win32' && !!process.env.CI;
+/** On the Windows of GitHub Actions nothing is anyone's. Not `CI`: that may be set on a person's computer as well. */
+const noPerson = process.platform === 'win32' && process.env.GITHUB_ACTIONS === 'true';
+exports.noPerson = noPerson;
 
 /** Whether the clipboard is not that of a person. The headless app on Linux has one of its own. */
 exports.ownClipboard = process.platform === 'linux' || noPerson;
 
-/** Whether what is deleted goes to the real recycle bin: see run-smoke.mjs. */
+/** Whether what is deleted goes to the real recycle bin; run-smoke.mjs names another folder for it where not. */
 exports.realBin = noPerson;
 
 /** Those of other persons may not be read. */

@@ -10,13 +10,14 @@ import { join, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { connect, startOutside } from './outside.mjs';
+import { noPerson } from './smoke/desktop.cjs';
 import { checkWriting } from './writing.mjs';
 
 if (process.platform !== 'win32') {
   console.error('check-installer: only on Windows');
   process.exit(1);
 }
-if (process.env.GITHUB_ACTIONS !== 'true') {
+if (!noPerson) {
   console.error('check-installer: only in GitHub Actions: it changes the PATH of whoever runs it, and interrupted, it would not put it back');
   process.exit(1);
 }
