@@ -1,7 +1,7 @@
 // The main process: the window, and what the page may ask for (window.konaiNote, see core/api.ts).
 import { app, BrowserWindow, clipboard, dialog, Menu, nativeTheme, net, protocol, session, shell } from 'electron';
 import type { MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
-import { realpathSync, statSync } from 'node:fs';
+import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -19,6 +19,7 @@ import { fetchImage } from './fetchImage.ts';
 import { createIpc } from './ipc.ts';
 import { createLeftovers } from './leftovers.ts';
 import { createGuard, sameAddress } from './network.ts';
+import { onDisk } from './onDisk.ts';
 import { limitPermissions } from './permissions.ts';
 import * as projectFs from './projectFs.ts';
 import { isSandboxed } from './protection.ts';
@@ -58,7 +59,7 @@ const typedAt = typedIn(process.env, process.execPath, process.cwd(), realPath);
  * The opened folder, and the file named on the command line. Only the command line, the folder dialog and what these
  * have opened the last time set it.
  */
-let current: Target | null = target(launchArgs(), typedAt, statKind, homedir(), realPath);
+let current: Target | null = target(launchArgs(), typedAt, statKind, homedir(), realPath, (p) => onDisk(p, (dir) => readdirSync(dir), process.platform));
 
 /** The folder chosen in the dialog, until the page has closed what it has open and asks for it (openPicked). */
 let picked: string | null = null;

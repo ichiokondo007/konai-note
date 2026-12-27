@@ -12,7 +12,7 @@ const tree = new Map<string, 'dir' | 'file'>([
 ].map(([p, kind]) => [at(p), kind as 'dir' | 'file']));
 const stat = (p: string) => tree.get(p) ?? null;
 type Stat = typeof stat;
-const target = (args: string[], cwd: string | null, look: Stat, home = at('/home/me'), real = (p: string) => p) => targetOf(args, cwd, look, home, real);
+const target = (args: string[], cwd: string | null, look: Stat, home = at('/home/me'), real = (p: string) => p) => targetOf(args, cwd, look, home, real, (p) => p);
 
 test('a folder', () => {
   assert.deepEqual(target(['.'], at('/w/proj'), stat), { root: at('/w/proj'), file: null });
@@ -44,6 +44,13 @@ test('a file under a .git that would make the whole home or drive the project: i
   assert.deepEqual(opened('/home/me2', '/home/me2/x/a.md'), { root: at('/home/me2'), file: 'x/a.md' });
   // A file right in the home.
   assert.deepEqual(opened('/home/me', '/home/me/a.md'), { root: at('/home/me'), file: 'a.md' });
+});
+test('the names are those on the disk, of the file and of the folders', () => {
+  const lower = (p: string): string => p.toLowerCase();
+  const named = (p: string): string => [...tree.keys()].find((one) => lower(one) === lower(p)) ?? p;
+  const open = (arg: string) => targetOf([arg], at('/w'), (p) => stat(named(p)), at('/home/me'), (p) => p, named);
+  assert.deepEqual(open('PROJ/Docs/API.md'), { root: at('/w/proj'), file: 'docs/api.md' });
+  assert.deepEqual(open('PROJ'), { root: at('/w/proj'), file: null });
 });
 test('nothing there, or no argument', () => {
   assert.equal(target(['nope'], at('/w/proj'), stat), null);

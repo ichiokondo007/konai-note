@@ -130,7 +130,8 @@ const STEPS = {
     });
     project('.', { 'outside.png': PIXEL });
     // The third start is as the very first one: no folder has been opened yet. What the last one is: scripts/smoke/main.cjs.
-    return [[dir], [join(dir, 'docs', 'api.md')], () => {
+    // The second is given the file in another case where that is the same one: it is shown as the disk has it.
+    return [[dir], [process.platform === 'win32' ? join(dir, 'DOCS', 'Api.MD') : join(dir, 'docs', 'api.md')], () => {
       rmSync(settingsOf('open'));
       return [];
     }, ['--no-sandbox', dir], ['.'], ['docs/typo.md'], [guardedFiles()]];
