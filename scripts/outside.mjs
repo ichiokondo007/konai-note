@@ -1,7 +1,8 @@
 // Starts a built app and looks at its page from outside, as a browser's developer tools do (the DevTools protocol, on
-// this computer only): the app that ships has nothing in it for a check. For check-package.mjs and measure-startup.mjs.
+// this computer only): the app that ships has nothing in it for a check. For check-package.mjs, check-installer.mjs and
+// measure-startup.mjs.
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -12,7 +13,7 @@ const END_MS = 20000;
 
 /**
  * What the page shows. file: the path in the bar; tree: the visible rows of the list; content: null until what was
- * opened on the right is there, then `note` when it can be typed in.
+ * opened on the right is there, then `note` when it can be typed in; unprotected: the line that says there is no sandbox.
  */
 const SHOWN = `(() => {
   const seen = (selector) => document.querySelector('.content .host ' + selector);
@@ -21,6 +22,7 @@ const SHOWN = `(() => {
     file: document.querySelector('.status .path')?.textContent || null,
     tree: [...document.querySelectorAll('.tree [data-path]')].map((row) => row.dataset.path),
     content: note ? 'note' : seen('.notice, pre, img') ? 'other' : null,
+    unprotected: (document.querySelector('.status .unprotected')?.getClientRects().length ?? 0) > 0,
   };
 })()`;
 
@@ -173,6 +175,10 @@ export function startOutside(program, args, { profile, ms, ...options }) {
 
   return {
     evaluate,
+    /** The first of what `get` gives that is not null. What it throws is not there yet, and is said when the time is up. */
+    wait,
+    /** A command of the DevTools protocol to the page. */
+    send: (method, params) => within(method, send(method, params, sessionId)),
     /** What the page shows, once `test` takes it. */
     until: async (test) => {
       await connected;
@@ -183,10 +189,38 @@ export function startOutside(program, args, { profile, ms, ...options }) {
         throw new Error(`last seen: ${JSON.stringify(shown)}`);
       });
     },
-    /** Ends the app as a person does, by force when it does not go. Gives its exit status, and what there is to say. */
-    end: async () => {
+    /**
+     * Gives what presses the window's close button, for end: at once, as all that takes time is done before. Only on
+     * Windows, where any program may ask a window to close; null elsewhere.
+     */
+    closeButton: async () => {
+      if (!windows) return null;
+      const { processInfo } = await within('the processes', send('SystemInfo.getProcessInfo'));
+      // Not the one that was started: the portable app starts another.
+      const { id } = processInfo.find(({ type }) => type === 'browser');
+      const now = join(profile, 'close-now');
+      rmSync(now, { force: true });
+      const helper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+        $app = Get-Process -Id ${id}
+        $limit = (Get-Date).AddSeconds(60)
+        while ($app.MainWindowHandle -eq 0) { if ($app.HasExited -or (Get-Date) -gt $limit) { exit 1 }; Start-Sleep -Milliseconds 50; $app.Refresh() }
+        'ready'
+        while (!(Test-Path -LiteralPath '${now.replaceAll("'", "''")}')) { if ($app.HasExited) { exit }; Start-Sleep -Milliseconds 10 }
+        [void]$app.CloseMainWindow()`], { stdio: ['ignore', 'pipe', 'inherit'] });
+      await within('the close button', new Promise((resolve, reject) => {
+        helper.stdout.once('data', resolve);
+        helper.once('error', reject).once('exit', (status) => reject(new Error(`no close button: exit ${status}`)));
+      }));
+      return () => writeFileSync(now, '');
+    },
+    /**
+     * Ends the app as a person does, by force when it does not go: with press of closeButton, or as Quit in the menu
+     * does. Gives its exit status, and what there is to say.
+     */
+    end: async (press = null) => {
       if (send) {
-        send('Browser.close').catch(() => {});
+        if (press) press();
+        else send('Browser.close').catch(() => {});
         await soon(end);
       }
       kill();

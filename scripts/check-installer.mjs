@@ -1,21 +1,23 @@
 // Checks on Windows what the installer in dist/ does to the person's PATH (build/installer.nsh): it really installs,
 // updates and uninstalls, silently, with many kinds of PATH, and compares the value in the registry byte for byte.
-// It also types `konai-note .` in cmd and PowerShell. It changes the registry of whoever runs it, and puts it back at
-// the end, but not when it is interrupted: so it runs in GitHub Actions only. The installer's page is not seen here:
-// docs/e2e.md.
+// It also types `konai-note .` in cmd and PowerShell, and writes in a note with the installed app (writing.mjs). It
+// changes the registry of whoever runs it, and puts it back at the end, but not when it is interrupted: so it runs in
+// GitHub Actions only. The installer's page is not seen here: docs/e2e.md.
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { connect, startOutside } from './outside.mjs';
+import { noPerson } from './smoke/desktop.cjs';
+import { checkWriting } from './writing.mjs';
 
 if (process.platform !== 'win32') {
   console.error('check-installer: only on Windows');
   process.exit(1);
 }
-if (process.env.GITHUB_ACTIONS !== 'true') {
+if (!noPerson) {
   console.error('check-installer: only in GitHub Actions: it changes the PATH of whoever runs it, and interrupted, it would not put it back');
   process.exit(1);
 }
@@ -135,6 +137,10 @@ async function typeIn(shell, program, args, input, project, env) {
   }
 }
 
+/** What is in the project that was written in, with every byte. */
+const projectFiles = () => readdirSync(WRITING, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+  .map(({ parentPath, name }) => `${join(parentPath, name)}: ${readFileSync(join(parentPath, name), 'base64')}`).sort().join('\n');
+
 const BEFORE = '%USERPROFILE%\\bin;"C:\\Program Files\\a b";;C:\\日本語 é;%NO_SUCH_THING%\\z;c:\\X\\;;';
 
 /** Everything that happens to one installation, over a PATH with all that may be in one. */
@@ -176,6 +182,7 @@ async function life() {
   }
   const { status, why } = await app.end();
   check('a new process finds konai-note by its name, and it opens the folder', shown !== null && status === 0, `${failure} ${why}`);
+  await checkWriting({ check, dir: WRITING, start: (file) => startOutside('konai-note', [file], { cwd: WRITING, env, profile: join(temp, 'profile-writing'), ms: TIMEOUT_MS }) });
   await typeIn('cmd', 'cmd.exe', () => ['/d', '/q'], (line, returned) => `${line}\r\necho returned>"${returned}"\r\nexit 0\r\n`, project, env);
   await typeIn('PowerShell', 'powershell.exe', (line, returned) => {
     const script = `${line}; Set-Content -LiteralPath '${returned}' returned; exit 0`;
@@ -230,6 +237,8 @@ if (there !== '' || own('AddToPath') !== null) {
 const temp = mkdtempSync(join(realpathSync.native(tmpdir()), 'konai-note-installer-'));
 /** The uninstaller, kept for uninstallOver. */
 const UNINSTALLER = join(temp, 'uninstaller.exe');
+/** The project that is written in. */
+const WRITING = join(temp, 'writing');
 const original = userPath();
 const machine = machinePath();
 console.log(`the PATH before: ${show(original)}`);
@@ -239,14 +248,16 @@ try {
   const folder = join(temp, 'x', 'konai-note');
   const after = (text, type) => value(`${text};${folder}`, type);
   const long = [BEFORE, ...Array.from({ length: 400 }, (_, i) => `C:\\a long PATH\\folder ${i}`), ';'].join(';');
+  const written = projectFiles();
   over(`all that may be in a PATH, ${long.length} characters`, folder, value(long), after(long));
+  check('an update and an uninstall leave the project as it is', written.length > 0 && projectFiles() === written, projectFiles());
   over('no PATH at all', folder, null, value(folder));
   // The very same text: the one case in which it could be taken for ours, and be taken out.
   const theirs = value(`C:\\a;${folder};C:\\b`);
   over('there before, the same', folder, theirs, theirs);
   // All in one: each of them alone would do for a second entry.
-  const written = `"%USERPROFILE%\\${relative(realpathSync.native(homedir()), folder).toUpperCase()}\\"`;
-  const before = value(`C:\\a;${written};C:\\b`);
+  const inCapitals = `"%USERPROFILE%\\${relative(realpathSync.native(homedir()), folder).toUpperCase()}\\"`;
+  const before = value(`C:\\a;${inCapitals};C:\\b`);
   over('there before, with a %VARIABLE%, in capitals, in quotes, with a \\', folder, before, before);
 
   uninstallOver('our entry, moved to the front, is taken out', folder, value(`${folder};C:\\a;;C:\\b`), value('C:\\a;;C:\\b'));

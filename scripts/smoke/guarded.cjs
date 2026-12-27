@@ -6,6 +6,7 @@ const net = require('node:net');
 const path = require('node:path');
 const fs = require('node:fs');
 const electron = require('electron');
+const { ownClipboard } = require('./desktop.cjs');
 
 /**
  * To be called before the app is loaded. The app's preload runs in the main frame only, so that a frame in the page has
@@ -197,8 +198,8 @@ exports.guarded = ({ check, dialog, expectSoon, message, press }) => async (debu
     await expectSoon('open:guarded:not-savable', message, japanese ? 'このノートはここに保存できません（読み取り専用か、ノートではないファイルへのリンクです）' : 'This note cannot be saved here (it is read-only, or a link to a file that is no note)');
   }
 
-  // --- Copy, cut and paste. Elsewhere it would be the person's own clipboard. ---
-  if (process.platform !== 'linux') return;
+  // --- Copy, cut and paste ---
+  if (!ownClipboard) return;
   const { clipboard } = electron;
   await debug('open', 'code.md');
   const has = (name, text) => expectSoon(`open:guarded:${name}`, () => clipboard.readText(), text);
@@ -207,6 +208,14 @@ exports.guarded = ({ check, dialog, expectSoon, message, press }) => async (debu
   await expectSoon('open:guarded:code-block', () => js(`!!document.querySelector('.content .copy-button')`), true);
   await pressed(`document.querySelector('.content .copy-button').click()`);
   await has('code-block:copy', 'const x = 1;');
+  // The one that comes over a link under the mouse, while the note has the keyboard.
+  const over = (selector) => js(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+  await js(`document.querySelector('.content .ProseMirror').focus()`);
+  wc.sendInputEvent({ type: 'mouseMove', ...await over('.content .ProseMirror a') });
+  await expectSoon('open:guarded:link', () => js(`document.querySelector('.milkdown-link-preview[data-show="true"] .link-display')?.textContent`), 'https://example.com/a');
+  const button = await over('.milkdown-link-preview .link-icon');
+  for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) wc.sendInputEvent({ type, ...button, ...(type !== 'mouseMove' && { button: 'left', clickCount: 1 }) });
+  await has('link:copy', 'https://example.com/a');
   const itemOf = (role) => electron.Menu.getApplicationMenu().items.flatMap(({ submenu }) => submenu.items).find((item) => item.role === role);
   const PARAGRAPH = '.content .ProseMirror > p';
   for (const [name, copy, cut, paste] of [

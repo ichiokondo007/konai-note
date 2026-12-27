@@ -123,7 +123,7 @@ for (const [how, take] of Object.entries({
   });
 }
 
-// The real notices of the OS. Not on Windows, where CI does not lean on them (docs/e2e.md). How many notices a few
+// The real notices of the OS. On Windows, the step `outside` of the smoke test sees them. How many notices a few
 // writes make depends on how busy the computer is: that they are gathered is checked above.
 test('watch: the real file system', { skip: process.platform === 'win32' }, async (t: TestContext) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'konai-note-watch-'));

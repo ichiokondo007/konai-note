@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { hostsAsked } from './netLog.mjs';
+import { realBin } from './smoke/desktop.cjs';
 
 // The page loads out/app.js, so build it first: a stale bundle must not pass the smoke test.
 const built = spawnSync(process.execPath, ['scripts/build.mjs', '--debug'], { stdio: 'inherit' });
@@ -70,7 +71,7 @@ function imageFiles() {
 
 /** Files for the last start of the step open; linked.md leads to run.sh. */
 function guardedFiles() {
-  const dir = project('guarded', { 'a.md': '# A\n', 'code.md': 'words\n\n```ts\nconst x = 1;\n```\n', 'run.sh': 'old', '.git/HEAD': 'ref: refs/heads/main\n' });
+  const dir = project('guarded', { 'a.md': '# A\n', 'code.md': 'words\n\n```ts\nconst x = 1;\n```\n\n[link](https://example.com/a)\n', 'run.sh': 'old', '.git/HEAD': 'ref: refs/heads/main\n' });
   try {
     symlinkSync('run.sh', join(dir, 'linked.md'));
   } catch {
@@ -166,7 +167,7 @@ const STEPS = {
   },
   images: () => {
     const { dir, blocked, empty } = imageFiles();
-    return [[dir], [blocked], [empty]];
+    return [[dir], [blocked], [empty], [project('drags', { 'asset/plan.svg': DRAWING, 'picture.md': 'one\n\n![p](asset/plan.svg)\n\ntwo\n\nthree\n', 'table.md': '| a | b |\n| - | - |\n| x | y |\n| v | w |\n' })]];
   },
   view: () => {
     const fixtures = 'tests/fixtures/roundtrip';
@@ -270,9 +271,6 @@ const DRAWING = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="160
 <rect width="420" height="160" fill="#eef6f5"/><rect x="30" y="50" width="130" height="60" rx="8" fill="#fff" stroke="#0f766e"/><rect x="260" y="50" width="130" height="60" rx="8" fill="#fff" stroke="#0f766e"/>
 <path d="M160 80h92m-8-6 8 6-8 6" fill="none" stroke="#0f766e" stroke-width="2"/><text x="95" y="86">画面</text><text x="325" y="86">main</text></svg>`;
 
-/** The steps that lean on the OS's notices of changed files: not on CI's Windows, where a person checks them. */
-const BY_HAND = process.platform === 'win32' && process.env.CI ? ['outside'] : [];
-
 const TIMEOUT_MS = Number(process.env.KONAI_NOTE_TIMEOUT_MS) || 300000;
 
 /** The Electron that is running. */
@@ -313,9 +311,9 @@ function run(step, index, args) {
       ...process.env,
       KONAI_NOTE_STEP: step, KONAI_NOTE_RUN: String(index), KONAI_NOTE_PROFILE: join(profile, step), KONAI_NOTE_TEMP: temp,
       // A delete is not asked about, and the person's own trash stays clean: on Linux the real one is told to be
-      // here; Windows has no such setting, so there another takes its place, except on CI, which uses the real one.
+      // here; Windows has no such setting, so there another takes its place, but not on GitHub Actions: see desktop.cjs.
       KONAI_NOTE_CONFIRM: 'yes', XDG_DATA_HOME: join(temp, 'data'),
-      ...(process.platform === 'win32' && !process.env.CI ? { KONAI_NOTE_TRASH: join(temp, 'trash') } : {}),
+      ...(process.platform === 'win32' && !realBin ? { KONAI_NOTE_TRASH: join(temp, 'trash') } : {}),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -363,10 +361,6 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 try {
   for (const step of (process.env.KONAI_NOTE_STEPS || Object.keys(STEPS).join()).split(',')) {
     if (stopped) break;
-    if (BY_HAND.includes(step)) {
-      console.log(`--- ${step}: skipped on Windows CI, checked by hand (docs/e2e.md) ---`);
-      continue;
-    }
     console.log(`--- ${step} ---`);
     for (const [index, args] of STEPS[step]().entries()) {
       if (!stopped) await run(step, index, typeof args === 'function' ? args() : args);

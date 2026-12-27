@@ -49,7 +49,8 @@ jobs:
         id: package
         if: ${{ !cancelled() }}
         run: npm run dist
-      # What is in it, and that it opens a folder and a file named on the command line.
+      # What is in it, that it opens a folder and a file named on the command line, and that what is written in a note is
+      # there after another start; on Windows, the portable app as well.
       - name: the packaged app
         id: packaged
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}

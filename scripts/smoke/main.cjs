@@ -21,8 +21,10 @@ const { changingView } = require('./changingView.cjs');
 const { failedSave } = require('./failedSave.cjs');
 const { latePicture, latePictureAtTheEnd } = require('./latePicture.cjs');
 const { daily } = require('./daily.cjs');
+const { inTheBin, ownClipboard, realBin } = require('./desktop.cjs');
 const { pictureInPanes } = require('./pictureInPanes.cjs');
 const { windowChecks } = require('./window.cjs');
+const { drags } = require('./drags.cjs');
 const { framesCanCall, guarded } = require('./guarded.cjs');
 
 const step = process.env.KONAI_NOTE_STEP;
@@ -796,12 +798,13 @@ async function files(debug, js, wc, logged) {
   await expectSoon('files:delete:cancelled', async () => [disk('docs').includes('memo.md'), await file(), asked, await js(`!!document.querySelector('#same-note')`)], [true, 'docs/memo.md', [['「memo.md」をごみ箱に移しますか？', 'ごみ箱に移す']], true]);
   dialog.showMessageBox = showMessageBox;
   process.env.KONAI_NOTE_CONFIRM = 'yes';
+  const memo = fs.readFileSync(path.join(dir, 'docs', 'memo.md'), 'utf8');
   await act('delete', 'docs/memo.md');
   await expectSoon('files:delete', async () => [disk('docs'), await file(), await js(`document.querySelector('.content').children.length`), (await tree()).includes('docs/memo.md')], [['api.md'], null, 0, false]);
   if (process.platform === 'linux') {
     const trashed = path.join(process.env.XDG_DATA_HOME, 'Trash', 'files');
     await expectSoon('files:delete:in-the-trash', () => (fs.existsSync(trashed) ? fs.readdirSync(trashed) : null), ['memo.md']);
-  }
+  } else if (realBin) await expectSoon('files:delete:in-the-trash', () => inTheBin(path.join(dir, 'docs', 'memo.md')), memo);
   await expectSoon('files:delete:not-failed', () => js(`document.querySelector('.message').textContent`), '');
 
   // --- The list shows what was made, in folders it has not read yet ---
@@ -1020,7 +1023,7 @@ async function files(debug, js, wc, logged) {
   if (process.platform === 'linux') {
     const trashed = path.join(process.env.XDG_DATA_HOME, 'Trash', 'files', left(1));
     await expectSoon('files:leftovers:in-the-trash', () => fs.existsSync(trashed) && fs.readFileSync(trashed, 'utf8'), 'typed');
-  }
+  } else if (realBin) await expectSoon('files:leftovers:in-the-trash', () => inTheBin(path.join(box, left(1))), 'typed');
 }
 
 /** What both steps about saving use. */
@@ -1528,6 +1531,20 @@ async function outside(debug, js, wc, logged) {
   await expectSoon('outside:folder', tree, ['api.md']);
   put('texts/more.md', '');
   await expectSoon('outside:folder:followed', tree, ['api.md', 'more.md']);
+
+  // --- The folder itself is moved away and put back. Windows may keep it where it is, as it is being followed ---
+  if (process.platform === 'win32') return;
+  await debug('open', 'more.md');
+  const lost = () => js(`document.querySelector('.watch-lost').checkVisibility()`);
+  await expectSoon('outside:folder:lost:not-yet', async () => [await file(), await lost()], ['more.md', false]);
+  fs.renameSync(path.join(dir, 'texts'), path.join(dir, 'away'));
+  await expectSoon('outside:folder:lost', lost, true);
+  fs.renameSync(path.join(dir, 'away'), path.join(dir, 'texts'));
+  await click(wc, '.watch-lost button');
+  await expectSoon('outside:folder:again', async () => [await lost(), await bar(), await text()], [false, null, '']);
+  put('texts/more.md', '戻った\n');
+  put('texts/last.md', '');
+  await expectSoon('outside:folder:again:followed', async () => [await text(), await tree()], ['戻った\n', ['api.md', 'last.md', 'more.md']]);
 }
 
 async function view(debug, js, wc, logged) {
@@ -1840,6 +1857,12 @@ async function view(debug, js, wc, logged) {
   await expectSoon('view:focus:list', async () => [await viewNow(), await js(`document.activeElement === document.querySelector('.tree')`)], ['source', true]);
   // Tab indents; after Esc it leaves the source.
   await js(`document.querySelector('.source .cm-content').focus()`);
+  const firstLine = () => js(`document.querySelector('.source .cm-line').textContent`);
+  const first = await firstLine();
+  await keys('Tab');
+  await expectSoon('view:source:tab', async () => [await firstLine(), await js(`document.activeElement.classList.contains('cm-content')`)], [`  ${first}`, true]);
+  await keys('shift+Tab');
+  await expectSoon('view:source:shift-tab', async () => [await firstLine(), await dirty()], [first, false]);
   await keys('Escape', 'Tab');
   await expectSoon('view:source:esc-tab', async () => [await js(`document.activeElement.classList.contains('cm-content')`), await dirty()], [false, false]);
   await debug('setView', 'preview');
@@ -2040,8 +2063,8 @@ async function images(debug, js, wc, logged) {
   await expectSoon('images:paste:name', () => [disk('README.md').includes('![a-b(1).png](asset/a-b%281%29.png)'), added().includes('a-b(1).png')], [true, true]);
   menuItem(wc, '編集', '元に戻す');
   await expectSoon('images:paste:undo', () => [disk('README.md').includes('a-b'), disk('README.md').includes('下')], [false, true]);
-  // A real one, by way of the clipboard. Elsewhere it would be the person's own.
-  if (process.platform === 'linux') {
+  // A real one, by way of the clipboard.
+  if (ownClipboard) {
     const { clipboard, ClipboardItem } = require('electron');
     await clipboard.write([new ClipboardItem({ 'image/png': new Blob([PIXEL], { type: 'image/png' }) })]);
     const count = added().length;
@@ -3248,7 +3271,7 @@ async function tableButtons(debug, js, wc, { disk, pressCell }) {
   await start();
   await chosen('col', 1, 0, '列を消す');
   await saved('delete-column', /^\| b \|\n\| -+ \|\n\| y \|\n\| w \|\n$/);
-  // Moved by its handle. The real mouse cannot drag here, so the page is told what a drag tells it.
+  // Moved by its handle: here the page is told what a drag tells it. The real mouse does it in drags.cjs.
   for (const [role, [row, column], [toRow, toColumn], pattern] of [
     ['col', [1, 0], [1, 1], /^\| b \| a \|\n\| -+ \| -+ \|\n\| y \| x \|\n\| w \| v \|\n$/],
     ['row', [1, 0], [2, 0], /^\| a \| b \|\n\| -+ \| -+ \|\n\| v \| w \|\n\| x \| y \|\n$/],
@@ -3361,7 +3384,7 @@ const steps = {
     failedSave({ answers, check, click, dialog, expectSoon, menuItem, noteTools, press, shot, sleep, until }),
   ],
   outside: [outside],
-  images: [images, imagesBlocked, emptyParagraphs],
+  images: [images, imagesBlocked, emptyParagraphs, drags({ check, expectSoon, noteTools, press, until })],
   view: [view, changingView({ answers, check, expectSoon, kept, menuItem, noteTools, until }), pictureInPanes({ answers, check, expectSoon, noteTools, until })],
   daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }), daily({ answers, check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
