@@ -46,7 +46,7 @@ export function createGuard(pageFiles: string[]): Guard {
     mayPass: (url, fromPage) => {
       const form = formOf(url);
       if (form === null) return false;
-      // The pictures of the opened folder, which the main process answers itself (asset in main.ts).
+      // The pictures of the opened folder, which the main process answers itself (asset.ts).
       if (form.startsWith('konai-asset:')) return true;
       // That answer is read from the disk. The page has its own files only.
       if (form.startsWith('file:')) return !fromPage || own.has(form);

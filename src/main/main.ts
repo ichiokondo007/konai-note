@@ -1,5 +1,5 @@
 // The main process: the window, and what the page may ask for (window.konaiNote, see core/api.ts).
-import { app, BrowserWindow, clipboard, Menu, nativeTheme, net, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, Menu, nativeTheme, session, shell } from 'electron';
 import type { WebContents } from 'electron';
 import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -14,6 +14,7 @@ import { windowTitle } from '../core/windowTitle.ts';
 import { needsFullPath, target, typedIn } from './args.ts';
 import type { Target } from './args.ts';
 import { askThrough } from './ask.ts';
+import { allowPictures, answerPictures } from './asset.ts';
 import { saveBeforeClosing } from './closing.ts';
 import { createDialogs } from './dialogs.ts';
 import { fetchImage } from './fetchImage.ts';
@@ -224,22 +225,7 @@ for (const [name, handler] of Object.entries(handlers)) {
   ipc.handle(name, handler);
 }
 
-// The pictures of the opened folder, for <img>: konai-asset://p/<path>, each part of the path percent-encoded.
-protocol.registerSchemesAsPrivileged([{ scheme: 'konai-asset', privileges: { standard: true, secure: true } }]);
-
-async function asset(request: Request): Promise<Response> {
-  const notFound = () => new Response(null, { status: 404 });
-  try {
-    const url = new URL(request.url);
-    const file = url.host === 'p' ? await projectFs.pictureFile(openRoot(), decodeURIComponent(url.pathname.slice(1))) : 'missing';
-    if (file === 'missing') return notFound();
-    if (file === 'notPicture') return new Response(null, { status: 403 });
-    return await net.fetch(pathToFileURL(file).href);
-  } catch {
-    // No folder is open, a broken %xx, or a file that cannot be read.
-    return notFound();
-  }
-}
+allowPictures();
 
 /** The background of the note in both themes (editor/theme.css): what is seen before the page is there. */
 const backgroundColor = (): string => (nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#ffffff');
@@ -275,7 +261,7 @@ function createWindow(): void {
 }
 
 app.whenReady().then(async () => {
-  protocol.handle('konai-asset', asset);
+  answerPictures(openRoot);
   settings = openSettings(path.join(app.getPath('userData'), 'settings.json'), { ...DEFAULTS, lang: langOf(app.getLocale()) });
   const { lang, theme, lastRoot } = settings.now;
   // The page has its colours by this as well (prefers-color-scheme): from its first moment, nothing has to tell it.
