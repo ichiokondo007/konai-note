@@ -206,7 +206,7 @@ npm start -- <フォルダ>
 | `npm test` | 型の検査と、単体のテスト |
 | `npm run smoke` | 本物のアプリを、画面を出さずに動かすテスト |
 | `npm run dist` | 使っている OS 向けのパッケージを `dist/` に作る |
-| `npm run check-package` | `dist/` のパッケージの中身と、起動を確かめる |
+| `npm run check-package` | `dist/` のパッケージの中身と、起動を確かめ、日本語を変換しながら書いて、保存と開き直しを確かめる |
 | `npm run check-installer` | Windows だけ。`dist/` のインストーラーを本当に動かし、PATH を確かめる。PATH を途中で変えるので、GitHub Actions の中でしか動かない |
 | `npm run licenses` | 依存を変えたあとに、`THIRD_PARTY_LICENSES.md` を作り直す |
 | `npm run measure`、`npm run measure-startup` | 大きなファイルと、起動時間の計測（[docs/large-files.md](docs/large-files.md)、[docs/startup.md](docs/startup.md)） |
