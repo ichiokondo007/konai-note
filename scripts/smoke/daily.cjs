@@ -109,10 +109,12 @@ async function looks({ debug, js, wc, win, tools, keys, click, press, shot, slee
 
 /** The block menu from Japanese input, with real conversions. */
 async function blockMenu({ debug, js, wc, tools, keys, check, expectSoon, press, shot, sleep, until }) {
-  const { disk, put, text, dirty, typeKeys, paragraphs } = tools;
+  const { disk, put, text, dirty, select, typeKeys, paragraphs } = tools;
   if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
   const convert = (text) => wc.debugger.sendCommand('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
-  const confirm = (text) => wc.debugger.sendCommand('Input.insertText', { text });
+  /** As a person does: the word stands there for a while, and is confirmed as it is. */
+  const confirm = async (text) => { await sleep(700); await wc.debugger.sendCommand('Input.insertText', { text }); };
+  const enter = () => { for (const type of ['keyDown', 'char', 'keyUp']) wc.sendInputEvent({ type, keyCode: type === 'char' ? '\r' : 'Enter' }); };
   const items = () => js(`[...document.querySelectorAll('.milkdown-slash-menu[data-show="true"] .menu-group li')].map((li) => li.textContent.trim())`);
   const line = () => js(`getSelection().anchorNode?.parentElement?.closest('p, h1, h2, h3, pre, .cm-line')?.textContent ?? ''`);
   const empty = async (name, body = '') => {
@@ -148,7 +150,7 @@ async function blockMenu({ debug, js, wc, tools, keys, check, expectSoon, press,
   await expectSoon('daily:menu:written', () => disk('menu.md'), '／見出し\n');
   press(wc, 'Down');
   await until(() => js(`document.querySelector('.milkdown-slash-menu li.hover')?.textContent.trim()`), (one) => one === HEADINGS[1]);
-  for (const type of ['keyDown', 'char', 'keyUp']) wc.sendInputEvent({ type, keyCode: type === 'char' ? '\r' : 'Enter' });
+  enter();
   await expectSoon('daily:menu:chosen', async () => [(await items()).length, await js(`document.querySelector('.content .ProseMirror h2')?.textContent`)], [0, '']);
   await typeKeys('t');
   await expectSoon('daily:menu:chosen:written', () => disk('menu.md'), '## t\n');
@@ -181,6 +183,45 @@ async function blockMenu({ debug, js, wc, tools, keys, check, expectSoon, press,
   await convert('または');
   await confirm('または');
   await expectSoon('daily:menu:no-item', async () => [(await items()).length, disk('menu-word.md')], [0, '／または\n']);
+  // Enter is for the note then, however soon it comes after the word is confirmed.
+  for (const slash of ['/', '／']) {
+    for (const pause of [0, 30, 700]) {
+      const name = `menu-name-${slash === '/' ? 'half' : 'full'}-${pause}`;
+      await empty(`${name}.md`);
+      if (slash === '/') await typeKeys('/');
+      else { await convert('／'); await confirm('／'); }
+      await until(items, (all) => all.length === 15);
+      await convert('たなかさん');
+      await sleep(300);
+      await convert('田中さん');
+      await confirm('田中さん');
+      if (pause > 0) await sleep(pause);
+      enter();
+      await typeKeys('x');
+      await expectSoon(`daily:${name.replace('-', ':')}`, async () => [disk(`${name}.md`), (await items()).length], [`${slash}田中さん\n\nx\n`, 0]);
+    }
+  }
+  // A number of either width, and no space before it. The menu is at the cursor, which is not where the space would put it.
+  await empty('menu-number.md');
+  await convert('／');
+  await confirm('／');
+  await until(items, (all) => all.length === 15);
+  await convert('見出し１');
+  await confirm('見出し１');
+  await expectSoon('daily:menu:number', items, ['見出し 1']);
+  await expectSoon('daily:menu:number:place', () => js(`(() => { const [menu, line] = ['.milkdown-slash-menu', '.content .ProseMirror p'].map((of) => document.querySelector(of).getBoundingClientRect()); const range = document.createRange(); range.selectNodeContents(document.querySelector('.content .ProseMirror p')); return Math.abs(menu.left - range.getBoundingClientRect().right) < 4 && menu.top > line.top; })()`), true);
+  enter();
+  await expectSoon('daily:menu:number:chosen', () => js(`document.querySelector('.content .ProseMirror h1')?.textContent`), '');
+  // The cursor only comes to such a line: the menu is for what is typed.
+  for (const [i, line] of ['／表', '/表'].entries()) {
+    await empty(`menu-there-${i}.md`, `${line}\n\nend\n`);
+    await select('p');
+    await keys('End');
+    await noMenu(`cursor:${i}`);
+    await keys('Backspace');
+    await expectSoon(`daily:menu:cursor:${i}:typed`, async () => (await items()).length, 15);
+    await keys('Escape');
+  }
   // Not after other text, not in code, and with the ordinary one as before.
   await empty('menu-middle.md');
   await convert('語／');
@@ -246,9 +287,9 @@ async function pictures({ answers, debug, js, wc, tools, keys, check, expectSoon
   await expectSoon('daily:pictures:failed', async () => (await all())[1], ['button', 'two — 読み込めませんでした（押すか Enter でもう一度） — two.test', null, false]);
   answer = async () => ({ bytes: new Uint8Array(PIXEL), type: 'image/png' });
   await keys('Enter');
-  await expectSoon('daily:pictures:again', all, [THERE(), THERE()]);
+  await expectSoon('daily:pictures:again', async () => [await all(), await selected()], [[THERE(), THERE()], []]);
   check('daily:pictures:not-changed', await text() === written && !await dirty(), await text());
-  await keys('Right');
+  // What is typed next comes behind the picture, not in its place.
   await typeKeys('x');
   await expectSoon('daily:pictures:typed', () => disk('pictures.md'), written.replace('中', 'x中'));
   // On one that is there, Enter is the key it was.
