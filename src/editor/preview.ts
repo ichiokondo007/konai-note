@@ -7,6 +7,7 @@ import type { EditorView } from '@milkdown/kit/prose/view';
 import type { CrepeLabels } from '../core/labels.ts';
 import { codeTheme } from './codeTheme.ts';
 import { emptyParagraphs, isUnwritten, sameInFile } from './emptyParagraphs.ts';
+import { fullWidthSlash } from './fullWidthSlash.ts';
 import { keepDefinitions } from './keepDefinitions.ts';
 import { takeFilesWith, type TakeFiles } from './previewFiles.ts';
 import { tableTab } from './tableTab.ts';
@@ -102,6 +103,7 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
     },
   });
   if (options.takeFiles) takeFilesWith(crepe, options.takeFiles);
+  crepe.editor.config(fullWidthSlash);
   crepe.editor.use(keepDefinitions).use(emptyParagraphs).use(undoCursor).use(tableTab);
   try {
     await crepe.create();

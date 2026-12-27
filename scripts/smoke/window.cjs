@@ -7,7 +7,7 @@ const path = require('node:path');
 /** What it uses of main.cjs is given, as that holds the state of the run. */
 exports.windowChecks = ({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }) => {
   const dir = path.join(process.env.KONAI_NOTE_TEMP, 'daily');
-  /** The place that is kept, and what the window has. */
+  /** As it is kept. */
   const placeOf = (win) => ({ ...win.getNormalBounds(), maximized: win.isMaximized() });
   /** A place on the screen that is used last: the second one, where there is one. */
   const wanted = () => {
@@ -51,6 +51,8 @@ exports.windowChecks = ({ check, click, dialog, expectSoon, kept, menuItem, pres
     await edge(debug, js, wc, win);
 
     // --- The place: written when a drag is over, and at closing ---
+    // All that was changed until now is written.
+    await expectSoon('daily:window:settled', () => [kept().window, kept().sidebar], [placeOf(win), true]);
     const { rename } = fsPromises;
     let writes = 0;
     fsPromises.rename = (from, to) => { if (path.basename(to) === 'settings.json') writes++; return rename(from, to); };
