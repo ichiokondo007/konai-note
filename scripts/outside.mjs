@@ -202,7 +202,8 @@ export function startOutside(program, args, { profile, ms, ...options }) {
       rmSync(now, { force: true });
       const helper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
         $app = Get-Process -Id ${id}
-        while ($app.MainWindowHandle -eq 0) { Start-Sleep -Milliseconds 50; $app.Refresh() }
+        $limit = (Get-Date).AddSeconds(60)
+        while ($app.MainWindowHandle -eq 0) { if ($app.HasExited -or (Get-Date) -gt $limit) { exit 1 }; Start-Sleep -Milliseconds 50; $app.Refresh() }
         'ready'
         while (!(Test-Path -LiteralPath '${now.replaceAll("'", "''")}')) { if ($app.HasExited) { exit }; Start-Sleep -Milliseconds 10 }
         [void]$app.CloseMainWindow()`], { stdio: ['ignore', 'pipe', 'inherit'] });
