@@ -1,18 +1,18 @@
 // One open note: the file's text, its saving, and what happens when the file is changed outside. The decisions are in
 // core/saving.ts; the panes the text is edited in are in views.ts.
-import type { FileContent, View } from '../core/api.ts';
+import type { View } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
 import type { CrepeLabels } from '../core/labels.ts';
 import {
   outsideChange, sameBar, saveStep, saveWait, standing, staysFailed, writeStep,
   type Bar, type FailureReason, type Outside, type Question, type SaveState, type WriteFailure,
 } from '../core/saving.ts';
-import { rewrap, unwrap } from '../core/text.ts';
 import { canShow, viewFor } from '../core/view.ts';
 import { barView } from './barView.ts';
 import { createComposition } from './composition.ts';
 import { createFailedBar, type FailedBar } from './failedBar.ts';
 import { createImages, type ImagesHost } from './images.ts';
+import { byteLength, createNoteFile, splitFile } from './noteFile.ts';
 import type { EditorPane } from './preview.ts';
 import type { SourcePane } from './source.ts';
 import { createViews } from './views.ts';
@@ -101,7 +101,6 @@ export interface NoteHost extends ImagesHost {
   onUnreadable(): void;
 }
 
-const byteLength = (text: string): number => new TextEncoder().encode(text).length;
 
 /** The main process has said why. */
 class NotWritten extends Error {
@@ -113,24 +112,9 @@ class NotWritten extends Error {
 }
 
 /** fileText is the file as it is on the disk; wanted, the view when the note is not large. */
-export async function openNote(host: HTMLElement, file: string, fileText: string, wanted: View, on: NoteHost): Promise<Note> {
-  const api = window.konaiNote;
-  let path = file;
-  /** A new file is being made for the note: a link that is written meanwhile must be right in that one. */
-  let moving: Promise<unknown> | null = null;
+export async function openNote(host: HTMLElement, path: string, fileText: string, wanted: View, on: NoteHost): Promise<Note> {
   host.classList.add('note');
 
-  /** The text last read from the file or written to it. */
-  let disk = fileText;
-  /** What the views show of a file's text, and what the rest of it is. */
-  function splitFile(fileText: string) {
-    const { bom, eol, frontMatter, body } = unwrap(fileText);
-    return { wrapped: { bom, eol }, content: frontMatter + body };
-  }
-  const { content, ...opened } = splitFile(fileText);
-  let { wrapped } = opened;
-  /** A content, and the text of the file for it. */
-  let known = { content, text: fileText };
   let bar: Question | null = null;
   let barElement: HTMLElement | null = null;
   /** The bar, when it is that of a failed save. */
@@ -143,20 +127,15 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
   let afterComposition: { save: SaveRequest | null; check: boolean } = { save: null, check: false };
   let timer = 0;
   let closed = false;
-  let bytes = byteLength(fileText);
-  const firstView = viewFor(bytes, wanted);
+  const first = splitFile(fileText);
+  const file = createNoteFile(path, first, showView);
+  const firstView = viewFor(file.bytes, wanted);
   let forced = firstView !== wanted;
   let making = false;
   const root = document.createElement('div');
-  const images = createImages(root, {
-    now: () => path,
-    settled: async () => {
-      await moving;
-      return path;
-    },
-  }, on);
+  const images = createImages(root, file, on);
   const composition = createComposition(root, compositionOver);
-  const views = await createViews(host, root, { view: firstView, content }, images, {
+  const views = await createViews(host, root, { view: firstView, content: first.content }, images, {
     say: on.say,
     labels: on.labels,
     onChange: changed,
@@ -169,18 +148,9 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     },
   });
 
-  /** The last one made: the same text is asked for several times in a row. */
-  let last = known;
-  function textOf(content: string): string {
-    if (content === known.content) return known.text;
-    if (content !== last.content) last = { content, text: rewrap(wrapped, known.text, content) };
-    return last.text;
-  }
-  const text = (): string => textOf(views.content());
-  const isDirty = (): boolean => text() !== disk;
+  const text = (): string => file.textOf(views.content());
+  const isDirty = (): boolean => text() !== file.disk;
   const saving = (seen: Question | null) => ({ dirty: isDirty(), composing: composition.isOn, bar, seen });
-  /** The file as it is now, also when it has grown past what is opened: the note has no more than 3 bytes a letter. */
-  const readFile = (mine: string): Promise<FileContent> => api.read(path, 3 * Math.max(disk.length, mine.length));
 
   // The file is read and written by one thing at a time: a change is never compared with a save half done.
   let queue: Promise<void> = Promise.resolve();
@@ -243,23 +213,22 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     let gone = answered === 'missing';
     try {
       const content = views.content();
-      const mine = textOf(content);
-      const now = await readFile(mine);
-      const step = writeStep(outsideChange(now, disk, mine), answered);
+      const mine = file.textOf(content);
+      const now = await file.read(mine);
+      const step = writeStep(outsideChange(now, file.disk, mine), answered);
       if (step !== 'write') return showBar({ kind: step });
       gone = now.kind === 'missing';
       // The person has decided. When the write fails, it is tried again as any other.
       if (answered === 'changed' && now.kind === 'text') {
-        disk = now.text;
+        file.found(now.text);
         showBar(null);
       }
       if (now.kind !== 'text' || now.text !== mine) {
         on.onState('saving');
-        // Its folder may be gone as well, and writeBytes makes it.
-        const failure = await (gone ? api.writeBytes(path, new TextEncoder().encode(mine)) : api.write(path, mine));
+        const failure = await file.write(mine, gone);
         if (failure) throw new NotWritten(failure);
       }
-      onDisk(content, mine);
+      file.holds(content, mine);
       showBar(null);
     } catch (cause) {
       showBar({ kind: 'failed', why: cause instanceof NotWritten ? cause.why : 'other', gone });
@@ -267,18 +236,10 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     }
   }
 
-  /** The file has this text now, and it is that of this content. */
-  function onDisk(content: string, fileText: string): void {
-    disk = fileText;
-    known = last = { content, text: fileText };
-    bytes = byteLength(fileText);
-    showView();
-  }
-
   function showView(): void {
     // The buttons may be those of another note by now.
     if (closed) return;
-    on.onView({ view: views.view, bytes, making, forced });
+    on.onView({ view: views.view, bytes: file.bytes, making, forced });
   }
 
   function showBar(next: Question | null): void {
@@ -298,7 +259,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     asked = bar;
     failedBar = bar?.kind === 'failed' ? createFailedBar(bar.why, {
       say: on.say,
-      path: () => path,
+      path: file.now,
       retry: on.onRetry,
       copy: on.onCopy,
       saveAs: async (to) => {
@@ -327,22 +288,13 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     // A picture that is being saved belongs to the text.
     await images.settled();
     const content = views.content();
-    const mine = textOf(content);
-    const making = api.createFile(to, new TextEncoder().encode(mine)).catch((cause: unknown) => {
-      console.error(cause);
-      return 'other' as const;
-    }).then((made) => {
-      if (made === true) path = to;
-      return made;
-    });
-    moving = making;
-    const made = await making;
-    moving = null;
+    const mine = file.textOf(content);
+    const made = await file.makeNew(to, mine);
     if (made !== true) return made === false ? 'taken' : made;
     images.moved();
     on.onMoved(to);
     // What was typed meanwhile is saved there as well: its pause comes, or has come and waits for its turn.
-    onDisk(content, mine);
+    file.holds(content, mine);
     showBar(null);
     return null;
   }
@@ -355,15 +307,15 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
       afterComposition.check = true;
       return;
     }
-    const now = await readFile(text());
+    const now = await file.read(text());
     const content = views.content();
-    const mine = textOf(content);
-    const change = outsideChange(now, disk, mine);
+    const mine = file.textOf(content);
+    const change = outsideChange(now, file.disk, mine);
     // It is still so, and has been said.
     if (staysFailed(bar, change)) return;
     switch (change) {
       case 'same':
-        onDisk(content, mine);
+        file.holds(content, mine);
         return showBar(null);
       case 'nothing':
         // Our own save, or the other one has taken its change back.
@@ -380,8 +332,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
 
   /** Shows the file as it is now. What was typed goes only when the person said so (discarding). */
   async function reload(discarding: boolean): Promise<void> {
-    // Read as any file that is opened: too large is too large.
-    const now = await api.read(path);
+    const now = await file.readAnew();
     if (!discarding && (composition.isOn || isDirty())) return checkFile();
     if (now.kind === 'missing') return showBar({ kind: 'missing' });
     if (now.kind !== 'text') {
@@ -397,9 +348,8 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     if (!await views.show(view, next.content, () => discarding || !(composition.isOn || images.busy || isDirty()))) return checkFile();
     if (views.pane !== typedIn) composition.paneGone();
     forced ||= moved;
-    wrapped = next.wrapped;
     clearTimeout(timer);
-    onDisk(next.content, now.text);
+    file.shows(next);
     showBar(null);
   }
 
@@ -439,7 +389,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     while (!closed && next !== views.view) {
       const content = await readyContent();
       // By what is typed by now, which may not be in the file.
-      if (!canShow(byteLength(textOf(content)), next)) return false;
+      if (!canShow(byteLength(file.textOf(content)), next)) return false;
       if (await remake(content, (still) => views.show(next, content, still))) {
         forced = false;
         showView();
@@ -473,7 +423,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
   }
 
   const note: Note = {
-    get path() { return path; },
+    get path() { return file.now(); },
     get dirty() { return isDirty(); },
     get bar() { return bar?.kind ?? null; },
     get pane() { return views.pane; },
