@@ -26,8 +26,8 @@ export interface Views {
   /** How long the page was stopped the last time the content had to be made (ms). */
   readonly cost: number;
   /**
-   * Shows content in a view. Making a preview takes time, and the old pane takes what is typed until it is there;
-   * then `still` says whether it is still to be shown. When not, all stays as it was, and false is given.
+   * Shows content in a view. Making a preview takes time, and the old pane takes what is typed until it is there.
+   * Before a pane goes, `still` says whether it is still to be shown. When not, all stays as it was, and false is given.
    */
   show(view: View, content: string, still: () => boolean): Promise<boolean>;
   /** The language is another one: what is there is made again where it has to be, with content in it. As show. */
@@ -288,6 +288,8 @@ export async function createViews(
       made = text;
       return true;
     }
+    // A picture that is on its way would go with the preview.
+    if (!still()) return false;
     const ratio = source ? null : scrollRatio(scroller);
     if (!source || next === 'source') dropPreview();
     setView(next);

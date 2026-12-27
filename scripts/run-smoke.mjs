@@ -194,7 +194,7 @@ const STEPS = {
       'front.md': '---\ntitle: a\n---\n# F\n\none\n',
       // Opens in the source view, whatever was chosen before.
       'large.md': `# 大きいノート\n\n${lines(8000, (i) => `${i} 番目の段落です。少し長く書く。`).join('\n\n')}\n`,
-    })]];
+    })], [project('panes', { 'README.md': '# README\n', 'asset/x.txt': '' })]];
   },
   daily: () => {
     const dir = project('daily', { 'docs/api.md': '# API\n', 'x.ts': 'const x = 1;\n', 'note.md': NOTE,
