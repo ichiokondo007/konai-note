@@ -58,3 +58,34 @@ test('settings: what could not be written is the setting all the same, and goes 
   await settings.change({ sidebar: false });
   assert.deepEqual(openSettings(file, DEFAULTS).now, { ...DEFAULTS, theme: 'dark', sidebar: false });
 });
+
+test('settings: of two running apps, each changes only its own in the file', async (t) => {
+  const file = path.join(await folder(t), 'settings.json');
+  const [a, b] = [openSettings(file, DEFAULTS), openSettings(file, DEFAULTS)];
+  const place = { x: 10, y: 20, width: 800, height: 600, maximized: false };
+  await a.change({ theme: 'light' });
+  await b.change({ theme: 'dark', sideWidth: 300 });
+  // The page sends all there is, and the window is moved: what a has written before is not written again.
+  await a.change({ ...a.now, view: 'source' });
+  await a.change({ window: place });
+  assert.deepEqual(openSettings(file, DEFAULTS).now, { ...DEFAULTS, theme: 'dark', sideWidth: 300, view: 'source', window: place });
+  // What holds in a running app does not change under it.
+  assert.equal(a.now.theme, 'light');
+  // The same place once more, as another object: nothing to write.
+  const { ino } = await fs.stat(file);
+  await a.change({ window: { ...place } });
+  assert.equal((await fs.stat(file)).ino, ino);
+});
+
+test('settings: a file broken meanwhile gets what holds here', async (t) => {
+  const file = path.join(await folder(t), 'settings.json');
+  const settings = openSettings(file, DEFAULTS);
+  await settings.change({ theme: 'dark', fontSize: 18 });
+  await fs.writeFile(file, '{broken');
+  await settings.change({ sidebar: false });
+  assert.deepEqual(openSettings(file, DEFAULTS).now, { ...DEFAULTS, theme: 'dark', fontSize: 18, sidebar: false });
+  // One setting of another kind: the others of the file count.
+  await fs.writeFile(file, JSON.stringify({ ...DEFAULTS, theme: 5, view: 'split' }));
+  await settings.change({ fontSize: 20 });
+  assert.deepEqual(openSettings(file, DEFAULTS).now, { ...DEFAULTS, theme: 'dark', view: 'split', fontSize: 20 });
+});
