@@ -28,7 +28,7 @@ const windows = process.platform === 'win32';
 
 /** Speaks to the browser at address: send resolves with the result, and rejects with the error, or when it is gone. It
     may do neither: see within. */
-async function connect(address) {
+export async function connect(address) {
   const socket = new WebSocket(address);
   const waiting = new Map();
   let last = 0;
