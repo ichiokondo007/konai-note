@@ -1,13 +1,16 @@
 // The pictures of a note: what is shown for each, and how a pasted or dropped file becomes one. What is shown never
 // gets into the Markdown.
 import type { Drawing } from '../core/api.ts';
+import { nameOfCopy } from '../core/copiedPicture.ts';
 import { saidInstead } from '../core/drawings.ts';
 import type { Key } from '../core/i18n.ts';
 import { imageName, type NoteImage } from '../core/imageName.ts';
 import { ASSET } from '../core/mayWrite.ts';
 import { basename, fileKind, isExternal, isWithin, relativeLink, resolveLink, uniqueName } from '../core/paths.ts';
 import { showContextMenu } from './contextMenu.ts';
+import type { CopiedPicture } from './copiedPicture.ts';
 import type { Drawings } from './drawings.ts';
+import type { Pasted } from './files.ts';
 import { createQueue } from './queue.ts';
 import { assetUrl } from './viewers.ts';
 
@@ -69,6 +72,18 @@ export async function linkFor(noteFile: string, file: File): Promise<string> {
   return saveToAsset(noteFile, name, new Uint8Array(await file.arrayBuffer()));
 }
 
+/** The link to write for a picture that was copied in this app: to itself, or to a copy when it is not in this folder. */
+async function linkForCopied(noteFile: string, { html, path, type, base64 }: CopiedPicture): Promise<string> {
+  const here = await window.konaiNote.copiedPicture(html);
+  if (here !== null) return relativeLink(noteFile, here);
+  const own = nameOfCopy(path, type);
+  const name = own === null ? null : imageName({ name: own, type }, new Date());
+  if (name === null) throw new Refused('notPicture');
+  const bytes = Uint8Array.fromBase64(base64);
+  if (bytes.length > MAX_BYTES) throw new Refused('pictureTooLarge');
+  return saveToAsset(noteFile, name, bytes);
+}
+
 /** A picture with a text in it, to stand in the place of one. */
 function placeholder(text: string, detail = ''): string {
   const escape = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -96,10 +111,10 @@ export interface Images {
   /** What is in pane can be changed, or not any more: Tab goes to the outside pictures only when it cannot. */
   named(pane: HTMLElement): void;
   /**
-   * Makes the pasted or dropped files pictures of the note, in their order, and gives what to write for them. Those
-   * that cannot be are left out, and the person is told why. Never rejects.
+   * Makes the pasted or dropped files, or a copied picture, pictures of the note, in their order, and gives what to write
+   * for them. Those that cannot be are left out, and the person is told why. Never rejects.
    */
-  add(files: Iterable<File>): Promise<NoteImage[]>;
+  add(pasted: Iterable<Pasted>): Promise<NoteImage[]>;
   /** Resolves when nothing is on its way into the note any more. */
   settled(): Promise<void>;
   readonly busy: boolean;
@@ -329,14 +344,14 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
 
   const adding = new Set<Promise<unknown>>();
 
-  async function addAll(files: File[]): Promise<NoteImage[]> {
+  async function addAll(pasted: Pasted[]): Promise<NoteImage[]> {
     on.onRefused(null);
     const images: NoteImage[] = [];
     const refused: Key[] = [];
-    for (const file of files) {
+    for (const one of pasted) {
       try {
         const from = await place.settled();
-        const link = await linkFor(from, file);
+        const link = await (one instanceof File ? linkFor(from, one) : linkForCopied(from, one));
         const path = resolveLink(from, link)!;
         images.push({ name: basename(path), link });
         // The note may have a link to it already, from when it was not there.
@@ -380,8 +395,8 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
       coming.clear();
       for (const src of [...shown.keys()]) if (!isExternal(src)) show(src, firstOf(src));
     },
-    add: (files) => {
-      const added = addAll([...files]);
+    add: (pasted) => {
+      const added = addAll([...pasted]);
       // Until the one who asked has written them into the note, too.
       const written = added.then(() => new Promise((resolve) => { setTimeout(resolve); }));
       adding.add(written);

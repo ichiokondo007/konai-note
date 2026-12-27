@@ -1,4 +1,4 @@
-// The step images, the last start: things on the page that are dragged by the real mouse. See main.cjs.
+// The step images, the start `drags`: things on the page that are dragged by the real mouse. See main.cjs.
 const fs = require('node:fs');
 const path = require('node:path');
 

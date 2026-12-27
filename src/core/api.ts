@@ -94,6 +94,16 @@ export interface KonaiNoteApi<OsFile> {
   writableDir(dir: string): Promise<string>;
   /** Puts text into the clipboard, to the byte. */
   copyText(text: string): Promise<void>;
+  /**
+   * Puts a picture into the clipboard. noteOnly: it is of a kind that other apps may not be able to paste (SVG and others),
+   * or is broken. Rejects when it is not there, and the clipboard is as it was.
+   */
+  copyPicture(path: string): Promise<'copied' | 'noteOnly'>;
+  /**
+   * The path of the picture, when html, which was pasted, is one that was copied in the folder that is open now (as
+   * copyPicture writes it; its src may be left out), and it is still there. null for anything else.
+   */
+  copiedPicture(html: string): Promise<string | null>;
   /** An empty note, or a folder. Fails when the name is taken. */
   create(path: string, dir: boolean): Promise<void>;
   /**

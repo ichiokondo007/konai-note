@@ -6,6 +6,8 @@ import type { KonaiNoteApi } from '../core/api.ts';
 import type { Key, Lang } from '../core/i18n.ts';
 import { checkSettings } from '../core/settings.ts';
 import { shownName } from '../core/shownName.ts';
+import { copiedPicture } from './copiedPicture.ts';
+import { copyPicture } from './copyPicture.ts';
 import type { Dialogs } from './dialogs.ts';
 import type { DrawingPictures } from './drawingPictures.ts';
 import { fetchImage, type Ask } from './fetchImage.ts';
@@ -114,6 +116,8 @@ export function answerPage({ ipc, folder, pictures, dialogs, ask, say, settings,
     createFile: async (rel, data) => orWhyNot(projectFs.createFile(folder.root(), str(rel), bytes(data))),
     writableDir: async (dir) => writableDir(folder.root(), str(dir)),
     copyText: async (text) => clipboard.writeText(str(text)),
+    copyPicture: async (rel) => copyPicture(folder.root(), str(rel)),
+    copiedPicture: async (html) => copiedPicture(folder.root(), str(html)),
     create: async (rel, dir) => projectFs.create(folder.root(), str(rel), bool(dir)),
     // Both questions are asked here, whatever the page has asked before: no call of it does this without the person.
     rename: async (from, to) => projectFs.rename(folder.root(), str(from), str(to), (a, b) => dialogs.confirm(say('renameConfirm', { from: shownName(a), to: shownName(b) }), say('renameOk'))),

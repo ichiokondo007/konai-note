@@ -73,6 +73,17 @@ function imageFiles() {
   return { dir, blocked: project('blocked', { 'asset': 'a file', 'note.md': '# N\n' }), empty: project('empty', { 'README.md': '# Empty\n' }) };
 }
 
+/** Files for the last start of the step images. */
+function copyingFiles() {
+  const shot = readFileSync('tests/fixtures/drawing.png');
+  project('copying-other', { 'p.md': '# P\n', 's.md': '# S\n', 'asset/theirs.png': PIXEL });
+  return project('copying', {
+    'pics/shot.png': shot, 'pics/photo.jpg': FORMATS.jpg, 'pics/図 1&2.png': PIXEL, 'pics/plan.svg': SQUARE, 'pics/moving.gif': FORMATS.gif, 'pics/broken.png': 'not a picture',
+    // Of the same name as one in pics, but another one.
+    'asset/shot.png': PIXEL, 'asset/x.sh': 'x', 'docs/x.md': '',
+  });
+}
+
 /** Files for the last start of the step open; linked.md leads to run.sh. */
 function guardedFiles() {
   const dir = project('guarded', { 'a.md': '# A\n', 'code.md': 'words\n\n```ts\nconst x = 1;\n```\n\n[link](https://example.com/a)\n', 'run.sh': 'old', '.git/HEAD': 'ref: refs/heads/main\n' });
@@ -185,7 +196,7 @@ const STEPS = {
   },
   images: () => {
     const { dir, blocked, empty } = imageFiles();
-    return [[dir], [blocked], [empty], [project('drags', { 'asset/plan.svg': DRAWING, 'picture.md': 'one\n\n![p](asset/plan.svg)\n\ntwo\n\nthree\n', 'table.md': '| a | b |\n| - | - |\n| x | y |\n| v | w |\n' })]];
+    return [[dir], [blocked], [empty], [project('drags', { 'asset/plan.svg': DRAWING, 'picture.md': 'one\n\n![p](asset/plan.svg)\n\ntwo\n\nthree\n', 'table.md': '| a | b |\n| - | - |\n| x | y |\n| v | w |\n' })], [copyingFiles()]];
   },
   view: () => {
     const fixtures = 'tests/fixtures/roundtrip';

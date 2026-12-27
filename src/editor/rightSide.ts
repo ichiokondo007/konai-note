@@ -81,7 +81,7 @@ interface Shown extends FileView { file: string | null; pictures?: PictureGrid }
 const NOTHING: Shown = { file: null, kind: 'none', note: null };
 
 /** What the bottom bar says when something about the note did not work. */
-const NOTE_MESSAGES: Key[] = ['notSavable', 'noteNotClosed', 'chooseAbove', 'answerFirst', 'textCopied', 'copyFailed', 'outsideFailed', ...VIEW_MESSAGES];
+const NOTE_MESSAGES: Key[] = ['notSavable', 'noteNotClosed', 'chooseAbove', 'answerFirst', 'textCopied', 'pictureCopied', 'pictureCopiedForNotes', 'copyFailed', 'outsideFailed', ...VIEW_MESSAGES];
 
 export function createRightSide(
   frame: Frame, say: (key: Key, vars?: Record<string, string>) => string, { turns, goOn, os, drawings }: { turns: Turns; goOn: GoOn; os: OsRequests; drawings: Drawings },
@@ -229,9 +229,19 @@ export function createRightSide(
     if (await close()) return;
     on.onShown(dir, 'follows');
     frame.showPath(dir);
-    const pictures = createPictureGrid(dir, from, { drawings, say, onOpen: (path) => void openCard(path) });
+    const pictures = createPictureGrid(dir, from, { drawings, say, onOpen: (path) => void openCard(path), onCopy: (path) => void copyPicture(path) });
     content.replaceChildren(element('div', 'host', pictures.element));
     shown = { file: dir, kind: 'pictures', note: null, pictures };
+  }
+
+  /** How it went is told wherever the person is by then: it is for where they paste it. */
+  async function copyPicture(path: string): Promise<void> {
+    message.clear(NOTE_MESSAGES);
+    try {
+      message.show(await window.konaiNote.copyPicture(path) === 'copied' ? 'pictureCopied' : 'pictureCopiedForNotes');
+    } catch (cause) {
+      message.tell('copyFailed', cause);
+    }
   }
 
   function changed(paths: string[]): void {

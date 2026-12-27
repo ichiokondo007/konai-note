@@ -14,6 +14,11 @@ export function pictureType(name: string): string | null {
   return PICTURE_TYPES.get(/\.([^.]+)$/.exec(name)?.[1]!.toLowerCase() ?? '') ?? null;
 }
 
+/** The usual ending of a picture of this type; null when it is not one of these. */
+export function pictureEnding(type: string): string | null {
+  return [...PICTURE_TYPES].find(([, its]) => its === type)?.[0] ?? null;
+}
+
 export function fileKind(name: string): FileKind {
   if (/\.(md|markdown)$/i.test(name)) return 'markdown';
   if (pictureType(name) !== null) return 'image';

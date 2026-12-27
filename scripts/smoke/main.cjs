@@ -4,7 +4,7 @@
 //   KONAI_NOTE_STEP=files      new note, new folder, rename and delete in the file list
 //   KONAI_NOTE_STEP=save       saving by itself and with Ctrl+S, and before the note or the window goes away
 //   KONAI_NOTE_STEP=outside    changes made outside the app: the note and the file list follow them
-//   KONAI_NOTE_STEP=images     pictures: shown, pasted, dropped, and from outside when pressed
+//   KONAI_NOTE_STEP=images     pictures: shown, pasted, dropped, copied, and from outside when pressed
 //   KONAI_NOTE_STEP=view       the three views of a note, and find in the note
 //   KONAI_NOTE_STEP=daily      the window's place and title, the width of the list, find in a file that is no note
 //   KONAI_NOTE_STEP=draw       the pictures of drawings, made by a stand-in for konai-draw (KONAI_NOTE_DRAW), in a note
@@ -29,6 +29,7 @@ const { draw, drawing, drawInNote, drawWithout } = require('./draw.cjs');
 const { pictureInPanes } = require('./pictureInPanes.cjs');
 const { windowChecks } = require('./window.cjs');
 const { drags } = require('./drags.cjs');
+const { copying } = require('./copying.cjs');
 const { framesCanCall, guarded } = require('./guarded.cjs');
 
 const step = process.env.KONAI_NOTE_STEP;
@@ -3486,7 +3487,8 @@ const steps = {
     failedSave({ answers, check, click, dialog, expectSoon, menuItem, noteTools, press, shot, sleep, until }),
   ],
   outside: [outside],
-  images: [images, imagesBlocked, emptyParagraphs, drags({ check, expectSoon, noteTools, press, until })],
+  images: [images, imagesBlocked, emptyParagraphs, drags({ check, expectSoon, noteTools, press, until }),
+    copying({ answers, check, click, dialog, expectSoon, menuItem, noteTools, press, shot, sleep, typingTools, until })],
   view: [view, changingView({ answers, check, expectSoon, kept, menuItem, noteTools, until }), pictureInPanes({ answers, check, expectSoon, noteTools, until })],
   daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, settingsWritten, shot, sleep, until, windowGone }), daily({ answers, check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
   draw: [

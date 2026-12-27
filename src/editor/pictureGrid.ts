@@ -26,6 +26,8 @@ export interface PictureGridHost {
   readonly drawings: Drawings;
   say(key: Key): string;
   onOpen(path: string): void;
+  /** The picture is to go into the clipboard. */
+  onCopy(path: string): void;
 }
 
 /** How long after a read of the folder that failed it is tried again, and twice as long each time after that, up to the second. */
@@ -161,7 +163,7 @@ function createCard(picture: Picture, say: (key: Key) => string): Card {
 }
 
 /** from: the picture that was seen by itself before, from which the person comes back to its card. */
-export function createPictureGrid(dir: string, from: string | null, { drawings, say, onOpen }: PictureGridHost): PictureGrid {
+export function createPictureGrid(dir: string, from: string | null, { drawings, say, onOpen, onCopy }: PictureGridHost): PictureGrid {
   const list = element('div', 'cards');
   list.setAttribute('role', 'listbox');
   const nameList = (): void => list.setAttribute('aria-label', say('pictures'));
@@ -337,12 +339,13 @@ export function createPictureGrid(dir: string, from: string | null, { drawings, 
   list.addEventListener('contextmenu', (e) => {
     const path = pathAt(e);
     const card = path === null ? undefined : cards.get(path);
-    const drawing = card?.picture.drawing;
-    if (!card || !drawing) return;
+    if (!card) return;
     e.preventDefault();
+    const { path: picture, isThere, drawing } = card.picture;
     const { left, top } = card.element.getBoundingClientRect();
     showContextMenu(e.button === 2 ? { x: e.clientX, y: e.clientY } : { x: left + 24, y: top + 24 }, [
-      { label: say('redraw'), run: () => drawings.redraw(drawing) },
+      ...(isThere ? [{ label: say('menuCopy'), run: () => onCopy(picture) }] : []),
+      ...(drawing ? [{ label: say('redraw'), run: () => drawings.redraw(drawing) }] : []),
     ], (focusLeft) => { if (!focusLeft && !closed) focusCurrent({ preventScroll: true }); });
   });
 

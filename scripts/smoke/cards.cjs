@@ -550,22 +550,20 @@ exports.cardsFollow = (tools) => async (debug, js, wc, logged) => {
 
   // --- Its menu ---
   const menu = () => js(`[...document.querySelectorAll('.context-menu .label')].map((e) => e.textContent)`);
-  const redraw = async (name, p) => {
+  const redraw = async (name, p, isMade = true) => {
     await click(wc, card(p), 'right');
-    await expectSoon(`cards:${name}:menu`, menu, ['絵を作り直す']);
-    await click(wc, '.context-menu button');
+    // One that has no picture yet cannot be copied.
+    await expectSoon(`cards:${name}:menu`, menu, [...(isMade ? ['コピー'] : []), '絵を作り直す']);
+    await click(wc, '.context-menu button:last-child');
   };
-  await redraw('redraw', 'asset/new.png');
+  await redraw('redraw', 'asset/new.png', false);
   await expectSoon('cards:redraw', async () => [(await cards())[2], await message(), await focused()], [['new.png', 10], '', 'asset/new.png'], TRIES);
   await click(wc, card('asset/photo.png'), 'right');
-  await sleep(300);
-  check('cards:menu:ordinary', (await menu()).length === 0, String(await menu()));
-  press(wc, 'F10', ['shift']);
-  await sleep(300);
-  check('cards:menu:ordinary:keys', (await menu()).length === 0, String(await menu()));
+  await expectSoon('cards:menu:ordinary', menu, ['コピー']);
+  press(wc, 'Escape');
   await focus('asset/図.png');
   press(wc, 'F10', ['shift']);
-  await expectSoon('cards:menu:keys', menu, ['絵を作り直す']);
+  await expectSoon('cards:menu:keys', menu, ['コピー', '絵を作り直す']);
   press(wc, 'Escape');
   await expectSoon('cards:menu:closed', async () => [await menu(), await focused()], [[], 'asset/図.png']);
   // How it went is told; but not when the cards are gone by then, or the drawing is.
