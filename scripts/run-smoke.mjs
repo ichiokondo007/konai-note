@@ -188,6 +188,18 @@ const STEPS = {
       'huge.md': `# とても大きいノート\n\n${lines(24000, (i) => `${i} 番目の段落です。少し長く書く。`).join('\n\n')}\n`,
     })]];
   },
+  daily: () => {
+    const dir = project('daily', { 'docs/api.md': '# API\n', 'x.ts': 'const x = 1;\n', 'note.md': NOTE });
+    project('daily-other', { 'other.md': '' });
+    // The screens of the headless window. On Windows it is a real one, on the screens there are.
+    const TWO = '--screen-info={1600x1000}{1200x900}';
+    return [[TWO, dir], [TWO, dir], () => {
+      const settings = JSON.parse(readFileSync(settingsOf('daily'), 'utf8'));
+      if (process.platform === 'win32') settings.window.x += 20000;
+      writeFileSync(settingsOf('daily'), JSON.stringify(settings));
+      return ['--screen-info={740x500}', dir];
+    }];
+  },
   settings: () => {
     // Nothing in Japanese: in English, no Japanese is left on the page.
     const dir = project('settings', {

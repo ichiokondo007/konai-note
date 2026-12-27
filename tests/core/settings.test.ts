@@ -9,7 +9,7 @@ test('checkSettings: whatever comes, the settings have their form', () => {
     { ...DEFAULTS, theme: 'dark', fontSize: 24, view: 'split' },
   );
   for (const value of [undefined, 1, 'x', [], {}, { more: 1 }]) assert.deepEqual(checkSettings(value, DEFAULTS), DEFAULTS);
-  const all = { lang: 'ja', theme: 'light', fontSize: 18, sidebar: false, view: 'source', lastRoot: '/a', window: { x: -5, y: 6, width: 700, height: 500, maximized: true } } as const;
+  const all = { lang: 'ja', theme: 'light', fontSize: 18, sidebar: false, sideWidth: 300, view: 'source', lastRoot: '/a', window: { x: -5, y: 6, width: 700, height: 500, maximized: true } } as const;
   assert.deepEqual(checkSettings({ ...all, more: 1 }, DEFAULTS), all);
 });
 
@@ -17,6 +17,11 @@ test('checkSettings: the size of the letters is a whole number from 12 to 24', (
   const size = (fontSize: unknown): number => checkSettings({ fontSize }, DEFAULTS).fontSize;
   assert.deepEqual([12, 24, 11, -1, 1e9, 14.6].map(size), [12, 24, 12, 12, 24, 15]);
   assert.deepEqual([NaN, Infinity, '18', null].map(size), [15, 15, 15, 15]);
+});
+
+test('checkSettings: the width of the list', () => {
+  const width = (sideWidth: unknown): number => checkSettings({ sideWidth }, DEFAULTS).sideWidth;
+  assert.deepEqual([300, 300.4, 1, 1e9, NaN, '300', null].map(width), [300, 300, 160, 600, 250, 250, 250]);
 });
 
 test('checkSettings: what is missing is that of the defaults it is given', () => {

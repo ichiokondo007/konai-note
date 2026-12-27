@@ -6,6 +6,7 @@
 //   KONAI_NOTE_STEP=outside    changes made outside the app: the note and the file list follow them
 //   KONAI_NOTE_STEP=images     pictures: shown, pasted, dropped, and from outside when pressed
 //   KONAI_NOTE_STEP=view       the three views of a note, and find in the note
+//   KONAI_NOTE_STEP=daily      the window's place and title, the width of the list, find in a file that is no note
 //   KONAI_NOTE_STEP=settings   language, theme, size and what else is kept; the `/` menu, tables, undo
 // KONAI_NOTE_SHOTS=<folder> also saves pictures of the window there, to look at.
 // KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
@@ -17,6 +18,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { failedSave } = require('./failedSave.cjs');
+const { windowChecks } = require('./window.cjs');
 const { framesCanCall, guarded } = require('./guarded.cjs');
 
 const step = process.env.KONAI_NOTE_STEP;
@@ -3312,6 +3314,7 @@ const steps = {
   outside: [outside],
   images: [images, imagesBlocked, emptyParagraphs],
   view: [view],
+  daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone })],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };
 

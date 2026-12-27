@@ -15,6 +15,7 @@ import { createNewNoteHint } from './newNoteHint.ts';
 import { openNote, type Note, type ViewState } from './note.ts';
 import { osActions } from './osActions.ts';
 import { painted } from './painted.ts';
+import { createSideEdge } from './sideEdge.ts';
 import { createSettingsBar } from './settingsBar.ts';
 import { createTree, type Tree } from './tree.ts';
 import { createViewButtons, whyNot } from './viewButtons.ts';
@@ -95,7 +96,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
     onSaved: () => message.clear(['settingsFailed']),
   });
   const status = element('footer', 'status', stateText, pathText, message.element, unprotectedLine.element, watchLine.element, settings.element);
-  const panes = element('div', 'panes', side, main);
+  const edge = createSideEdge(side, language, { wanted: () => settings.now.sideWidth, onChosen: (width) => settings.change({ sideWidth: width }) });
+  const panes = element('div', 'panes', side, edge, main);
   const frame = element('div', 'frame', status);
   app.replaceChildren(frame);
 
@@ -107,6 +109,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   }
   function showSide(): void {
     side.classList.toggle('closed', !settings.now.sidebar);
+    edge.hidden = !settings.now.sidebar;
     toggle.setAttribute('aria-expanded', String(settings.now.sidebar));
   }
   showSide();
