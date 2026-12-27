@@ -1,6 +1,8 @@
 // What the page and the main process share: the types of window.konaiNote.
 // Every path here is relative to the opened folder and separated by `/`; the folder itself is ''.
 
+import type { Settings } from './settings.ts';
+
 export interface Entry { name: string; path: string; dir: boolean }
 
 export type FileContent =
@@ -13,7 +15,7 @@ export type FileContent =
 export type View = 'preview' | 'source' | 'split';
 
 /** What the menu bar asks of the page. */
-export const MENU_ACTIONS = ['openFolder', 'save', 'undo', 'redo', 'find', 'toggleSide', 'preview', 'source', 'split', 'nextView'] as const;
+export const MENU_ACTIONS = ['openFolder', 'save', 'undo', 'redo', 'find', 'toggleSide', 'preview', 'source', 'split', 'nextView', 'textLarger', 'textSmaller', 'textNormal'] as const;
 export type MenuAction = (typeof MENU_ACTIONS)[number];
 
 export function isMenuAction(v: unknown): v is MenuAction {
@@ -23,14 +25,23 @@ export function isMenuAction(v: unknown): v is MenuAction {
 /** A picture from outside. type is by its content, not only by what the server says. */
 export interface FetchedImage { bytes: Uint8Array; type: string }
 
-/** root is the folder's absolute path in the OS's form, only to be shown; null when no folder is open. */
-export interface Opened { root: string | null; rootName: string; file: string | null }
+/**
+ * root is the folder's absolute path in the OS's form, only to be shown; null when no folder is open. followed says
+ * whether the changes in it are told (onChanged).
+ */
+export interface Opened { root: string | null; rootName: string; file: string | null; followed: boolean }
 
 /**
  * A failure rejects. Its message is for the developer only (Electron puts its own words before it, and it may hold
  * absolute paths): the page must not match on it or show it, but say what failed in its own words.
  */
 export interface KonaiNoteApi {
+  settings(): Promise<Settings>;
+  /**
+   * Holds for the whole app at once (the colours of the page come from there, too), also when it rejects because it
+   * could not be written. lastRoot is the main process's own: what is given for it does not count.
+   */
+  saveSettings(settings: Settings): Promise<void>;
   opened(): Promise<Opened>;
   /** Asks for a folder; false when the user cancels. The opened folder stays as it is until openPicked. */
   pickFolder(): Promise<boolean>;
@@ -69,6 +80,10 @@ export interface KonaiNoteApi {
   pathOf(file: File): string;
   /** The paths that were changed, by this app or anything else. */
   onChanged(cb: (paths: string[]) => void): void;
+  /** The changes in the opened folder cannot be followed any more: the folder is gone, or the OS does not go on. */
+  onFollowLost(cb: () => void): void;
+  /** Tries to follow them again; false when that does not work. What was changed meanwhile is not told. */
+  followAgain(): Promise<boolean>;
   onMenu(cb: (action: MenuAction) => void): void;
   /** The window is about to close: cb saves, and gives whether nothing is left unsaved. The person is asked if not. */
   onFlush(cb: () => Promise<boolean>): void;

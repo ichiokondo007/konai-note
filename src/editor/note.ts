@@ -2,6 +2,7 @@
 // core/saving.ts; the panes the text is edited in are in views.ts.
 import type { FileContent, View } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
+import type { CrepeLabels } from '../core/labels.ts';
 import { outsideChange, saveStep, saveWait, writeStep, type Bar, type Question, type SaveState } from '../core/saving.ts';
 import { rewrap, unwrap } from '../core/text.ts';
 import { canShow, viewFor } from '../core/view.ts';
@@ -27,6 +28,8 @@ export interface Note {
   readonly view: View;
   /** Shows the note in another view, and saves it before. false when the note is too large for that view. */
   setView(view: View): Promise<boolean>;
+  /** The language is another one: puts it on what is there. What was typed stays, saved or not. */
+  relabel(): Promise<void>;
   /** Opens the search. */
   find(): void;
   /** The text as it would be written to the file: as long as nothing is edited, the file's own, to the byte. */
@@ -66,6 +69,7 @@ interface SaveRequest { cause: 'pause' | 'key'; seen: Question | null }
 
 /** onRefused of ImagesHost: a file that was to be a picture of the note. */
 export interface NoteHost extends ImagesHost {
+  labels(): CrepeLabels;
   /** Called at every change of it, and once at the start. */
   onState(state: SaveState): void;
   /** The same, for the view. */
@@ -125,6 +129,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   const images = createImages(root, path, on);
   const views = await createViews(host, root, { view: firstView, content }, images, {
     say: on.say,
+    labels: on.labels,
     onChange: changed,
     composing: () => composing,
     onDropBeside: () => on.onRefused('dropOnSource'),
@@ -234,14 +239,18 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   function showBar(kind: Bar | null): void {
     if (kind !== (bar?.kind ?? null)) {
       bar = kind && { kind };
-      barElement?.remove();
-      const button = (key: Key, action: BarAction) => ({ label: on.say(key), run: () => void note.answer(action) });
-      barElement = kind === null ? null
-        : kind === 'changed' ? barView(on.say('changedOutside'), [button('reload', 'reload'), button('keepMine', 'keep')])
-        : barView(on.say('missingOutside'), [button('saveAnyway', 'save')]);
-      if (barElement) host.prepend(barElement);
+      putBar();
     }
     showState();
+  }
+
+  function putBar(): void {
+    barElement?.remove();
+    const button = (key: Key, action: BarAction) => ({ label: on.say(key), run: () => void note.answer(action) });
+    barElement = bar === null ? null
+      : bar.kind === 'changed' ? barView(on.say('changedOutside'), [button('reload', 'reload'), button('keepMine', 'keep')])
+      : barView(on.say('missingOutside'), [button('saveAnyway', 'save')]);
+    if (barElement) host.prepend(barElement);
   }
 
   async function follow(): Promise<void> {
@@ -310,26 +319,45 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     }
   }
 
+  /** The content, when the panes can be made anew. */
+  async function readyContent(): Promise<string> {
+    await endComposition();
+    await images.settled();
+    // Making a preview may stop the page for seconds, and the window may be closed meanwhile. What cannot be saved
+    // stays in the note, and that has been said.
+    await saveAll().catch((cause: unknown) => console.error(cause));
+    return views.content();
+  }
+
+  /** Has show make the panes anew with content. false when something was typed meanwhile: it is to be done again. */
+  async function remake(content: string, show: (still: () => boolean) => Promise<boolean>): Promise<boolean> {
+    const typedIn = views.pane;
+    if (!await show(() => !closed && !images.busy && views.content() === content)) return false;
+    if (views.pane !== typedIn) conversionGone();
+    return true;
+  }
+
   /** false when the note is too large for the view. */
   async function setView(next: View): Promise<boolean> {
     while (!closed && next !== views.view) {
-      await endComposition();
-      await images.settled();
-      // Making a preview may stop the page for seconds, and the window may be closed meanwhile. What cannot be saved
-      // stays in the note, and that has been said.
-      await saveAll().catch((cause: unknown) => console.error(cause));
-      const content = views.content();
+      const content = await readyContent();
       // By what is typed by now, which may not be in the file.
       if (!canShow(byteLength(textOf(content)), next)) return false;
-      // Again when something was typed while the preview was being made.
-      const typedIn = views.pane;
-      if (await views.show(next, content, () => !closed && !images.busy && views.content() === content)) {
+      if (await remake(content, (still) => views.show(next, content, still))) {
         forced = false;
-        if (views.pane !== typedIn) conversionGone();
         showView();
       }
     }
     return true;
+  }
+
+  async function relabel(): Promise<void> {
+    putBar();
+    images.relabel();
+    for (let done = false; !closed && !done;) {
+      const content = await readyContent();
+      done = await remake(content, (still) => views.relabel(content, still));
+    }
   }
 
   // --- Conversion of Japanese input ---
@@ -383,6 +411,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
       await enqueue(async () => { shown = await setView(view); });
       return shown;
     },
+    relabel: () => enqueue(relabel),
     find: views.find,
     text,
     save: () => {

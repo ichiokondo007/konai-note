@@ -3,6 +3,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { isMenuAction, type KonaiNoteApi } from '../core/api.ts';
 
 const api: KonaiNoteApi = {
+  settings: () => ipcRenderer.invoke('settings'),
+  saveSettings: (settings) => ipcRenderer.invoke('saveSettings', settings),
   opened: () => ipcRenderer.invoke('opened'),
   pickFolder: () => ipcRenderer.invoke('pickFolder'),
   openPicked: () => ipcRenderer.invoke('openPicked'),
@@ -23,6 +25,10 @@ const api: KonaiNoteApi = {
   onChanged: (cb) => {
     ipcRenderer.on('changed', (_e, paths: string[]) => cb(paths));
   },
+  onFollowLost: (cb) => {
+    ipcRenderer.on('followLost', () => cb());
+  },
+  followAgain: () => ipcRenderer.invoke('followAgain'),
   onMenu: (cb) => {
     ipcRenderer.on('menu', (_e, action: unknown) => { if (isMenuAction(action)) cb(action); });
   },

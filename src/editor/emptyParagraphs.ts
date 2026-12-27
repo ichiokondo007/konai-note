@@ -7,7 +7,11 @@
 import type { Node } from '@milkdown/kit/prose/model';
 import { docSchema, paragraphSchema } from '@milkdown/kit/preset/commonmark';
 import { extendListItemSchemaForTask } from '@milkdown/kit/preset/gfm';
+import { isHistoryTransaction } from '@milkdown/kit/prose/history';
+import { Plugin, type Transaction } from '@milkdown/kit/prose/state';
+import { ReplaceStep } from '@milkdown/kit/prose/transform';
 import type { MarkdownNode } from '@milkdown/kit/transformer';
+import { $prose } from '@milkdown/kit/utils';
 
 /** The attribute of a paragraph that came with nothing in it from Markdown. */
 const IN_FILE = 'inFile';
@@ -86,5 +90,30 @@ const doc = docSchema.extendSchema((prev) => (ctx) => {
   return { ...schema, toMarkdown: { ...schema.toMarkdown, runner: (state, node) => { state.injectRoot('root', node.content); } } };
 });
 
+/**
+ * Cut in two (Enter), a paragraph gives both halves its attributes. The file has the empty one only once: when there
+ * was nothing in it, the first half stays that one, and when something has been typed in it, neither is.
+ */
+const oneMark = $prose(() => new Plugin({
+  appendTransaction: (transactions, _before, state) => {
+    // What is undone or redone comes back as it was.
+    if (transactions.some(isHistoryTransaction)) return null;
+    let tr: Transaction | null = null;
+    transactions.forEach((transaction, t) => transaction.steps.forEach((step, s) => {
+      if (!(step instanceof ReplaceStep)) return;
+      const { from, to, slice: { openStart, openEnd, size } } = step;
+      // A cut puts in the ends and the starts of what it cuts, and nothing else.
+      if (from !== to || openStart === 0 || openStart !== openEnd || size !== 2 * openStart) return;
+      const now = (at: number, side: 1 | -1): number => transactions.slice(t + 1).reduce((p, { mapping }) => mapping.map(p, side), transaction.mapping.slice(s + 1).map(at, side));
+      const halves = [state.doc.resolve(now(from, -1)), state.doc.resolve(now(from + size, 1))];
+      if (!halves.every(({ parent }) => parent.attrs[IN_FILE] === true)) return;
+      const wasBlank = halves.every(({ parent }) => isBlank(parent));
+      tr ??= state.tr;
+      for (const half of wasBlank ? halves.slice(1) : halves) tr.setNodeAttribute(half.before(), IN_FILE, false);
+    }));
+    return tr;
+  },
+}));
+
 /** Must come after Crepe's own nodes, which these take the place of. */
-export const emptyParagraphs = [doc, paragraph, listItem].flat();
+export const emptyParagraphs = [doc, paragraph, listItem, oneMark].flat();

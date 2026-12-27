@@ -3,7 +3,7 @@
 // its byte order mark, and with LF.
 import type { View } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
-import { crepeLabelsJa } from '../core/labels.ts';
+import type { CrepeLabels } from '../core/labels.ts';
 import { splitFrontMatter } from '../core/text.ts';
 import { followWait, slowPreview } from '../core/view.ts';
 import { isFromPreview } from './files.ts';
@@ -28,6 +28,8 @@ export interface Views {
    * then `still` says whether it is still to be shown. When not, all stays as it was, and false is given.
    */
   show(view: View, content: string, still: () => boolean): Promise<boolean>;
+  /** The language is another one: what is there is made again where it has to be, with content in it. As show. */
+  relabel(content: string, still: () => boolean): Promise<boolean>;
   /** Opens the search of the view. */
   find(): void;
   destroy(): Promise<void>;
@@ -35,6 +37,8 @@ export interface Views {
 
 export interface ViewsHost {
   say(key: Key): string;
+  /** The texts in the preview. */
+  labels(): CrepeLabels;
   /** Something was typed. */
   onChange(): void;
   /** Whether a conversion of Japanese input is going on. */
@@ -97,7 +101,7 @@ export async function createViews(
     loading.className = 'loading';
     scroller.append(loading);
     try {
-      const pane = await createPane(loading, body, { labels: crepeLabelsJa, domUrl: images.domUrl, takeFiles: images.take });
+      const pane = await createPane(loading, body, { labels: on.labels(), domUrl: images.domUrl, takeFiles: images.take });
       return {
         pane, content, frontMatter, first: '',
         uncover: () => { loading.className = ''; },
@@ -169,6 +173,8 @@ export async function createViews(
   // --- Side by side: the right follows the left ---
   let timer = 0;
   let following = false;
+  /** What is on the right has another language. */
+  let outdated = false;
   /** Over the right side: it could not be made, and what is under it, if anything, is an older one. */
   let failure: HTMLElement | null = null;
   /** How long the last preview took to make. */
@@ -192,6 +198,7 @@ export async function createViews(
     if (on.composing()) return followSoon();
     const shown = content();
     following = true;
+    outdated = false;
     try {
       const start = performance.now();
       const next = await (preview ? makePreview(shown) : makeSaying(shown, () => !gone && view === 'split'));
@@ -210,7 +217,7 @@ export async function createViews(
     } finally {
       following = false;
     }
-    if (!gone && view === 'split' && content() !== shown) followSoon();
+    if (!gone && view === 'split' && (outdated || content() !== shown)) followSoon();
   }
 
   // Side by side, the right side takes no files; it says so. Without the first, there would be no drop at all.
@@ -297,6 +304,17 @@ export async function createViews(
     root.dataset.view = next;
   }
 
+  async function relabel(text: string, still: () => boolean): Promise<boolean> {
+    findBar.relabel();
+    if (view === 'preview') return show('preview', text, still);
+    source!.relabel();
+    if (view === 'split') {
+      outdated = true;
+      void follow();
+    }
+    return true;
+  }
+
   setView(first.view);
   await show(first.view, first.content, () => true);
   opened = true;
@@ -308,6 +326,7 @@ export async function createViews(
     content,
     get cost() { return cost; },
     show,
+    relabel,
     find: () => {
       if (source) source.openSearch();
       else findBar.open();

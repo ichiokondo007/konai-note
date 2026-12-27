@@ -1,5 +1,5 @@
 // The main process: the window, and what the page may ask for (window.konaiNote, see core/api.ts).
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, session, shell } from 'electron';
 import type { IpcMainEvent, MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
 import { statSync } from 'node:fs';
 import path from 'node:path';
@@ -8,11 +8,13 @@ import { pathToFileURL } from 'node:url';
 import type { KonaiNoteApi, MenuAction, Opened } from '../core/api.ts';
 import { langOf, t, type Key, type Lang } from '../core/i18n.ts';
 import { mayFetch } from '../core/outsideImage.ts';
+import { checkSettings, DEFAULTS } from '../core/settings.ts';
 import { target } from './args.ts';
 import type { Target } from './args.ts';
 import { ask } from './ask.ts';
 import { fetchImage } from './fetchImage.ts';
 import * as projectFs from './projectFs.ts';
+import { openSettings, type SettingsFile } from './settingsFile.ts';
 import { watch } from './watch.ts';
 
 const APP_NAME = 'konai-note';
@@ -24,7 +26,14 @@ const ANSWER_MS = 3000;
 /** and again after this, when they go on waiting. */
 const ANSWER_AGAIN_MS = 5000;
 
-/** The opened folder, and the file named on the command line. Only the command line and the folder dialog set it. */
+/** From when the app is ready: before that, the language of the OS is not known. */
+let settings: SettingsFile;
+const say = (key: Key, vars?: Record<string, string>): string => t(settings.now.lang, key, vars);
+
+/**
+ * The opened folder, and the file named on the command line. Only the command line, the folder dialog and what these
+ * have opened the last time set it.
+ */
 let current: Target | null = target(launchArgs(), process.env.OWD ?? process.cwd(), statKind);
 
 /** The folder chosen in the dialog, until the page has closed what it has open and asks for it (openPicked). */
@@ -45,9 +54,9 @@ function statKind(p: string): 'dir' | 'file' | null {
 }
 
 function openedNow(): Opened {
-  if (!current) return { root: null, rootName: '', file: null };
+  if (!current) return { root: null, rootName: '', file: null, followed: true };
   // The root of a drive has no name of its own.
-  return { root: current.root, rootName: path.basename(current.root) || current.root, file: current.file };
+  return { root: current.root, rootName: path.basename(current.root) || current.root, file: current.file, followed };
 }
 
 function openRoot(): string {
@@ -56,10 +65,23 @@ function openRoot(): string {
 }
 
 let stopWatching = (): void => {};
+/** The page hears of the changes in the opened folder. */
+let followed = true;
 /** Tells the page the changes in the opened folder, and those of the one before no more. */
 function followOpened(): void {
+  const tell = (channel: string, ...args: unknown[]): void => BrowserWindow.getAllWindows()[0]?.webContents.send(channel, ...args);
   stopWatching();
-  stopWatching = current ? watch(current.root, (paths) => BrowserWindow.getAllWindows()[0]?.webContents.send('changed', paths)) : () => {};
+  followed = true;
+  stopWatching = current ? watch(current.root, (paths) => tell('changed', paths), () => {
+    followed = false;
+    tell('followLost');
+  }) : () => {};
+}
+
+/** The opened folder is another one: follows it, and has it opened at the next start. */
+function openedFolder(): void {
+  followOpened();
+  if (current) settings.change({ lastRoot: current.root }).catch((cause: unknown) => console.error(cause));
 }
 
 // What the page sends is checked here before use.
@@ -80,9 +102,6 @@ function bytes(v: unknown): Uint8Array {
   return v;
 }
 
-// TODO(Task 9): from the table of texts (core/i18n.ts).
-const cancelLabel = (): string => (app.getLocale().startsWith('ja') ? 'キャンセル' : 'Cancel');
-
 // The dialogs belong to the window when there is one.
 function showOpenDialog(options: OpenDialogOptions) {
   const win = BrowserWindow.getAllWindows()[0];
@@ -100,7 +119,7 @@ async function confirm(message: string, okLabel: string): Promise<boolean> {
   const { response } = await showMessageBox({
     type: 'question',
     message,
-    buttons: [okLabel, cancelLabel()],
+    buttons: [okLabel, say('cancel')],
     defaultId: 1,
     cancelId: 1,
     noLink: true,
@@ -109,13 +128,22 @@ async function confirm(message: string, okLabel: string): Promise<boolean> {
 }
 
 /** Which build this is, to say when something is wrong with it. */
-async function showAbout(lang: Lang): Promise<void> {
-  const detail = t(lang, 'aboutDetail', { version: KONAI_NOTE_VERSION, commit: KONAI_NOTE_COMMIT });
-  await showMessageBox({ type: 'info', title: t(lang, 'about'), message: APP_NAME, detail, buttons: ['OK'], noLink: true });
+async function showAbout(): Promise<void> {
+  const detail = say('aboutDetail', { version: KONAI_NOTE_VERSION, commit: KONAI_NOTE_COMMIT });
+  await showMessageBox({ type: 'info', title: say('about'), message: APP_NAME, detail, buttons: [say('ok')], noLink: true });
 }
 
 /** The handlers of window.konaiNote, one for each method that asks something of this process. */
-const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'onMenu' | 'onFlush'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi[K]> } = {
+const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'onFollowLost' | 'onMenu' | 'onFlush'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi[K]> } = {
+  settings: async () => settings.now,
+  saveSettings: async (value) => {
+    const before = settings.now;
+    const saved = settings.change({ ...checkSettings(value, before), lastRoot: before.lastRoot });
+    const { lang, theme } = settings.now;
+    if (lang !== before.lang) Menu.setApplicationMenu(buildMenu(lang));
+    nativeTheme.themeSource = theme;
+    await saved;
+  },
   opened: async () => openedNow(),
   pickFolder: async () => {
     const { canceled, filePaths } = await showOpenDialog({ properties: ['openDirectory'] });
@@ -127,8 +155,12 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'on
     if (picked === null) throw new Error('no folder was picked');
     current = { root: picked, file: null };
     picked = null;
-    followOpened();
+    openedFolder();
     return openedNow();
+  },
+  followAgain: async () => {
+    followOpened();
+    return followed;
   },
   list: async (dir) => projectFs.list(openRoot(), str(dir)),
   read: async (rel, held) => projectFs.read(openRoot(), str(rel), held === undefined ? undefined : num(held)),
@@ -218,11 +250,15 @@ function buildMenu(lang: Lang): Menu {
         { label: t(lang, 'nextView'), ...shown('CmdOrCtrl+/'), click: ask('nextView') },
         { type: 'separator' },
         { label: t(lang, 'toggleSide'), ...shown('CmdOrCtrl+Shift+L'), click: ask('toggleSide') },
+        { type: 'separator' },
+        { label: t(lang, 'textLarger'), ...shown('CmdOrCtrl+Plus'), click: ask('textLarger') },
+        { label: t(lang, 'textSmaller'), ...shown('CmdOrCtrl+-'), click: ask('textSmaller') },
+        { label: t(lang, 'textNormal'), ...shown('CmdOrCtrl+0'), click: ask('textNormal') },
       ],
     },
     {
       label: t(lang, 'menuHelp'),
-      submenu: [{ label: t(lang, 'about'), click: () => void showAbout(lang) }],
+      submenu: [{ label: t(lang, 'about'), click: () => void showAbout() }],
     },
   ]);
 }
@@ -243,15 +279,15 @@ function flush(contents: WebContents): { answer: Promise<boolean>; stop(): void 
 }
 
 /** Whether to close without the page's answer. The question goes away by itself when that comes. */
-async function askWithoutAnswer(lang: Lang, answer: Promise<boolean>): Promise<boolean> {
+async function askWithoutAnswer(answer: Promise<boolean>): Promise<boolean> {
   // The smoke test: no one is there to answer.
   if (process.env.KONAI_NOTE_CONFIRM === 'yes') return true;
   const answered = new AbortController();
   void answer.then(() => answered.abort());
   const { response } = await showMessageBox({
     type: 'question',
-    message: t(lang, 'notAnswering'),
-    buttons: [t(lang, 'keepWaiting'), t(lang, 'discardOk')],
+    message: say('notAnswering'),
+    buttons: [say('keepWaiting'), say('discardOk')],
     defaultId: 0,
     cancelId: 0,
     noLink: true,
@@ -262,16 +298,17 @@ async function askWithoutAnswer(lang: Lang, answer: Promise<boolean>): Promise<b
 
 /** Whether win may close: all is saved, or the person gives up what is not. */
 async function mayClose(win: BrowserWindow): Promise<boolean> {
-  const lang = langOf(app.getLocale());
+  // One that was just changed.
+  await Promise.race([settings.settled(), sleep(ANSWER_MS)]);
   const { answer, stop } = flush(win.webContents);
   try {
     for (let wait = ANSWER_MS; ; wait = ANSWER_AGAIN_MS) {
       // What the page has not said is not known: it may be busy, with all saved or not.
       const saved = await Promise.race([answer, sleep(wait, null)]);
-      if (saved !== null) return saved || await confirm(t(lang, 'discardQuestion'), t(lang, 'discardOk'));
+      if (saved !== null) return saved || await confirm(say('discardQuestion'), say('discardOk'));
       // It will never answer.
       if (win.isDestroyed() || win.webContents.isCrashed()) return true;
-      if (await askWithoutAnswer(lang, answer)) return true;
+      if (await askWithoutAnswer(answer)) return true;
     }
   } finally {
     stop();
@@ -301,6 +338,9 @@ function saveBeforeClosing(win: BrowserWindow): void {
   });
 }
 
+/** The background of the note in both themes (editor/theme.css): what is seen before the page is there. */
+const backgroundColor = (): string => (nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#ffffff');
+
 function createWindow(): void {
   const win = new BrowserWindow({
     width: 1280,
@@ -308,7 +348,7 @@ function createWindow(): void {
     minWidth: 640,
     minHeight: 480,
     title: APP_NAME,
-    backgroundColor: '#ffffff',
+    backgroundColor: backgroundColor(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -327,10 +367,15 @@ function createWindow(): void {
 app.whenReady().then(() => {
   protocol.handle('konai-asset', asset);
   guardNetwork();
-  // TODO(Task 9): from the settings.
-  Menu.setApplicationMenu(buildMenu(langOf(app.getLocale())));
+  settings = openSettings(path.join(app.getPath('userData'), 'settings.json'), { ...DEFAULTS, lang: langOf(app.getLocale()) });
+  const { lang, theme, lastRoot } = settings.now;
+  // The page has its colours by this as well (prefers-color-scheme): from its first moment, nothing has to tell it.
+  nativeTheme.themeSource = theme;
+  nativeTheme.on('updated', () => { for (const win of BrowserWindow.getAllWindows()) win.setBackgroundColor(backgroundColor()); });
+  Menu.setApplicationMenu(buildMenu(lang));
+  if (launchArgs().length === 0 && lastRoot !== null && statKind(lastRoot) === 'dir') current = { root: lastRoot, file: null };
   // Before the page reads any file: a change after that must not go unheard.
-  followOpened();
+  openedFolder();
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

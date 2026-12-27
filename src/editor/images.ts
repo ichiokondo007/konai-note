@@ -67,11 +67,14 @@ export async function linkFor(noteFile: string, file: File): Promise<string> {
 /** A picture with a text in it, to stand in the place of one. */
 function placeholder(text: string, detail = ''): string {
   const escape = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  const line = (y: number, size: number, color: string, s: string): string =>
-    `<text x="180" y="${y}" font-size="${size}" fill="${color}" text-anchor="middle" font-family="system-ui, sans-serif">${escape(s)}</text>`;
+  const line = (y: number, size: number, kind: string, s: string): string =>
+    `<text x="180" y="${y}" font-size="${size}" class="${kind}" text-anchor="middle" font-family="system-ui, sans-serif">${escape(s)}</text>`;
+  // The colours of the page do not get in here, but its theme does.
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="100">
-<rect x="0.5" y="0.5" width="359" height="99" rx="8" fill="#f7f8f9" stroke="#c9ced3" stroke-dasharray="5 4"/>
-${line(detail ? 47 : 55, 14, '#4b5563', text)}${line(70, 12, '#6b7280', detail)}</svg>`;
+<style>rect { fill: #f7f8f9; stroke: #c9ced3 } text { fill: #4b5563 } .detail { fill: #6b7280 }
+@media (prefers-color-scheme: dark) { rect { fill: #232629; stroke: #555b61 } text { fill: #d3d7db } .detail { fill: #9aa1a9 } }</style>
+<rect x="0.5" y="0.5" width="359" height="99" rx="8" stroke-dasharray="5 4"/>
+${line(detail ? 47 : 55, 14, 'text', text)}${line(70, 12, 'detail', detail)}</svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
@@ -86,6 +89,8 @@ export interface Images {
   /** Resolves when nothing is on its way into the note any more. */
   settled(): Promise<void>;
   readonly busy: boolean;
+  /** The language is another one: what is shown from now on has it, and the outside pictures on the page too. */
+  relabel(): void;
   destroy(): void;
 }
 
@@ -101,36 +106,36 @@ let opened = 0;
 export function createImages(root: HTMLElement, noteFile: string, on: ImagesHost): Images {
   // The page keeps a picture by its address, also when the file has changed: another address for each opened note.
   const version = ++opened;
-  /** What is shown now for each outside picture, by what is written in the note. */
-  const outside = new Map<string, string>();
+  /** What is shown now for each outside picture, by what is written in the note. key: what it says; null: it is there. */
+  const outside = new Map<string, { url: string; key: Key | null }>();
   let closed = false;
-  const notFound = placeholder(on.say('imageNotFound'));
+  let notFound = placeholder(on.say('imageNotFound'));
 
   let places = 0;
   /** An outside picture that is not there. No two have the same URL: a press on one is known by it. */
-  function waiting(src: string, key: Key): string {
+  function waiting(src: string, key: Key): { url: string; key: Key } {
     let host = '';
     try {
       ({ host } = new URL(src, 'https://-/'));
     } catch {
       // It is refused when it is pressed.
     }
-    return `${placeholder(on.say(key), host.length > 45 ? `…${host.slice(-44)}` : host)}#${++places}`;
+    return { url: `${placeholder(on.say(key), host.length > 45 ? `…${host.slice(-44)}` : host)}#${++places}`, key };
   }
 
   /** Shows another picture for an outside one, wherever it is in the note. */
-  function show(src: string, url: string): void {
+  function show(src: string, next: { url: string; key: Key | null }): void {
     const old = outside.get(src);
-    outside.set(src, url);
-    for (const img of root.querySelectorAll('img')) if (img.getAttribute('src') === old) img.src = url;
-    if (old?.startsWith('blob:')) URL.revokeObjectURL(old);
+    outside.set(src, next);
+    for (const img of root.querySelectorAll('img')) if (img.getAttribute('src') === old?.url) img.src = next.url;
+    if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url);
   }
 
   /** The outside picture that an <img> stands for, as it is written in the note. */
   function outsideOf(target: EventTarget | null): string | null {
     if (!(target instanceof HTMLImageElement)) return null;
     const shown = target.getAttribute('src');
-    for (const [src, url] of outside) if (url === shown) return src;
+    for (const [src, { url }] of outside) if (url === shown) return src;
     return null;
   }
 
@@ -145,12 +150,12 @@ export function createImages(root: HTMLElement, noteFile: string, on: ImagesHost
     });
     loading.delete(src);
     if (closed) return;
-    show(src, image ? URL.createObjectURL(new Blob([new Uint8Array(image.bytes)], { type: image.type })) : waiting(src, 'imageFailed'));
+    show(src, image ? { url: URL.createObjectURL(new Blob([new Uint8Array(image.bytes)], { type: image.type })), key: null } : waiting(src, 'imageFailed'));
   }
 
   root.addEventListener('click', (e) => {
     const src = outsideOf(e.target);
-    if (src !== null && !loading.has(src) && !outside.get(src)!.startsWith('blob:')) void load(src);
+    if (src !== null && !loading.has(src) && outside.get(src)!.key !== null) void load(src);
   });
   // An error of a picture does not bubble.
   root.addEventListener('error', ({ target }) => {
@@ -183,7 +188,7 @@ export function createImages(root: HTMLElement, noteFile: string, on: ImagesHost
     domUrl: (src) => {
       if (isExternal(src)) {
         if (!outside.has(src)) outside.set(src, waiting(src, 'imageOutside'));
-        return outside.get(src)!;
+        return outside.get(src)!.url;
       }
       // The whole picture is in the note.
       if (/^data:image\//i.test(src)) return src;
@@ -200,9 +205,13 @@ export function createImages(root: HTMLElement, noteFile: string, on: ImagesHost
     },
     settled: async () => { while (taking.size > 0) await Promise.all(taking); },
     get busy() { return taking.size > 0; },
+    relabel: () => {
+      notFound = placeholder(on.say('imageNotFound'));
+      for (const [src, { key }] of outside) if (key) show(src, waiting(src, key));
+    },
     destroy: () => {
       closed = true;
-      for (const url of outside.values()) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+      for (const { url } of outside.values()) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
       outside.clear();
     },
   };

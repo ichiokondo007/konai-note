@@ -1,12 +1,13 @@
 // The Markdown as it is in the file, in a plain text editor (CodeMirror).
 import { indentWithTab, redo, undo } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
-import { Annotation, EditorState, Transaction } from '@codemirror/state';
+import { closeSearchPanel, openSearchPanel, search, searchKeymap, searchPanelOpen } from '@codemirror/search';
+import { Annotation, Compartment, EditorState, Transaction } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { minimalSetup } from 'codemirror';
 import type { Key } from '../core/i18n.ts';
 import { imageMarkdown, type NoteImage } from '../core/imageName.ts';
+import { codeTheme } from './codeTheme.ts';
 import { filesOf, isFromPreview } from './files.ts';
 
 export interface SourcePane {
@@ -19,6 +20,8 @@ export interface SourcePane {
   onScroll(cb: (ratio: number) => void): void;
   /** Opens the search, or goes back to it. */
   openSearch(): void;
+  /** The language is another one. */
+  relabel(): void;
   undo(): void;
   redo(): void;
   focus(): void;
@@ -63,6 +66,8 @@ export function createSource(host: HTMLElement, text: string, { say, takeFiles }
   root.className = 'source';
   host.append(root);
   const changes: (() => void)[] = [];
+  const phrases = new Compartment();
+  const phrasesNow = () => EditorState.phrases.of(Object.fromEntries(Object.entries(PHRASES).map(([theirs, key]) => [theirs, say(key)])));
   /**
    * Where the files that are being saved will go: in the place of the text from there to there, as long as no one
    * touches that; then after it.
@@ -93,6 +98,7 @@ export function createSource(host: HTMLElement, text: string, { say, takeFiles }
         // Before minimalSetup's keys, which have others for some of these.
         keymap.of([...searchKeymap, indentWithTab]),
         minimalSetup,
+        codeTheme,
         // A return that stands alone in the file is a letter like any other: it must not become a line ending.
         EditorState.lineSeparator.of('\n'),
         EditorView.clipboardInputFilter.of((pasted) => pasted.replace(/\r\n?/g, '\n')),
@@ -119,7 +125,7 @@ export function createSource(host: HTMLElement, text: string, { say, takeFiles }
         EditorView.lineWrapping,
         markdown({ base: markdownLanguage }),
         search({ top: true }),
-        EditorState.phrases.of(Object.fromEntries(Object.entries(PHRASES).map(([theirs, key]) => [theirs, say(key)]))),
+        phrases.of(phrasesNow()),
         EditorView.updateListener.of(({ docChanged, changes: changed, transactions }) => {
           if (docChanged) for (const place of places) {
             const { from, to } = place;
@@ -156,6 +162,16 @@ export function createSource(host: HTMLElement, text: string, { say, takeFiles }
     onChange: (cb) => { changes.push(cb); },
     onScroll: (cb) => { view.scrollDOM.addEventListener('scroll', () => cb(scrollRatio(view.scrollDOM) ?? 0), { passive: true }); },
     openSearch: () => { openSearchPanel(view); },
+    relabel: () => {
+      view.dispatch({ effects: phrases.reconfigure(phrasesNow()) });
+      if (!searchPanelOpen(view.state)) return;
+      // The search has its words from when it was opened.
+      const at = document.activeElement;
+      const inSearch = at !== null && view.dom.contains(at) && !view.contentDOM.contains(at);
+      closeSearchPanel(view);
+      openSearchPanel(view);
+      if (!inSearch && at instanceof HTMLElement) at.focus();
+    },
     undo: () => { undo(view); },
     redo: () => { redo(view); },
     focus: () => view.focus(),

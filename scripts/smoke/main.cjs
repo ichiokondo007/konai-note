@@ -6,11 +6,12 @@
 //   KONAI_NOTE_STEP=outside    changes made outside the app: the note and the file list follow them
 //   KONAI_NOTE_STEP=images     pictures: shown, pasted, dropped, and from outside when pressed
 //   KONAI_NOTE_STEP=view       the three views of a note, and find in the note
+//   KONAI_NOTE_STEP=settings   language, theme, size and what else is kept; the `/` menu, tables, undo
 // KONAI_NOTE_SHOTS=<folder> also saves pictures of the window there, to look at.
 // KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
 // KONAI_NOTE_RUN is which start of the step this is (from 0); scripts/run-smoke.mjs has the files and arguments of each.
 const { spawnSync } = require('node:child_process');
-const { app, BrowserWindow, dialog, ipcMain, Menu, net, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, session, shell } = require('electron');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -19,6 +20,7 @@ const path = require('node:path');
 const step = process.env.KONAI_NOTE_STEP;
 const profile = process.env.KONAI_NOTE_PROFILE;
 if (!profile) throw new Error('KONAI_NOTE_PROFILE is required');
+fs.mkdirSync(profile, { recursive: true });
 app.setPath('userData', profile);
 // The texts checked are the Japanese ones, whatever this computer's language is.
 app.commandLine.appendSwitch('lang', 'ja');
@@ -40,7 +42,16 @@ const given = { opened: [], shown: [] };
 shell.openPath = async (file) => { given.opened.push(file); return ''; };
 shell.showItemInFolder = (file) => { given.shown.push(file); };
 // Only the step about it hears of changed files: in the others a notice could come at any moment, or not at all.
-if (step !== 'outside') fs.watch = () => Object.assign(new EventEmitter(), { close: () => {} });
+/** The stand-ins for the watchers, the last one last. */
+const watchers = [];
+if (step !== 'outside') {
+  fs.watch = (_root, _options, listener) => {
+    const watcher = Object.assign(new EventEmitter(), { close: () => {} });
+    watcher.on('change', listener);
+    watchers.push(watcher);
+    return watcher;
+  };
+}
 // The internet is not there: no name is found but one, which is this computer. A server of the step images is behind
 // it, so that net.fetch and all of the app's own checks are the real ones.
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP pictures.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1');
@@ -561,7 +572,7 @@ async function files(debug, js, wc, logged) {
   const asked = [];
   answers.confirm = async (_e, ...question) => { asked.push(question); return false; };
   await act('delete', 'docs/memo.md');
-  await expectSoon('files:delete:cancelled', async () => [disk('docs').includes('memo.md'), await file(), asked], [true, 'docs/memo.md', [['memo.mdをごみ箱に移しますか？', 'ごみ箱に移す']]]);
+  await expectSoon('files:delete:cancelled', async () => [disk('docs').includes('memo.md'), await file(), asked], [true, 'docs/memo.md', [['memo.md をごみ箱に移しますか？', 'ごみ箱に移す']]]);
   answers.confirm = confirm;
   await act('delete', 'docs/memo.md');
   await expectSoon('files:delete', async () => [disk('docs'), await file(), await js(`document.querySelector('.content').children.length`), (await tree()).includes('docs/memo.md')], [['api.md'], null, 0, false]);
@@ -2107,7 +2118,8 @@ async function emptyParagraphs(debug, js, wc) {
     await sleep(PAUSE);
     const body = disk(`${file}.md`);
     check(`empty:cursor:${kind}:${name}`, at?.[0] === 'P' && body.endsWith(`\n\n${after}`) && body.includes('xyz') && body.split('.png](').length === pictures, JSON.stringify([at, body]));
-  }  // What is undone in the code or on a picture itself leaves the cursor there.
+  }
+  // What is undone in the code or on a picture itself leaves the cursor there.
   await start('in-code', 'a\n\n```\ncode\n```\n');
   await until(() => js(`!!document.querySelector('.content .cm-line')`), Boolean);
   await js(`(() => { document.querySelector('.content .cm-content').focus(); getSelection().collapse(document.querySelector('.content .cm-line').firstChild, 4); })()`);
@@ -2128,6 +2140,574 @@ async function imagesBlocked(debug, js) {
   await expectSoon('images:asset-is-a-file', async () => [await message(), disk('note.md'), disk('asset'), await dirty()], ['「asset」という名前のファイルがあるので、画像を置くフォルダを作れません', '# N\n', 'a file', false]);
 }
 
+const settingsFile = path.join(profile, 'settings.json');
+const kept = () => { try { return JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch { return null; } };
+/** Everything the page says: its texts, and what the names, hints and placeholders of its parts are. */
+const SAID = `(() => {
+  const said = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node instanceof Text) said.push(node.data);
+    else {
+      for (const name of ['title', 'aria-label', 'placeholder', 'data-placeholder']) if (node.hasAttribute(name)) said.push(node.getAttribute(name));
+      if (node instanceof HTMLImageElement && node.src.startsWith('data:')) said.push(decodeURIComponent(node.src));
+    }
+  }
+  return said.map((text) => text.trim()).filter((text) => text !== '' && text !== '日本語');
+})()`;
+const JAPANESE = /[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/;
+/** How light the letters or the ground of a part of the page are, from 0 to 1. */
+const lightness = (js, selector, property = 'backgroundColor') => js(`(() => {
+  let e = document.querySelector(${JSON.stringify(selector)});
+  const color = () => getComputedStyle(e).${property}.match(/[\\d.]+/g).map(Number);
+  // The ground of what has none is that of what it is in.
+  while (color()[3] === 0 && e.parentElement) e = e.parentElement;
+  const [r, g, b] = color();
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+})()`);
+/** The same of a point of the window, as it is drawn. */
+async function lightnessAt(wc, x, y) {
+  const [b, g, r] = (await wc.capturePage({ x: Math.round(x), y: Math.round(y), width: 1, height: 1 })).toBitmap();
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+/** What the settings' part of the bottom bar says. */
+const BAR = `[...document.querySelectorAll('.settings-bar button')].map((b) => b.textContent)`;
+const theme = (js) => js(`document.documentElement.dataset.theme`);
+const menuLabels = () => Menu.getApplicationMenu().items.flatMap(({ label, submenu }) => [label, ...submenu.items.filter((item) => item.type !== 'separator').map((item) => item.label)]);
+const slashItems = (js) => js(`[...document.querySelectorAll('.milkdown-slash-menu[data-show="true"] .menu-group li')].map((li) => li.textContent.trim())`);
+
+/** Every setting is changed, and holds at once. */
+async function settingsChanged(debug, js, wc, logged) {
+  const { dir, disk, put, stamp, type, text, dirty, status, message, startComposition, endComposition } = noteTools('settings', debug, js);
+  const { select, typeKeys } = typingTools(js, wc);
+  const project = kept();
+  check('settings:first', project?.lang === 'ja' && project.theme === 'system' && project.fontSize === 15 && project.sidebar && project.view === 'preview' && project.lastRoot === dir, JSON.stringify(project));
+  await expectSoon('settings:first:bar', () => js(BAR), ['−', '100%', '+', 'OS に合わせる', '日本語 / EN']);
+
+  // --- Language: nothing is lost by it, and nothing is written that no one has changed ---
+  await debug('open', 'docs/api.md');
+  const untouched = stamp('docs/api.md');
+  await js(`document.querySelector('.content .milkdown').id = 'before'; 0`);
+  await click(wc, '.settings-bar .lang');
+  await expectSoon('settings:english', async () => [await js(`document.querySelector('.menu button').textContent`), await status(), await js(BAR), await js(`document.documentElement.lang`), kept().lang],
+    ['Open Folder…', 'Saved', ['−', '100%', '+', 'Match System', '日本語 / EN'], 'en', 'en']);
+  await expectSoon('settings:english:new-pane', () => js(`[document.querySelectorAll('.content .milkdown').length, !!document.querySelector('#before')]`), [1, false]);
+  await sleep(1200);
+  check('settings:english:not-written', stamp('docs/api.md') === untouched && !await dirty() && await text() === disk('docs/api.md'), JSON.stringify([await dirty(), await text()]));
+
+  // With everything open that has texts: no Japanese is left, on the page and in the menu bar.
+  const allEnglish = async (name) => {
+    const left = (await until(() => js(SAID), (all) => !all.some((s) => JAPANESE.test(s)), 20)).filter((s) => JAPANESE.test(s));
+    check(`settings:english:${name}`, left.length === 0, JSON.stringify(left));
+  };
+  const back = async () => { await click(wc, '.settings-bar .lang'); await expectSoon('settings:language:back', () => js(`document.documentElement.lang`), 'ja'); await sleep(300); };
+  const toEnglish = async () => { await click(wc, '.settings-bar .lang'); await expectSoon('settings:language:english', () => js(`document.documentElement.lang`), 'en'); };
+  check('settings:english:menu-bar', !menuLabels().some((label) => JAPANESE.test(label)), String(menuLabels()));
+  await back();
+  check('settings:japanese:menu-bar', menuLabels().includes('ファイル') && menuLabels().includes('文字を大きく'), String(menuLabels()));
+  await debug('open', 'README.md');
+  await js(`document.querySelector('.content .ProseMirror').focus()`);
+  press(wc, 'F', ['control']);
+  await expectSoon('settings:english:find-open', () => js(`!!document.querySelector('.find-bar')`), true);
+  await toEnglish();
+  await allEnglish('note');
+  await expectSoon('settings:english:pictures', () => js(`[...document.querySelectorAll('.content .ProseMirror img')].filter((img) => img.src.startsWith('data:')).map((img) => decodeURIComponent(img.src)).map((s) => [s.includes('press to load'), s.includes('not found')])`), [[true, false], [false, true]]);
+  await click(wc, '.tree [data-path="README.md"]', 'right');
+  await expectSoon('settings:english:list-menu', () => js(`[...document.querySelectorAll('.context-menu .label')].map((e) => e.textContent)`), ['New note', 'New folder', 'Rename', 'Delete', 'Open with the default app', 'Show in folder']);
+  press(wc, 'Escape');
+  await back();
+  await debug('open', 'bin.dat');
+  await expectSoon('settings:notice:japanese', () => js(NOTICE), '表示できません');
+  await toEnglish();
+  await expectSoon('settings:notice:english', () => js(NOTICE), 'This file cannot be shown');
+  await allEnglish('notice');
+  await back();
+  await debug('open', 'README.md');
+  for (const view of ['source', 'split']) {
+    await debug('setView', view);
+    if (view === 'source') {
+      press(wc, 'F', ['control']);
+      await expectSoon('settings:source:find', () => js(`document.querySelector('.cm-search input')?.placeholder`), '検索');
+      await js(`document.querySelector('.source .cm-content').id = 'same-source'; 0`);
+    } else await until(() => js(`!!document.querySelector('.note-scroll .milkdown')`), Boolean);
+    await toEnglish();
+    await allEnglish(view);
+    if (view === 'source') await expectSoon('settings:source:find:english', () => js(`[document.querySelector('.cm-search input')?.placeholder, !!document.querySelector('#same-source')]`), ['Find', true]);
+    await back();
+  }
+  await debug('setView', 'preview');
+
+  // The questions of the main process.
+  await toEnglish();
+  const asked = [];
+  const showMessageBox = dialog.showMessageBox;
+  dialog.showMessageBox = async (...args) => { asked.push(args.at(-1)); return { response: 1 }; };
+  delete process.env.KONAI_NOTE_CONFIRM;
+  await debug('treeAction', 'delete', 'code.ts');
+  menuItem(wc, 'Help', 'About konai-note');
+  await expectSoon('settings:english:questions', () => asked.map(({ message, buttons }) => [message, buttons]), [['Move code.ts to the trash?', ['Move to Trash', 'Cancel']], ['konai-note', ['OK']]]);
+  dialog.showMessageBox = showMessageBox;
+  process.env.KONAI_NOTE_CONFIRM = 'yes';
+  check('settings:english:questions:kept', fs.existsSync(path.join(dir, 'code.ts')), 'it was deleted');
+
+  // What is not saved yet is there after the change, also when it cannot be saved, and under a question.
+  await debug('open', 'docs/api.md');
+  const { write } = answers;
+  answers.write = async () => { throw new Error('write on purpose'); };
+  await type('kept');
+  await back();
+  const mine = 'API\n===\n\n\nWritten\\-so\n* * *\n\nkept\n';
+  await expectSoon('settings:language:unsaved', async () => [await text(), await dirty(), disk('docs/api.md') === mine], [mine, true, false]);
+  await logged('settings:language:unsaved:logged', /write on purpose/);
+  answers.write = write;
+  await type('!');
+  await expectSoon('settings:language:unsaved:saved', () => disk('docs/api.md'), mine.replace('kept', 'kept!'));
+  await type('?');
+  put('docs/api.md', 'other\n');
+  await debug('state');
+  BrowserWindow.getAllWindows()[0].webContents.send('changed', ['docs/api.md']);
+  await expectSoon('settings:language:question', () => js(`document.querySelector('.bar span')?.textContent`), 'このノートは外で変更されました');
+  await toEnglish();
+  await expectSoon('settings:language:question:english', () => js(`[...document.querySelectorAll('.bar > *')].map((e) => e.textContent)`), ['This note was changed outside the app', 'Reload', 'Keep mine']);
+  check('settings:language:question:text', (await text()).endsWith('kept!?\n') && disk('docs/api.md') === 'other\n', JSON.stringify([await text(), disk('docs/api.md')]));
+  await debug('barAction', 'keep');
+  await expectSoon('settings:language:question:kept', () => disk('docs/api.md'), mine.replace('kept', 'kept!?'));
+  // A conversion is not cut off by a language that is asked for in it: the pane waits for its end.
+  await js(`document.querySelector('.content .milkdown').id = 'before'; 0`);
+  await startComposition();
+  await js(`document.querySelector('.settings-bar .lang').click()`);
+  await sleep(200);
+  check('settings:language:composing', await js(`!!document.querySelector('#before')`), 'the pane went in a conversion');
+  await endComposition();
+  await expectSoon('settings:language:composing:after', async () => [await js(`!!document.querySelector('#before')`), await text()], [false, mine.replace('kept', 'kept!?')]);
+  await toEnglish();
+
+  // The first item of the `/` menu. What is typed for it is taken away again.
+  await debug('open', 'README.md');
+  await select('p', undefined);
+  press(wc, 'End');
+  for (const type of ['keyDown', 'char', 'keyUp']) wc.sendInputEvent({ type, keyCode: type === 'char' ? '\r' : 'Enter' });
+  await sleep(150);
+  await typeKeys('/');
+  await expectSoon('settings:english:slash', async () => (await slashItems(js)).slice(0, 2), ['Text', 'Heading 1']);
+  press(wc, 'Escape');
+  press(wc, 'Backspace');
+  await sleep(1200);
+
+  // --- Theme ---
+  await js(`matchMedia('(prefers-color-scheme: dark)').matches`);
+  nativeTheme.emit('updated');
+  const button = () => js(`document.querySelector('.settings-bar .theme').textContent`);
+  await click(wc, '.settings-bar .theme');
+  await expectSoon('settings:light', async () => [await theme(js), await button(), kept().theme, nativeTheme.themeSource], ['light', 'Light', 'light', 'light']);
+  check('settings:light:note', await lightness(js, '.content .milkdown') > 0.9, String(await lightness(js, '.content .milkdown')));
+  // Crepe makes the editor of a code block when it comes near to what is seen.
+  const toCode = async () => {
+    await js(`document.querySelector('.content .milkdown-code-block').scrollIntoView({ block: 'center' })`);
+    await until(() => js(`!!document.querySelector('.content .milkdown-code-block .cm-editor')`), Boolean);
+  };
+  await toCode();
+  check('settings:light:code', await lightness(js, '.content .milkdown-code-block .cm-editor') > 0.85, String(await lightness(js, '.content .milkdown-code-block .cm-editor')));
+  await js(`document.querySelector('.content .ProseMirror img[src^="data:"]').scrollIntoView({ block: 'center' })`);
+  const inPicture = async () => {
+    await sleep(300);
+    const { x, y } = await js(`(() => { const r = document.querySelector('.content .ProseMirror img[src^="data:"]').getBoundingClientRect(); return { x: r.x + 20, y: r.y + 15 }; })()`);
+    return lightnessAt(wc, x, y);
+  };
+  const lightPicture = await inPicture();
+  await click(wc, '.settings-bar .theme');
+  await expectSoon('settings:dark', async () => [await theme(js), await button(), kept().theme], ['dark', 'Dark', 'dark']);
+  await expectSoon('settings:dark:window', () => BrowserWindow.fromWebContents(wc).getBackgroundColor().toLowerCase(), '#1a1a1a');
+  await toCode();
+  for (const part of ['.content .milkdown', '.side', '.status', '.content .milkdown-code-block', '.content .milkdown-code-block .cm-editor']) {
+    const got = await lightness(js, part);
+    check(`settings:dark:${part}`, got < 0.3, String(got));
+    const ink = await lightness(js, part, 'color');
+    check(`settings:dark:${part}:letters`, ink > 0.5, String(ink));
+  }
+  const darkPicture = await inPicture();
+  check('settings:dark:picture', lightPicture > 0.9 && darkPicture < 0.3, `${lightPicture}, ${darkPicture}`);
+  await click(wc, '.settings-bar .theme');
+  await expectSoon('settings:system', async () => [await button(), nativeTheme.themeSource], ['Match System', 'system']);
+  // The OS changes.
+  for (const [source, wanted] of [['dark', 'dark'], ['light', 'light']]) {
+    nativeTheme.themeSource = source;
+    await expectSoon(`settings:system:follows:${source}`, async () => [await theme(js), await button()], [wanted, 'Match System']);
+  }
+  nativeTheme.themeSource = 'system';
+  for (const wanted of ['light', 'dark']) {
+    await click(wc, '.settings-bar .theme');
+    await expectSoon(`settings:theme:${wanted}`, () => theme(js), wanted);
+  }
+
+  // --- Size: the note and the source, not the frame ---
+  const sizes = () => js(`['.content .ProseMirror p', '.row', '.status'].map((s) => parseFloat(getComputedStyle(document.querySelector(s)).fontSize))`);
+  const percent = () => js(`document.querySelector('.settings-bar .text-size').textContent`);
+  const [, ROW, STATUS] = await sizes();
+  await expectSoon('settings:size:first', sizes, [15, ROW, STATUS]);
+  await js(`document.querySelector('.content .ProseMirror').focus()`);
+  press(wc, '=', ['control']);
+  await expectSoon('settings:size:ctrl-=', async () => [await sizes(), await percent()], [[16, ROW, STATUS], '107%']);
+  press(wc, 'Plus', ['control', 'shift']);
+  await expectSoon('settings:size:ctrl-plus', sizes, [17, ROW, STATUS]);
+  press(wc, '-', ['control']);
+  await expectSoon('settings:size:ctrl-minus', sizes, [16, ROW, STATUS]);
+  press(wc, '0', ['control']);
+  await expectSoon('settings:size:ctrl-0', async () => [await sizes(), await percent()], [[15, ROW, STATUS], '100%']);
+  for (let i = 0; i < 4; i++) menuItem(wc, 'View', 'Smaller Text');
+  await expectSoon('settings:size:least', async () => [(await sizes())[0], await percent(), await js(`document.querySelector('.settings-bar .smaller').disabled`)], [12, '80%', true]);
+  menuItem(wc, 'View', 'Normal Text Size');
+  for (let i = 0; i < 3; i++) await click(wc, '.settings-bar .larger');
+  await expectSoon('settings:size:18', async () => [(await sizes())[0], kept().fontSize], [18, 18]);
+  check('settings:size:not-written', !await dirty(), 'the note is dirty');
+
+  // --- The view and the list. A large note does not change what is wanted ---
+  await debug('setView', 'split');
+  await expectSoon('settings:size:source', () => js(`parseFloat(getComputedStyle(document.querySelector('.source .cm-content')).fontSize)`), 16.8);
+  await debug('open', 'large.md');
+  await expectSoon('settings:view:large', async () => [(await debug('state')).view, kept().view], ['source', 'split']);
+  await debug('open', 'README.md');
+  await expectSoon('settings:view', async () => (await debug('state')).view, 'split');
+  press(wc, 'L', ['control', 'shift']);
+  await expectSoon('settings:sidebar', () => [kept().sidebar, kept().lang, kept().theme], [false, 'en', 'dark']);
+
+  // --- What the main process does not take ---
+  const asIs = JSON.stringify(kept());
+  await js(`window.konaiNote.saveSettings({ ...${asIs}, lang: 'fr', lastRoot: '/etc', more: 1 })`);
+  check('settings:checked', JSON.stringify(kept()) === asIs, JSON.stringify(kept()));
+  // It cannot be written: the person is told, and has what they chose until the app ends.
+  const { saveSettings } = answers;
+  answers.saveSettings = async () => { throw new Error('settings on purpose'); };
+  await click(wc, '.settings-bar .larger');
+  await expectSoon('settings:not-saved', async () => [await message(), await percent()], ['The settings could not be saved', '127%']);
+  await logged('settings:not-saved:logged', /settings on purpose/);
+  answers.saveSettings = saveSettings;
+  await click(wc, '.settings-bar .smaller');
+  await expectSoon('settings:saved-again', async () => [kept().fontSize, await message()], [18, '']);
+  check('settings:not-in-the-project', fs.readdirSync(dir).sort().join() === ['README.md', 'bin.dat', 'code.ts', 'docs', 'large.md'].sort().join(), String(fs.readdirSync(dir)));
+}
+
+/** Started again: all is as it was left. */
+async function settingsStay(debug, js, wc) {
+  await expectSoon('settings:again:window', () => BrowserWindow.fromWebContents(wc).getBackgroundColor().toLowerCase(), '#1a1a1a');
+  await expectSoon('settings:again', async () => [await theme(js), await js(`document.documentElement.lang`), await js(BAR), await js(`document.querySelector('.side').getBoundingClientRect().width`)],
+    ['dark', 'en', ['−', '120%', '+', 'Dark', '日本語 / EN'], 0]);
+  check('settings:again:menu-bar', !menuLabels().some((label) => JAPANESE.test(label)), String(menuLabels()));
+  await debug('open', 'README.md');
+  await expectSoon('settings:again:view', async () => (await debug('state')).view, 'split');
+  await debug('setView', 'preview');
+  const got = await lightness(js, '.content .milkdown');
+  check('settings:again:note', got < 0.3, String(got));
+  await expectSoon('settings:again:size', () => js(`getComputedStyle(document.querySelector('.content .ProseMirror p')).fontSize`), '18px');
+}
+
+/** The file of the settings is broken, and there is no argument. */
+async function settingsBroken(debug, js, wc) {
+  const button = () => js(`document.querySelector('.notice button')?.textContent`);
+  await expectSoon('settings:broken', async () => [await button(), await js(BAR)], ['フォルダを開く', ['−', '100%', '+', 'OS に合わせる', '日本語 / EN']]);
+  check('settings:broken:left', fs.readFileSync(settingsFile, 'utf8') === '{broken', fs.readFileSync(settingsFile, 'utf8'));
+  // On the welcome, too.
+  await click(wc, '.settings-bar .lang');
+  await expectSoon('settings:welcome:english', async () => [await button(), kept()?.lang], ['Open folder', 'en']);
+  await click(wc, '.settings-bar .lang');
+  await expectSoon('settings:welcome:japanese', button, 'フォルダを開く');
+  if (process.env.KONAI_NOTE_SHOTS) {
+    for (const name of ['light', 'dark']) {
+      await click(wc, '.settings-bar .theme');
+      await shot(wc, `${name}-welcome`);
+    }
+    await click(wc, '.settings-bar .theme');
+  }
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path.join(process.env.KONAI_NOTE_TEMP, 'last')] });
+  await click(wc, '.notice button');
+  await expectSoon('settings:folder:kept', async () => [(await debug('state')).tree, kept().lastRoot && path.basename(kept().lastRoot)], [['here.md'], 'last']);
+}
+
+async function settingsLastFolder(debug) {
+  await expectSoon('settings:last-folder', async () => { const { tree, file } = await debug('state'); return [tree, file]; }, [['here.md'], null]);
+}
+
+async function settingsLastFolderGone(debug, js) {
+  await expectSoon('settings:last-folder:gone', async () => [await js(`document.querySelector('.notice button')?.textContent`), (await debug('state')).tree], ['フォルダを開く', []]);
+}
+
+/** The `/` menu, tables, undo and redo, with real keys; and what is said when changes cannot be followed. */
+async function writing(debug, js, wc) {
+  const { disk, put, stamp, text, dirty } = noteTools('writing', debug, js);
+  const { select, typeKeys } = typingTools(js, wc);
+  const key = async (keyCode, modifiers = []) => { press(wc, keyCode, modifiers); await sleep(150); };
+  const enter = async () => { for (const type of ['keyDown', 'char', 'keyUp']) wc.sendInputEvent({ type, keyCode: type === 'char' ? '\r' : 'Enter' }); await sleep(150); };
+  const looking = Boolean(process.env.KONAI_NOTE_SHOTS);
+
+  // --- The `/` menu ---
+  const ITEMS = ['本文', '見出し 1', '見出し 2', '見出し 3', '見出し 4', '見出し 5', '見出し 6', '引用', '区切り線', '箇条書き', '番号付きリスト', 'タスクリスト', '画像', 'コード', '表'];
+  await debug('open', 'empty.md');
+  await js(`document.querySelector('.content .ProseMirror').focus()`);
+  await typeKeys('/');
+  await expectSoon('writing:slash', () => slashItems(js), ITEMS);
+  await shot(wc, 'light-slash');
+  await key('Escape');
+  await key('Backspace');
+  for (const [item, down, typed, wanted] of [
+    ['見出し 1', 1, 't', /^# t\n$/], ['引用', 7, 't', /^> t\n$/], ['区切り線', 8, 't', /^(\*\*\*|---)\n\nt\n$/], ['箇条書き', 9, 't', /^[*-] t\n$/],
+    ['番号付きリスト', 10, 't', /^1\. t\n$/], ['タスクリスト', 11, 't', /^[*-] \[ \] t\n$/], ['コード', 13, 't', /^```\nt\n```\n$/], ['表', 14, 't', /^\| t *\| +\| +\|\n\| :-+ \| :-+ \| :-+ \|\n/],
+  ]) {
+    const file = `slash-${down}.md`;
+    put(file, '');
+    await debug('open', file);
+    await js(`document.querySelector('.content .ProseMirror').focus()`);
+    await sleep(200);
+    await typeKeys('/');
+    await until(async () => (await slashItems(js)).length, Boolean);
+    for (let i = 0; i < down; i++) press(wc, 'Down');
+    await sleep(150);
+    await enter();
+    await sleep(200);
+    await typeKeys(typed);
+    const got = await until(() => disk(file), (body) => wanted.test(body));
+    check(`writing:slash:${item}`, wanted.test(got), JSON.stringify(got));
+  }
+
+  // --- Tables ---
+  const cell = () => js(`(() => { const at = getSelection().anchorNode; const e = (at instanceof Element ? at : at?.parentElement)?.closest('th, td'); return e ? [e.parentElement.rowIndex ?? -1, e.cellIndex, e.textContent] : null; })()`);
+  await debug('open', 'table.md');
+  /** Presses a cell with the mouse. */
+  const pressCell = async (row, column) => {
+    const { x, y } = await js(`(() => { const r = document.querySelectorAll('.content .ProseMirror tr')[${row}].children[${column}].getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+    wc.sendInputEvent({ type: 'mouseMove', x, y });
+    for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 });
+    await sleep(300);
+  };
+  await pressCell(0, 0);
+  await key('End');
+  await typeKeys('1');
+  await expectSoon('writing:table:press-and-type', async () => (await text()).includes('| a1 | b |') || (await text()).includes('| a1  | b'), true);
+  await key('Tab');
+  await expectSoon('writing:table:tab', async () => (await cell())?.[2], 'b');
+  await key('Tab');
+  await expectSoon('writing:table:tab:next-row', async () => (await cell())?.[2], 'x');
+  await key('Tab', ['shift']);
+  await expectSoon('writing:table:shift-tab', async () => (await cell())?.[2], 'b');
+  await key('Tab');
+  await key('Tab');
+  await expectSoon('writing:table:last', async () => (await cell())?.[2], 'y');
+  // Crepe has no new row for it (docs/roundtrip.md, 表の操作): it types spaces. This fails when that changes.
+  const rows = () => js(`document.querySelectorAll('.content .ProseMirror tr').length`);
+  await key('Tab');
+  await expectSoon('writing:table:last:tab-types-spaces', async () => [await rows(), (await cell())?.[2]], [2, 'y    ']);
+  await key('Z', ['control']);
+  await expectSoon('writing:table:saved', () => /^Before\n\n\| a1 +\| b +\|\n.*\n\| x +\| y +\|\n\nafter\\-wards\n$/.test(disk('table.md')), true);
+  await tableButtons(debug, js, wc, { disk, pressCell });
+
+  // --- Undo and redo: at the text of the file again, there is nothing to save ---
+  for (const view of ['preview', 'source']) {
+    await debug('open', 'undo.md');
+    await debug('setView', view);
+    const loaded = disk('undo.md');
+    for (const [name, again] of [['ctrl-shift-z', ['Z', ['control', 'shift']]], ['ctrl-y', ['Y', ['control']]]]) {
+      const before = stamp('undo.md');
+      await debug('type', 'U');
+      const typed = await text();
+      check(`writing:undo:${view}:${name}:typed`, typed.includes('endU') || typed.endsWith('\nU'), JSON.stringify(typed));
+      await js(`document.querySelector('.content ${view === 'source' ? '.cm-content' : '.ProseMirror'}').focus()`);
+      await key('Z', ['control']);
+      await expectSoon(`writing:undo:${view}:${name}:undone`, async () => [await text(), await dirty()], [loaded, false]);
+      await sleep(1200);
+      check(`writing:undo:${view}:${name}:not-written`, stamp('undo.md') === before, 'the file was written');
+      await key(...again);
+      await expectSoon(`writing:undo:${view}:${name}:redone`, text, typed);
+      await expectSoon(`writing:undo:${view}:${name}:redone:saved`, () => disk('undo.md'), typed);
+      await key('Z', ['control']);
+      await expectSoon(`writing:undo:${view}:${name}:back`, () => disk('undo.md'), loaded);
+    }
+  }
+  await debug('setView', 'preview');
+
+  // --- An empty line of the file that is typed in, and cut in two ---
+  const splitLine = async (name, keys, wanted) => {
+    put('line.md', 'a\n\n<br />\n\nb\\-c\n');
+    await debug('open', 'empty.md');
+    await debug('open', 'line.md');
+    await js(`(() => { document.querySelector('.content .ProseMirror').focus(); getSelection().collapse(document.querySelectorAll('.content .ProseMirror > p')[1], 0); })()`);
+    await sleep(250);
+    await keys();
+    await sleep(1200);
+    check(`writing:line:${name}`, disk('line.md') === wanted, JSON.stringify(disk('line.md')));
+  };
+  await splitLine('enter-at-start', async () => { await typeKeys('xy'); await key('Home'); await enter(); }, 'a\n\nxy\n\nb\\-c\n');
+  await splitLine('enter-inside', async () => { await typeKeys('xy'); await key('Left'); await enter(); }, 'a\n\nx\n\ny\n\nb\\-c\n');
+  await splitLine('enter-in-empty', enter, 'a\n\n<br />\n\nb\\-c\n');
+  await splitLine('undone', async () => { await enter(); await key('Z', ['control']); }, 'a\n\n<br />\n\nb\\-c\n');
+  await splitLine('typed-and-taken-away', async () => { await typeKeys('x'); await key('Backspace'); }, 'a\n\n<br />\n\nb\\-c\n');
+
+  // --- Changes cannot be followed any more ---
+  const line = () => js(`(() => { const e = document.querySelector('.watch-lost'); return e.checkVisibility() ? [...e.children].map((c) => c.textContent) : null; })()`);
+  const LOST = ['外での変更を追えなくなりました', 'もう一度'];
+  await expectSoon('writing:watch:first', line, null);
+  await debug('open', 'undo.md');
+  watchers.at(-1).emit('error', new Error('no more watchers'));
+  await expectSoon('writing:watch:lost', line, LOST);
+  await shot(wc, 'light-watch-lost');
+  // It stays, whatever else is done; a save still does not go over what others have written.
+  put('undo.md', 'from outside\n');
+  await debug('open', 'table.md');
+  await debug('open', 'undo.md');
+  await expectSoon('writing:watch:stays', line, LOST);
+  put('undo.md', 'from outside again\n');
+  await debug('type', 'mine');
+  await expectSoon('writing:watch:save-asks', async () => [await debug('bar'), disk('undo.md')], ['changed', 'from outside again\n']);
+  await debug('barAction', 'reload');
+  await click(wc, '.settings-bar .lang');
+  await expectSoon('writing:watch:english', line, ['Changes made outside are no longer followed', 'Try Again']);
+  await click(wc, '.settings-bar .lang');
+  await expectSoon('writing:watch:japanese', line, LOST);
+  // Again in vain, then not: what was changed meanwhile is there.
+  const { watch } = fs;
+  fs.watch = () => { throw new Error('still none'); };
+  await click(wc, '.watch-lost button');
+  await sleep(300);
+  await expectSoon('writing:watch:again:in-vain', line, LOST);
+  fs.watch = watch;
+  put('undo.md', 'meanwhile\n');
+  put('meanwhile.md', '');
+  const before = watchers.length;
+  await click(wc, '.watch-lost button');
+  await expectSoon('writing:watch:again', async () => [await line(), watchers.length - before, await text(), (await debug('state')).tree.includes('meanwhile.md')], [null, 1, 'meanwhile\n', true]);
+  watchers.at(-1).emit('change', 'rename', 'later.md');
+  put('later.md', '');
+  watchers.at(-1).emit('change', 'rename', 'later.md');
+  await expectSoon('writing:watch:follows', async () => (await debug('state')).tree.includes('later.md'), true);
+
+  if (looking) await looks(debug, js, wc);
+}
+
+/** What the buttons of Crepe's tables do: rows and columns in, out and moved, and the three alignments. */
+async function tableButtons(debug, js, wc, { disk, pressCell }) {
+  const BODY = '| a | b |\n| - | - |\n| x | y |\n| v | w |\n';
+  const at = (e) => `(() => { const r = ${e}.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) }; })()`;
+  const cellAt = (row, column) => js(at(`document.querySelectorAll('.content .ProseMirror tr')[${row}].children[${column}]`));
+  const move = async (x, y) => { wc.sendInputEvent({ type: 'mouseMove', x, y }); await sleep(300); };
+  const pressAt = async ({ x, y }) => { await move(x, y); for (const type of ['mouseDown', 'mouseUp']) { wc.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 }); await sleep(50); } await sleep(300); };
+  const start = async () => {
+    fs.writeFileSync(path.join(process.env.KONAI_NOTE_TEMP, 'writing', 'align.md'), BODY);
+    await debug('open', 'empty.md');
+    await debug('open', 'align.md');
+    await pressCell(1, 0);
+  };
+  const saved = (name, pattern) => expectSoon(`writing:table:${name}`, async () => { const body = disk('align.md'); return pattern.test(body) || body; }, true);
+  /** The handle of a column or a row, and one of the buttons that come with it. */
+  const handle = async (role, row, column) => {
+    const { x, y } = await cellAt(row, column);
+    await move(x, y);
+    return js(at(`document.querySelector('.content [data-role="${role}-drag-handle"]')`));
+  };
+  const chosen = async (role, row, column, label) => {
+    await pressAt(await handle(role, row, column));
+    await pressAt(await js(at(`document.querySelector('.content [data-role="${role}-drag-handle"] button[aria-label="${label}"]')`)));
+  };
+  for (const [name, label, pattern] of [['left', '左にそろえる', /\| :-+ +\| -+ \|/], ['center', '中央にそろえる', /\| :-+: \| -+ \|/], ['right', '右にそろえる', /\| -+: \| -+ \|/]]) {
+    await start();
+    await chosen('col', 1, 0, label);
+    await saved(`align:${name}`, pattern);
+  }
+  await start();
+  await chosen('col', 1, 0, '列を消す');
+  await saved('delete-column', /^\| b \|\n\| -+ \|\n\| y \|\n\| w \|\n$/);
+  // Moved by its handle. The real mouse cannot drag here, so the page is told what a drag tells it.
+  for (const [role, [row, column], [toRow, toColumn], pattern] of [
+    ['col', [1, 0], [1, 1], /^\| b \| a \|\n\| -+ \| -+ \|\n\| y \| x \|\n\| w \| v \|\n$/],
+    ['row', [1, 0], [2, 0], /^\| a \| b \|\n\| -+ \| -+ \|\n\| v \| w \|\n\| x \| y \|\n$/],
+  ]) {
+    await start();
+    const from = await handle(role, row, column);
+    const to = await cellAt(toRow, toColumn);
+    const tell = (target, type, { x, y }) => js(`${target}.dispatchEvent(new DragEvent('${type}', { bubbles: true, cancelable: true, clientX: ${x}, clientY: ${y}, dataTransfer: new DataTransfer() }))`);
+    await tell(`document.querySelector('.content [data-role="${role}-drag-handle"]')`, 'dragstart', from);
+    await sleep(200);
+    await tell('window', 'dragover', to);
+    await sleep(200);
+    await tell('window', 'drop', to);
+    await saved(`move:${role}`, pattern);
+  }
+  await start();
+  await chosen('row', 1, 0, '行を消す');
+  await saved('delete-row', /^\| a \| b \|\n\| -+ \| -+ \|\n\| v \| w \|\n$/);
+  // Between two cells, a line comes with a button on it.
+  await start();
+  const second = await cellAt(1, 1);
+  await move(second.left + 1, second.y);
+  await pressAt(await js(at(`document.querySelector('.content [data-role="y-line-drag-handle"] button')`)));
+  await saved('add-column', /^\| a \| +\| b \|\n/);
+  await start();
+  const low = await cellAt(2, 0);
+  await move(low.x, low.bottom - 1);
+  await pressAt(await js(at(`document.querySelector('.content [data-role="x-line-drag-handle"] button')`)));
+  await saved('add-row', /\| v \| w \|\n\| +\| +\|\n$/);
+}
+
+/** Pictures of the window in both themes, to look at. */
+async function looks(debug, js, wc) {
+  const { select, typeKeys } = typingTools(js, wc);
+  for (const [i, name] of ['light', 'dark'].entries()) {
+    if (i === 0) await until(async () => { await click(wc, '.settings-bar .theme'); await sleep(200); return js(`document.querySelector('.settings-bar .theme').textContent`); }, (label) => label === '明るい', 3);
+    else await click(wc, '.settings-bar .theme');
+    await sleep(300);
+    await debug('open', 'looks.md');
+    await shot(wc, `${name}-note`);
+    await js(`document.querySelector('.note-scroll').scrollTop = 1e6; 0`);
+    await sleep(500);
+    await shot(wc, `${name}-note-end`);
+    await js(`document.querySelector('.note-scroll').scrollTop = 0; 0`);
+    await click(wc, '.tree [data-path="table.md"]', 'right');
+    await shot(wc, `${name}-menu`);
+    press(wc, 'Escape');
+    await js(`document.querySelector('.content .ProseMirror').focus()`);
+    press(wc, 'F', ['control']);
+    await sleep(200);
+    await debug('find', 'を');
+    await shot(wc, `${name}-find`);
+    press(wc, 'Escape');
+    await select('p', 0, 4);
+    await sleep(400);
+    await shot(wc, `${name}-toolbar`);
+    await debug('setView', 'source');
+    await js(`document.querySelector('.source .cm-content').focus()`);
+    press(wc, 'F', ['control']);
+    await sleep(300);
+    await shot(wc, `${name}-source`);
+    press(wc, 'Escape');
+    await debug('setView', 'split');
+    await sleep(800);
+    await shot(wc, `${name}-split`);
+    await debug('setView', 'preview');
+    await debug('open', 'empty.md');
+    await js(`document.querySelector('.content .ProseMirror').focus()`);
+    await typeKeys('/');
+    await sleep(300);
+    await shot(wc, `${name}-slash`);
+    press(wc, 'Escape');
+    press(wc, 'Backspace');
+    await debug('open', 'align.md');
+    const { x, y } = await js(`(() => { const r = document.querySelector('.content td').getBoundingClientRect(); return { x: Math.round(r.x + 20), y: Math.round(r.y + 12) }; })()`);
+    wc.sendInputEvent({ type: 'mouseMove', x, y });
+    await sleep(400);
+    await js(`document.querySelector('.content [data-role="col-drag-handle"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+    await click(wc, '.content [data-role="col-drag-handle"]');
+    await shot(wc, `${name}-table`);
+    await debug('type', 'q');
+    fs.writeFileSync(path.join(process.env.KONAI_NOTE_TEMP, 'writing', 'align.md'), `| ${name} | b |\n| --- | --- |\n| 1 | 2 |\n`);
+    BrowserWindow.fromWebContents(wc).webContents.send('changed', ['align.md']);
+    BrowserWindow.fromWebContents(wc).webContents.send('followLost');
+    await until(() => debug('bar'), Boolean);
+    await shot(wc, `${name}-bar`);
+    await debug('barAction', 'reload');
+  }
+  await debug('open', 'looks.md');
+  for (let i = 0; i < 9; i++) press(wc, '=', ['control']);
+  await shot(wc, 'dark-largest');
+  press(wc, '0', ['control']);
+}
+
 /** What each start of a step checks. */
 const steps = {
   roundtrip: [roundtrip],
@@ -2145,6 +2725,7 @@ const steps = {
   outside: [outside],
   images: [images, imagesBlocked, emptyParagraphs],
   view: [view],
+  settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };
 
 // The checks go on when the app would end.

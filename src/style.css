@@ -1,22 +1,10 @@
-:root {
-  --accent: #0f766e;
-  --accent-soft: #d5f0ec;
-  --ink: #23272b;
-  --muted: #6b7280;
-  --panel: #ffffff;
-  --side: #f7f8f9;
-  --error: #b42318;
-  --hover: #eef1f3;
-  --line: #e2e5e8;
-  --shadow: 0 0 1px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.08), 0 8px 18px rgba(0, 0, 0, 0.06);
-}
-
 html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
   font: 13px/1.4 system-ui, "Noto Sans CJK JP", "Hiragino Sans", "Yu Gothic UI", sans-serif;
   color: var(--ink);
+  background: var(--panel);
   user-select: none;
 }
 #app { height: 100%; }
@@ -26,9 +14,24 @@ html, body {
 .panes { flex: 1; min-height: 0; display: flex; }
 .status { box-sizing: border-box; flex: none; height: 26px; display: flex; gap: 14px; padding: 0 10px; border-top: 1px solid var(--line); background: var(--side); }
 .status > * { line-height: 25px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.path, .message { min-width: 0; }
+.path { flex: 0 1 auto; color: var(--muted); }
+.path:empty { display: none; }
+.message { flex: 1 1 0; }
 .save-state { flex: none; color: var(--muted); }
 .save-state:empty { display: none; }
 .save-state.failed { color: var(--error); font-weight: 600; }
+.watch-lost { flex: 0 1 auto; min-width: 0; height: 25px; display: flex; align-items: center; gap: 6px; color: var(--error); }
+.watch-lost[hidden] { display: none; }
+.watch-lost span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.settings-bar { flex: none; display: flex; align-items: center; height: 25px; }
+.frame .status button { flex: none; height: 22px; padding: 0 7px; line-height: 20px; }
+.status .watch-lost button { border: 1px solid var(--line); }
+.status .settings-bar button { color: var(--muted); }
+.settings-bar button:disabled { opacity: 0.45; cursor: default; }
+.frame .status .text-size { min-width: 46px; padding: 0 2px; font-variant-numeric: tabular-nums; }
+.settings-bar :is(.theme, .lang) { margin-left: 8px; }
+.settings-bar .lang .current { color: var(--ink); font-weight: 600; }
 
 .side { flex: none; width: 250px; display: flex; flex-direction: column; overflow: hidden; background: var(--side); }
 /* Hidden, not only narrow, so that Tab does not go into it. */
@@ -47,6 +50,8 @@ html, body {
 /* Not display: none, so that a preview made there has its width. */
 [data-view="source"] > .note-scroll { position: absolute; inset: 0; visibility: hidden; }
 [data-view="split"] > .note-scroll { border-left: 1px solid var(--line); }
+/* Also in a narrow window, where Crepe has less: the buttons of a table's column open over it, and a note may begin with one. */
+.milkdown .ProseMirror { padding-top: 60px; }
 [data-view="split"] .milkdown .ProseMirror { padding: 24px 28px; }
 /* Beside the first line of the source. The first element may be the cursor that Crepe draws. */
 [data-view="split"] .milkdown .ProseMirror > :is(:first-child, .prosemirror-virtual-cursor:first-child + *) { margin-top: 0; }
@@ -54,7 +59,7 @@ html, body {
 .source { flex: 1 1 0; min-width: 0; }
 .source .cm-editor { height: 100%; }
 .source .cm-editor.cm-focused { outline: none; }
-.source .cm-scroller { font: 14px/1.7 ui-monospace, Consolas, "Noto Sans Mono CJK JP", monospace; }
+.source .cm-scroller { font: calc(var(--note-font-size) * 14 / 15)/1.7 ui-monospace, Consolas, "Noto Sans Mono CJK JP", monospace; }
 .source .cm-content { padding: 24px 0; }
 .source .cm-line { padding: 0 28px; }
 /* CodeMirror underlines headings, and the first row of a table with them. */
@@ -74,8 +79,26 @@ html, body {
 .find-bar input:focus { border-color: var(--accent); }
 .find-bar .count { min-width: 58px; padding: 0 6px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
 .find-bar button { width: 26px; height: 26px; padding: 0; }
-::highlight(find) { color: var(--ink); background-color: #fde68a; }
-::highlight(find-current) { color: var(--ink); background-color: #fb923c; }
+::highlight(find) { color: var(--on-find); background-color: var(--find); }
+::highlight(find-current) { color: var(--on-find); background-color: var(--find-current); }
+/* Code, in the source view and in the code blocks: the classes of codeTheme.ts. */
+.tok-keyword, .tok-operator, .tok-bool, .tok-atom { color: var(--code-keyword); }
+.tok-string, .tok-string2, .tok-url { color: var(--code-string); }
+.tok-number, .tok-literal { color: var(--code-number); }
+.tok-comment, .tok-meta { color: var(--code-comment); }
+.tok-typeName, .tok-className, .tok-namespace, .tok-labelName { color: var(--code-type); }
+.tok-propertyName, .tok-macroName, .tok-variableName.tok-definition { color: var(--code-name); }
+.tok-invalid, .tok-deleted { color: var(--code-invalid); }
+.tok-inserted { color: var(--code-number); }
+.tok-heading, .tok-strong { font-weight: 700; }
+.tok-emphasis { font-style: italic; }
+.tok-link { color: var(--code-name); }
+/* Crepe's own lines nearly vanish in the dark. */
+.milkdown .milkdown-table-block :is(th, td) { border-color: var(--line); }
+.milkdown .ProseMirror hr:not(.ProseMirror-selectednode) { background-color: var(--line); }
+/* The number and the sign of an item stay beside its first line, however large the letters are. */
+.milkdown .milkdown-list-item-block li .label-wrapper, .milkdown .milkdown-list-item-block li .label-wrapper .label { height: calc(1.5em + 8px); min-width: 24px; width: auto; }
+.milkdown sup[data-type="footnote_reference"] { font-size: 0.75em; }
 /* An outside picture that is loaded when it is pressed (images.ts). */
 .note-views img[src^="data:image/svg+xml"][src*="#"] { cursor: pointer; }
 /* Crepe draws a small picture at least 100px high, cut to fit. */
@@ -83,13 +106,13 @@ html, body {
 /* While an address is typed for a new picture, Crepe shows it by that address, which leads nowhere in this window. */
 .milkdown .image-edit .image-preview { display: none; }
 .note-scroll > .loading { position: absolute; inset: 0 0 auto; height: 0; overflow: hidden; visibility: hidden; }
-.bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 6px 14px; border-bottom: 1px solid #ecd9a0; background: #fdf6e0; user-select: none; }
+.bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 6px 14px; border-bottom: 1px solid var(--bar-line); background: var(--bar); user-select: none; }
 .bar span { flex: 1 1 auto; }
-.bar button { height: 26px; padding: 0 12px; font: inherit; color: inherit; background: var(--panel); border: 1px solid #d9c78f; border-radius: 6px; cursor: pointer; }
+.bar button { height: 26px; padding: 0 12px; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--bar-line); border-radius: 6px; cursor: pointer; }
 .bar button:hover { background: var(--hover); }
 .bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.project, .toggle-side, .views button, .find-bar button, .menu button, .notice button {
+.project, .toggle-side, .views button, .find-bar button, .menu button, .notice button, .watch-lost button, .settings-bar button {
   font: inherit;
   color: inherit;
   background: transparent;
@@ -97,8 +120,8 @@ html, body {
   border-radius: 6px;
   cursor: pointer;
 }
-:is(.project, .toggle-side, .views button:enabled, .find-bar button, .menu button, .notice button):hover { background: var(--hover); }
-:is(.project, .toggle-side, .views button, .find-bar button, .menu button, .notice button, .tree):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:is(.project, .toggle-side, .views button:enabled, .find-bar button, .menu button, .notice button, .watch-lost button, .settings-bar button:enabled):hover { background: var(--hover); }
+:is(.project, .toggle-side, .views button, .find-bar button, .menu button, .notice button, .watch-lost button, .settings-bar button, .tree):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .project { max-width: 100%; height: 26px; padding: 0 8px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project::after { content: ' ▾'; color: var(--muted); }
@@ -143,5 +166,5 @@ html, body {
 .text { box-sizing: border-box; min-height: 100%; margin: 0; padding: 16px 20px; font: 13px/1.6 ui-monospace, Consolas, "Noto Sans Mono CJK JP", monospace; tab-size: 4; outline: none; }
 .notice { height: 100%; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--muted); }
 .notice p { margin: 0; }
-.notice button { height: 32px; padding: 0 16px; color: #ffffff; background: var(--accent); }
-.notice button:hover { background: #115e59; }
+.notice button { height: 32px; padding: 0 16px; color: var(--on-button); background: var(--button); }
+.notice button:hover { background: var(--button-hover); }

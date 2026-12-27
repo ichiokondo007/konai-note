@@ -2,10 +2,11 @@
 import { Crepe } from '@milkdown/crepe';
 import { editorViewCtx } from '@milkdown/kit/core';
 import { redo, undo } from '@milkdown/kit/prose/history';
-import { TextSelection } from '@milkdown/kit/prose/state';
+import { NodeSelection, TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import type { CrepeLabels } from '../core/labels.ts';
-import { emptyParagraphs, sameInFile } from './emptyParagraphs.ts';
+import { codeTheme } from './codeTheme.ts';
+import { emptyParagraphs, isUnwritten, sameInFile } from './emptyParagraphs.ts';
 import { keepDefinitions } from './keepDefinitions.ts';
 import { takeFilesWith, type TakeFiles } from './previewFiles.ts';
 import { undoCursor } from './undoCursor.ts';
@@ -34,6 +35,18 @@ export interface PaneOptions {
   domUrl?: (src: string) => string;
   /** Files were pasted, dropped or chosen: gives the pictures to put in for them. */
   takeFiles?: TakeFiles;
+}
+
+/**
+ * The `/` menu leaves a new rule selected, and the next letter would take its place: the cursor goes on in an empty
+ * paragraph after it.
+ */
+function goOnAfterRule(view: EditorView): void {
+  const { selection, doc, schema, tr } = view.state;
+  if (!(selection instanceof NodeSelection)) return;
+  const next = doc.nodeAt(selection.to);
+  if (!next || !isUnwritten(next)) tr.insert(selection.to, schema.nodes.paragraph!.create());
+  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, selection.to + 1)).scrollIntoView());
 }
 
 const views = new WeakMap<EditorPane, EditorView>();
@@ -67,6 +80,19 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
       [Crepe.Feature.Frontmatter]: false,
     },
     featureConfigs: {
+      [Crepe.Feature.CodeMirror]: { theme: codeTheme },
+      [Crepe.Feature.BlockEdit]: {
+        buildMenu: (menu) => {
+          const rule = menu.getGroup('text').group.items.find(({ key }) => key === 'divider');
+          const insert = rule?.onRun;
+          if (insert) rule.onRun = (ctx) => {
+            insert(ctx);
+            goOnAfterRule(ctx.get(editorViewCtx));
+          };
+        },
+      },
+      // A press puts the cursor in the cell. By itself Crepe selects the cell first, and what is typed takes its place.
+      [Crepe.Feature.Table]: { selectCellOnClick: false },
       [Crepe.Feature.ImageBlock]: {
         proxyDomURL: options.domUrl,
         // The button of an empty picture. '' leaves it empty.

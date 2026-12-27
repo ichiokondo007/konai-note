@@ -10,6 +10,8 @@ export interface FindBar {
   open(): void;
   /** Takes it away, with the colours. The focus stays where it is, but not in the bar. */
   close(): void;
+  /** The language is another one. */
+  relabel(): void;
 }
 
 interface Match {
@@ -101,23 +103,31 @@ function matchesInCode(code: EditorView, query: string): Match[] {
 export function createFindBar(note: HTMLElement, body: HTMLElement, scroller: HTMLElement, pane: () => EditorPane | null, say: (key: Key) => string): FindBar {
   const input = document.createElement('input');
   input.type = 'text';
-  input.placeholder = say('find');
-  input.setAttribute('aria-label', say('find'));
   const count = document.createElement('span');
   count.className = 'count';
   count.setAttribute('role', 'status');
+  const buttons: [HTMLButtonElement, Key][] = [];
   const button = (key: Key, sign: string, run: () => void): HTMLButtonElement => {
     const b = document.createElement('button');
     b.textContent = sign;
-    b.title = say(key);
-    b.setAttribute('aria-label', say(key));
     b.addEventListener('click', run);
+    buttons.push([b, key]);
     return b;
   };
   const bar = document.createElement('div');
   bar.className = 'find-bar';
   bar.setAttribute('role', 'search');
   bar.append(input, count, button('findPrevious', '↑', () => step(-1)), button('findNext', '↓', () => step(1)), button('findClose', '×', leave));
+
+  function relabel(): void {
+    input.placeholder = say('find');
+    input.setAttribute('aria-label', say('find'));
+    for (const [b, key] of buttons) {
+      b.title = say(key);
+      b.setAttribute('aria-label', say(key));
+    }
+  }
+  relabel();
 
   let matches: Match[] = [];
   let current = 0;
@@ -228,5 +238,6 @@ export function createFindBar(note: HTMLElement, body: HTMLElement, scroller: HT
       input.select();
     },
     close,
+    relabel,
   };
 }

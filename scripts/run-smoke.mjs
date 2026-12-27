@@ -1,4 +1,4 @@
-// Runs the smoke steps against one throwaway profile. KONAI_NOTE_STEPS picks some of them (all by default);
+// Runs the smoke steps, each against a throwaway profile of its own. KONAI_NOTE_STEPS picks some of them (all by default);
 // KONAI_NOTE_SHOTS=<folder> saves pictures of the window there. KONAI_NOTE_TIMEOUT_MS is how long one start may take.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -88,8 +88,11 @@ const x = 1;
 /** A PNG of one pixel. */
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
-// Each step prepares its files and says how often the app is started, with what arguments each time. What is
-// checked in each run is in scripts/smoke/main.cjs.
+/** The settings the app has kept in a step. */
+const settingsOf = (step) => join(profile, step, 'settings.json');
+
+// Each step prepares its files and says how often the app is started, with what arguments each time: a function gives
+// them right before that start. What is checked in each run is in scripts/smoke/main.cjs.
 const STEPS = {
   roundtrip: () => [[]],
   open: () => {
@@ -114,7 +117,11 @@ const STEPS = {
       '.git/HEAD': 'ref: refs/heads/main\n',
     });
     project('.', { 'outside.png': PIXEL });
-    return [[dir], [join(dir, 'docs', 'api.md')], []];
+    // The last start is as the very first one: no folder has been opened yet.
+    return [[dir], [join(dir, 'docs', 'api.md')], () => {
+      rmSync(settingsOf('open'));
+      return [];
+    }];
   },
   files: () => [[project('files', { 'docs/api.md': '# API\n', 'deep/inner/old.md': '', 'slow/a.md': '', 'top.md': NOTE })]],
   save: () => {
@@ -155,7 +162,52 @@ const STEPS = {
       'huge.md': `# とても大きいノート\n\n${lines(24000, (i) => `${i} 番目の段落です。少し長く書く。`).join('\n\n')}\n`,
     })]];
   },
+  settings: () => {
+    // Nothing in Japanese: in English, no Japanese is left on the page.
+    const dir = project('settings', {
+      'README.md': '# Plan\n\nSome **words** and a [link](docs/api.md).\n\n- one\n- two\n\n| a | b |\n| - | - |\n| x | y |\n\n![out](https://example.com/e.png)\n\n![gone](none.png)\n\n```ts\nconst x = 1;\n```\n',
+      'docs/api.md': 'API\n===\n\n\nWritten\\-so\n* * *\n',
+      'bin.dat': Buffer.from([1, 0, 2]),
+      'code.ts': 'const x = 1;\n',
+      'large.md': `# Large\n\n${Array.from({ length: 12000 }, (_, i) => `Paragraph ${i}, with some words.`).join('\n\n')}\n`,
+    });
+    const last = project('last', { 'here.md': '# Here\n' });
+    const writing = project('writing', {
+      'empty.md': '', 'undo.md': '# U\n\nend\n', 'table.md': 'Before\n\n| a | b |\n| --- | --- |\n| x | y |\n\nafter\\-wards\n',
+      'align.md': '| a | b |\n| - | - |\n| x | y |\n', 'line.md': 'a\n\n<br />\n\nb\\-c\n', 'looks.md': NOTE + PICTURES_TO_LOOK_AT,
+    });
+    return [[dir], [dir], () => {
+      writeFileSync(settingsOf('settings'), '{broken');
+      return [];
+    }, [], () => {
+      rmSync(last, { recursive: true });
+      return [];
+    }, [writing]];
+  },
 };
+
+/** What NOTE has not, to look at in both themes. */
+const PICTURES_TO_LOOK_AT = `
+> 引用の中の \`code\` と [^1]。
+
+- [ ] まだ
+- [x] 済み
+
+![外の画像](https://example.com/e.png)
+
+![無い](none.png)
+
+---
+
+\`\`\`python
+# 数える
+def count(items: list[str]) -> int:
+    'Gives how many.'
+    return len(items) + 0x10 if items else None
+\`\`\`
+
+[^1]: 脚注の文。
+`;
 
 /** A drawing, to look at in the pictures. */
 const DRAWING = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="160" font-family="sans-serif" font-size="16" text-anchor="middle">
@@ -184,7 +236,7 @@ function run(step, index, args) {
   child = spawn(electron, ['--ozone-platform=headless', 'scripts/smoke/main.cjs', ...args], {
     env: {
       ...process.env,
-      KONAI_NOTE_STEP: step, KONAI_NOTE_RUN: String(index), KONAI_NOTE_PROFILE: profile, KONAI_NOTE_TEMP: temp,
+      KONAI_NOTE_STEP: step, KONAI_NOTE_RUN: String(index), KONAI_NOTE_PROFILE: join(profile, step), KONAI_NOTE_TEMP: temp,
       // A delete is not asked about, and the person's own trash stays clean: on Linux the real one is told to be
       // here; Windows has no such setting, so there another takes its place, except on CI, which uses the real one.
       KONAI_NOTE_CONFIRM: 'yes', XDG_DATA_HOME: join(temp, 'data'),
@@ -240,7 +292,9 @@ try {
       continue;
     }
     console.log(`--- ${step} ---`);
-    for (const [index, args] of STEPS[step]().entries()) if (!stopped) await run(step, index, args);
+    for (const [index, args] of STEPS[step]().entries()) {
+      if (!stopped) await run(step, index, typeof args === 'function' ? args() : args);
+    }
   }
 } finally {
   // The app may still be letting go of its files.

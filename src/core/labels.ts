@@ -1,5 +1,5 @@
 // The texts inside the editor part (Crepe): its menus, tooltips and placeholders. The keys are Crepe's own
-// (its `locale` option), only those of the features this app turns on.
+// (its `locale` option), only those of the features this app turns on. The app asks crepeLabels in i18n.ts.
 
 const japanese = {
   'common.confirm': '決定',
@@ -65,5 +65,66 @@ const japanese = {
 
 export type CrepeLabels = Record<keyof typeof japanese, string>;
 
-/** Stands in until the app has its table of texts (src/core/i18n.ts). */
-export const crepeLabelsJa: CrepeLabels = japanese;
+const english: CrepeLabels = {
+  'common.confirm': 'Confirm',
+  'placeholder.text': 'Type, or press / for the menu',
+  'format.bold': 'Bold',
+  'format.italic': 'Italic',
+  'format.strikethrough': 'Strikethrough',
+  'format.inlineCode': 'Code',
+  'format.link': 'Link',
+  'format.footnote': 'Footnote',
+  'block.heading1': 'Heading 1',
+  'block.heading2': 'Heading 2',
+  'block.heading3': 'Heading 3',
+  'block.heading4': 'Heading 4',
+  'block.heading5': 'Heading 5',
+  'block.heading6': 'Heading 6',
+  'block.quote': 'Quote',
+  'block.divider': 'Divider',
+  'block.image': 'Picture',
+  'block.table': 'Table',
+  'slashMenu.textGroup': 'Text',
+  'slashMenu.listGroup': 'Lists',
+  'slashMenu.advancedGroup': 'More',
+  'slashMenu.componentGroup': 'Components',
+  'slashMenu.text': 'Text',
+  'slashMenu.bulletList': 'Bullet list',
+  'slashMenu.orderedList': 'Numbered list',
+  'slashMenu.taskList': 'Task list',
+  'slashMenu.codeBlock': 'Code',
+  'blockHandle.add': 'Add a block',
+  'link.placeholder': 'Paste a link',
+  'link.copy': 'Copy the link',
+  'link.edit': 'Edit the link',
+  'link.remove': 'Remove the link',
+  'footnote.goToDefinition': 'Go to the footnote',
+  'footnote.goToReference': 'Back to the text',
+  'footnote.addDefinition': 'Add the text of the footnote',
+  'footnote.removeReference': 'Remove the footnote',
+  'footnote.removeDefinition': 'Remove the unused footnote',
+  'footnote.missing': 'This footnote has no text',
+  'footnote.content': 'Text of the footnote',
+  'footnote.menu': 'Footnotes',
+  'image.upload': 'Choose',
+  'image.uploadFile': 'Choose a file',
+  'image.pasteLink': 'or paste a link',
+  'image.caption': 'Caption of the picture',
+  'code.searchLanguage': 'Search languages',
+  'code.noResult': 'Nothing found',
+  'code.noLanguage': 'Text',
+  'code.copy': 'Copy',
+  'code.edit': 'Edit',
+  'code.hide': 'Hide',
+  'code.preview': 'Preview',
+  'code.previewLoading': 'Loading…',
+  'table.addRow': 'Add a row',
+  'table.addColumn': 'Add a column',
+  'table.deleteRow': 'Delete the row',
+  'table.deleteColumn': 'Delete the column',
+  'table.alignLeft': 'Align left',
+  'table.alignCenter': 'Align centre',
+  'table.alignRight': 'Align right',
+};
+
+export const labels: Record<'ja' | 'en', CrepeLabels> = { ja: japanese, en: english };

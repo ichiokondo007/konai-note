@@ -1,7 +1,7 @@
 // The file list on the left. A folder is read when it is opened, so a big one costs nothing until then.
 import type { Entry } from '../core/api.ts';
 import { basename, dirname, isWithin, join, noteName, validName } from '../core/paths.ts';
-import { t, type Key, type Lang } from '../core/i18n.ts';
+import type { Key } from '../core/i18n.ts';
 import { showContextMenu, type MenuItem } from './contextMenu.ts';
 import { openNameInput, type NameInput } from './nameInput.ts';
 import { osActions, type OsRequests } from './osActions.ts';
@@ -15,6 +15,8 @@ export interface Tree {
   follow(paths: string[]): Promise<void>;
   /** Marks the row of the opened file, opening the folders it is in. The keyboard goes there too, or stays. */
   select(path: string, keyboard: 'follows' | 'stays'): void;
+  /** The language is another one. */
+  relabel(): void;
   /** For the smoke test: see treeAction in debug.ts. */
   act(action: TreeAction, path: string, name?: string): Promise<string | null>;
 }
@@ -32,9 +34,10 @@ export interface TreeRequests extends OsRequests {
 
 interface Row { entry: Entry; element: HTMLElement }
 
-export function createTree(host: HTMLElement, lang: Lang, on: TreeRequests): Tree {
+export function createTree(host: HTMLElement, say: (key: Key) => string, on: TreeRequests): Tree {
   host.setAttribute('role', 'tree');
-  host.setAttribute('aria-label', t(lang, 'fileList'));
+  const nameList = (): void => host.setAttribute('aria-label', say('fileList'));
+  nameList();
   host.tabIndex = 0;
 
   /** The folders to show open. One inside a closed folder stays here, and is open again when that one is. */
@@ -124,7 +127,7 @@ export function createTree(host: HTMLElement, lang: Lang, on: TreeRequests): Tre
         const note = document.createElement('div');
         note.className = 'row unreadable';
         note.style.setProperty('--depth', String(depth));
-        note.textContent = t(lang, 'folderUnreadable');
+        note.textContent = say('folderUnreadable');
         elements.push(note);
       }
       for (const entry of entries ?? []) {
@@ -194,18 +197,18 @@ export function createTree(host: HTMLElement, lang: Lang, on: TreeRequests): Tre
     const value = own?.name ?? '';
     const dot = value.lastIndexOf('.');
     input = openNameInput(place, {
-      label: t(lang, action),
+      label: say(action),
       value,
       selected: own && !own.dir && dot > 0 ? dot : value.length,
       problem: (typed) => {
-        if (!validName(typed)) return t(lang, 'badName');
+        if (!validName(typed)) return say('badName');
         const name = nameOf(typed).toLowerCase();
         const taken = read.get(dir)?.some((e) => e.path !== own?.path && e.name.toLowerCase() === name);
-        return taken ? t(lang, 'nameTaken') : null;
+        return taken ? say('nameTaken') : null;
       },
       submit: async (typed) => {
         const failure = await submit(join(dir, nameOf(typed)));
-        return failure && t(lang, failure);
+        return failure && say(failure);
       },
       closed: (focused) => {
         input = null;
@@ -271,7 +274,7 @@ export function createTree(host: HTMLElement, lang: Lang, on: TreeRequests): Tre
       const next = rows[Math.min(at, rows.length - 1)];
       if (cursor === path && next) moveTo(next.entry.path);
     }
-    return failure && t(lang, failure);
+    return failure && say(failure);
   }
 
   /** Nothing is at path any more. Gives the folders there that were open. */
@@ -287,14 +290,14 @@ export function createTree(host: HTMLElement, lang: Lang, on: TreeRequests): Tre
   function showMenu(at: { x: number; y: number }, entry: Entry | null): void {
     const dir = !entry ? '' : entry.dir ? entry.path : dirname(entry.path);
     const items: MenuItem[] = [
-      { label: t(lang, 'newNote'), run: () => void askNew('newNote', dir) },
-      { label: t(lang, 'newFolder'), run: () => void askNew('newFolder', dir) },
+      { label: say('newNote'), run: () => void askNew('newNote', dir) },
+      { label: say('newFolder'), run: () => void askNew('newFolder', dir) },
     ];
     if (entry) {
       items.push(
-        { label: t(lang, 'rename'), key: 'F2', run: () => void askRename(entry.path) },
-        { label: t(lang, 'delete'), key: 'Delete', run: () => void remove(entry.path) },
-        ...osActions(entry, (key) => t(lang, key), on),
+        { label: say('rename'), key: 'F2', run: () => void askRename(entry.path) },
+        { label: say('delete'), key: 'Delete', run: () => void remove(entry.path) },
+        ...osActions(entry, say, on),
       );
       moveTo(entry.path);
       host.classList.add('menu-open');
@@ -395,6 +398,10 @@ export function createTree(host: HTMLElement, lang: Lang, on: TreeRequests): Tre
       if (keyboard === 'follows') cursor = path;
       mark();
       void reveal(path);
+    },
+    relabel: () => {
+      nameList();
+      render();
     },
     act: async (action, path, name = '') => {
       if (action === 'delete') return remove(path);

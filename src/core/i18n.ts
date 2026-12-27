@@ -1,4 +1,5 @@
-// Every text the app shows, in Japanese and English.
+// Every text the app shows, in Japanese and English. Those inside the editor part (Crepe) are in labels.ts.
+import { labels, type CrepeLabels } from './labels.ts';
 
 const ja = {
   openFolder: 'フォルダを開く',
@@ -19,7 +20,7 @@ const ja = {
   nameTaken: '同じ名前のファイルかフォルダがあります',
   createFailed: '作れませんでした',
   renameFailed: '名前を変えられませんでした',
-  trashQuestion: '{name}をごみ箱に移しますか？',
+  trashConfirm: '{name} をごみ箱に移しますか？',
   trashOk: 'ごみ箱に移す',
   trashFailed: 'ごみ箱に移せませんでした',
   konai: 'konai-draw の図です（フェーズ 2 で開けるようになります）',
@@ -96,6 +97,22 @@ const ja = {
   menuHelp: 'ヘルプ',
   about: 'konai-note について',
   aboutDetail: 'バージョン {version}（{commit}）',
+  ok: 'OK',
+  cancel: 'キャンセル',
+  settings: '設定',
+  settingsFailed: '設定を保存できませんでした',
+  japanese: '日本語',
+  english: 'EN',
+  otherLanguage: '英語に切り替える',
+  themeSystem: 'OS に合わせる',
+  themeLight: '明るい',
+  themeDark: '暗い',
+  nextTheme: '色を切り替える（OS に合わせる → 明るい → 暗い）',
+  textSmaller: '文字を小さく',
+  textLarger: '文字を大きく',
+  textNormal: '文字を元の大きさに',
+  watchLost: '外での変更を追えなくなりました',
+  watchAgain: 'もう一度',
 } as const;
 
 export type Key = keyof typeof ja;
@@ -120,7 +137,7 @@ const en: Record<Key, string> = {
   nameTaken: 'There is already a file or folder with this name',
   createFailed: 'It could not be made',
   renameFailed: 'It could not be renamed',
-  trashQuestion: 'Move {name} to the trash?',
+  trashConfirm: 'Move {name} to the trash?',
   trashOk: 'Move to Trash',
   trashFailed: 'It could not be moved to the trash',
   konai: 'A konai-draw diagram (it can be opened from phase 2 on)',
@@ -197,13 +214,35 @@ const en: Record<Key, string> = {
   menuHelp: 'Help',
   about: 'About konai-note',
   aboutDetail: 'Version {version} ({commit})',
+  ok: 'OK',
+  cancel: 'Cancel',
+  settings: 'Settings',
+  settingsFailed: 'The settings could not be saved',
+  japanese: '日本語',
+  english: 'EN',
+  otherLanguage: 'Switch to Japanese',
+  themeSystem: 'Match System',
+  themeLight: 'Light',
+  themeDark: 'Dark',
+  nextTheme: 'Change the colours (Match System → Light → Dark)',
+  textSmaller: 'Smaller Text',
+  textLarger: 'Larger Text',
+  textNormal: 'Normal Text Size',
+  watchLost: 'Changes made outside are no longer followed',
+  watchAgain: 'Try Again',
 };
 
-const tables: Record<Lang, Record<Key, string>> = { ja, en };
+/** For the tests; the app asks t. */
+export const tables: Record<Lang, Record<Key, string>> = { ja, en };
 
 /** The text for key, with each `{name}` of vars filled in. */
 export function t(lang: Lang, key: Key, vars: Record<string, string> = {}): string {
   return tables[lang][key].replace(/\{(\w+)\}/g, (whole, name: string) => vars[name] ?? whole);
+}
+
+/** The texts to give to the editor part. */
+export function crepeLabels(lang: Lang): CrepeLabels {
+  return labels[lang];
 }
 
 /** The language for a locale of the OS or the browser (`ja-JP`, `en-US`…). */

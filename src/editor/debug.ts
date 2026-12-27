@@ -4,7 +4,7 @@ import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import type { View } from '../core/api.ts';
 import type { Bar } from '../core/saving.ts';
-import { crepeLabelsJa } from '../core/labels.ts';
+import { crepeLabels } from '../core/i18n.ts';
 import type { BarAction } from './note.ts';
 import { createPane, viewOf, type EditorPane } from './preview.ts';
 import type { SourcePane } from './source.ts';
@@ -56,7 +56,7 @@ async function withPane<T>(body: string, use: (pane: EditorPane) => T): Promise<
   host.style.cssText = 'position: fixed; left: -10000px; top: 0; width: 800px; height: 600px; overflow: auto';
   document.body.append(host);
   try {
-    const pane = await createPane(host, body, { labels: crepeLabelsJa });
+    const pane = await createPane(host, body, { labels: crepeLabels('ja') });
     try {
       return use(pane);
     } finally {

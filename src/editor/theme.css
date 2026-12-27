@@ -1,0 +1,127 @@
+/* The colours of the app, light and dark. <html data-theme> says which (theme.ts). */
+
+:root {
+  /* Set from the settings (theme.ts). */
+  --note-font-size: 15px;
+  --crepe-base-font-size: var(--note-font-size);
+  --crepe-font-title: 'Noto Serif', Cambria, 'Times New Roman', Times, serif;
+  --crepe-font-default: 'Noto Sans', Arial, Helvetica, sans-serif;
+  --crepe-font-code: 'Space Mono', Fira Code, Menlo, Monaco, 'Courier New', Courier, monospace;
+}
+
+/* Until the page's script has run. main.ts has the same two for the window before there is a page. */
+html:not([data-theme]) { background: #ffffff; }
+@media (prefers-color-scheme: dark) { html:not([data-theme]) { background: #1a1a1a; } }
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --accent: #0f766e;
+  --accent-soft: #d5f0ec;
+  --ink: #23272b;
+  --muted: #6b7280;
+  --panel: #ffffff;
+  --side: #f7f8f9;
+  --error: #b42318;
+  --hover: #eef1f3;
+  --line: #e2e5e8;
+  --shadow: 0 0 1px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.08), 0 8px 18px rgba(0, 0, 0, 0.06);
+  --button: #0f766e;
+  --button-hover: #115e59;
+  --on-button: #ffffff;
+  --bar: #fdf6e0;
+  --bar-line: #ecd9a0;
+  --selection: #cfe3f7;
+  --find: #fde68a;
+  --find-current: #fb923c;
+  --on-find: #23272b;
+
+  --code-line: #0000000a;
+  --code-match: #d6eadf;
+  --code-keyword: #7c3aed;
+  --code-string: #a3420b;
+  --code-number: #0f6a62;
+  --code-comment: #687076;
+  --code-type: #0a6c8f;
+  --code-name: #1d4ed8;
+  --code-invalid: #b42318;
+
+  /* As in @milkdown/crepe/theme/frame.css (7.27.0). */
+  --crepe-color-background: #ffffff;
+  --crepe-color-on-background: #000000;
+  --crepe-color-surface: #f7f7f7;
+  --crepe-color-surface-low: #ededed;
+  --crepe-color-on-surface: #1c1c1c;
+  --crepe-color-on-surface-variant: #4d4d4d;
+  --crepe-color-outline: #a8a8a8;
+  --crepe-color-primary: #333333;
+  --crepe-color-secondary: #cfcfcf;
+  --crepe-color-on-secondary: #000000;
+  --crepe-color-inverse: #f0f0f0;
+  --crepe-color-on-inverse: #1a1a1a;
+  --crepe-color-inline-code: #ba1a1a;
+  --crepe-color-error: #ba1a1a;
+  --crepe-color-hover: #e0e0e0;
+  --crepe-color-selected: #d5d5d5;
+  --crepe-color-inline-area: #cacaca;
+  --crepe-color-scheme: light;
+  --crepe-shadow-1: 0px 1px 3px 1px rgba(0, 0, 0, 0.15), 0px 1px 2px 0px rgba(0, 0, 0, 0.3);
+  --crepe-shadow-2: 0px 2px 6px 2px rgba(0, 0, 0, 0.15), 0px 1px 2px 0px rgba(0, 0, 0, 0.3);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --accent: #4fc0b3;
+  --accent-soft: #1d3f3b;
+  --ink: #dfe2e5;
+  --muted: #9aa1a9;
+  --panel: #1a1a1a;
+  --side: #202224;
+  --error: #ff8a7a;
+  --hover: #2c2f32;
+  --line: #36393d;
+  --shadow: 0 0 0 1px #3d4145, 0 4px 14px rgba(0, 0, 0, 0.6);
+  --button: #0f766e;
+  --button-hover: #148a80;
+  --on-button: #ffffff;
+  --bar: #3a3118;
+  --bar-line: #6b5a26;
+  --selection: #2f4a68;
+  --find: #7a5f12;
+  --find-current: #c2590c;
+  --on-find: #ffffff;
+
+  --code-line: #ffffff0d;
+  --code-match: #2f4438;
+  --code-keyword: #c4a5ff;
+  --code-string: #f0a77b;
+  --code-number: #6fd0c3;
+  --code-comment: #8f979e;
+  --code-type: #7cc7e8;
+  --code-name: #93b7ff;
+  --code-invalid: #ff8a7a;
+
+  /* As in @milkdown/crepe/theme/frame-dark.css (7.27.0). */
+  --crepe-color-background: #1a1a1a;
+  --crepe-color-on-background: #e6e6e6;
+  --crepe-color-surface: #121212;
+  --crepe-color-surface-low: #1c1c1c;
+  --crepe-color-on-surface: #d1d1d1;
+  --crepe-color-on-surface-variant: #a9a9a9;
+  --crepe-color-outline: #757575;
+  --crepe-color-primary: #b5b5b5;
+  --crepe-color-secondary: #4d4d4d;
+  --crepe-color-on-secondary: #d6d6d6;
+  --crepe-color-inverse: #e5e5e5;
+  --crepe-color-on-inverse: #2a2a2a;
+  --crepe-color-inline-code: #ff6666;
+  --crepe-color-error: #ff6666;
+  /* These two are lighter than Crepe's (#232323, #2f2f2f): what is selected could hardly be told from the rest. */
+  --crepe-color-hover: #2b2e31;
+  --crepe-color-selected: #454a50;
+  --crepe-color-inline-area: #2b2b2b;
+  --crepe-color-scheme: dark;
+  --crepe-shadow-1: 0px 1px 2px 0px rgba(255, 255, 255, 0.3), 0px 1px 3px 1px rgba(255, 255, 255, 0.15);
+  --crepe-shadow-2: 0px 1px 2px 0px rgba(255, 255, 255, 0.3), 0px 2px 6px 2px rgba(255, 255, 255, 0.15);
+}
