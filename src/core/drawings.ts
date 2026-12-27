@@ -6,13 +6,13 @@ export const DRAWINGS = 'asset/konai';
 
 /** The drawing a picture is made from; null when it is not a .png right in asset/. */
 export function drawingOf(picture: string): string | null {
-  const name = /^asset\/([^/]+)\.png$/.exec(picture)?.[1];
+  const name = /^asset\/([^/\\]+)\.png$/.exec(picture)?.[1];
   return name === undefined ? null : `${DRAWINGS}/${name}.konai`;
 }
 
 /** The picture of a drawing; null when it is not a .konai right in asset/konai/. */
 export function pictureOf(drawing: string): string | null {
-  const name = /^asset\/konai\/([^/]+)\.konai$/.exec(drawing)?.[1];
+  const name = /^asset\/konai\/([^/\\]+)\.konai$/.exec(drawing)?.[1];
   return name === undefined ? null : `asset/${name}.png`;
 }
 
@@ -57,7 +57,12 @@ export function drawingContent(text: string): DrawingContent {
     const { zoom: _zoom, scrollX: _x, scrollY: _y, ...seen } = appState;
     data['appState'] = seen;
   }
-  return { kind: 'drawn', content: JSON.stringify(data) };
+  try {
+    return { kind: 'drawn', content: JSON.stringify(data) };
+  } catch {
+    // Nested so deep that it can be read but not written.
+    return { kind: 'notDrawing' };
+  }
 }
 
 /**

@@ -52,3 +52,13 @@ test('the same place only once', () => {
     ['/usr/local/bin/konai-draw', '/home/u/.local/bin/konai-draw']);
   assert.deepEqual(drawPlaces({ ...windows, chosen: 'C:\\T\\Konai-Draw.exe', env: { PATH: 'c:\\t;C:/t/' } }), ['C:\\T\\Konai-Draw.exe']);
 });
+
+test('Windows: no other way of writing a path leads into the folder that is open', () => {
+  const places = (path: string): string[] => drawPlaces({ ...windows, root: 'C:\\proj', chosen: `${path}\\konai-draw.exe`, env: { PATH: path } });
+  for (const path of ['\\\\?\\C:\\proj\\bin', '\\\\.\\C:\\proj\\bin', '//?/C:/proj/bin', '//./C:/proj/bin', 'C:\\proj.\\bin', 'C:\\proj \\bin', 'C:\\Proj. .\\bin']) {
+    assert.deepEqual(places(path), [], path);
+  }
+  // The path that is given stays as it is written.
+  assert.deepEqual(places('C:\\other.\\bin'), ['C:\\other.\\bin\\konai-draw.exe']);
+  assert.deepEqual(drawPlaces({ ...windows, root: 'C:\\proj.', env: { PATH: 'C:\\proj\\bin' } }), []);
+});

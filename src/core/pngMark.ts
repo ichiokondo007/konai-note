@@ -4,6 +4,8 @@
 
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const KEYWORD = 'konai-note\0';
+/** More than a mark takes. A longer one is not read: a huge one cannot be made into text at once. */
+const LONGEST = 256;
 
 interface Chunk { type: string; data: Uint8Array; start: number; end: number }
 
@@ -74,6 +76,7 @@ export function withMark(png: Uint8Array, mark: string): Uint8Array {
 /** The hash in the mark; null when there is none, or this is not a whole PNG. */
 export function markOf(png: Uint8Array): string | null {
   for (const chunk of chunks(png)?.filter(isMark) ?? []) {
+    if (chunk.data.length > LONGEST) return null;
     const value = latin1(chunk.data.subarray(KEYWORD.length));
     if (value.startsWith('1:')) return value.slice(2);
   }

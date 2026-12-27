@@ -16,7 +16,9 @@ export function drawPlaces(o: {
   const windows = o.platform === 'win32';
   const sep = windows ? '\\' : '/';
   const name = windows ? 'konai-draw.exe' : 'konai-draw';
-  const absolute = (path: string): boolean => (windows ? /^([a-z]:[\\/]|[\\/]{2})/i : /^\//).test(path);
+  // `\\?\` and `\\.\` write any file another way, which would pass the comparison with root.
+  const absolute = (path: string): boolean =>
+    windows ? /^([a-z]:[\\/]|[\\/]{2})/i.test(path) && !/^[\\/]{2,}[?.]([\\/]|$)/.test(path) : path.startsWith('/');
   // One separator between names, no `.`, none at the end.
   const clean = (path: string): string => {
     const written = windows ? path.replaceAll('/', '\\') : path;
@@ -25,11 +27,11 @@ export function drawPlaces(o: {
   };
   // Capitals do not count on Windows.
   const same = (path: string): string => (windows ? path.toLowerCase() : path);
-  // Where a path leads, `..` taken as written.
+  // Where a path leads, `..` taken as written. Windows drops the dots and spaces at the end of a name.
   const led = (path: string): string => {
     const parts: string[] = [];
     for (const part of same(clean(path)).split(sep)) {
-      if (part !== '..') parts.push(part);
+      if (part !== '..') parts.push(windows ? part.replace(/[. ]+$/, '') : part);
       else if (parts.length > 1) parts.pop();
     }
     return parts.join(sep);

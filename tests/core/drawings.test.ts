@@ -41,3 +41,13 @@ test('when a picture is made', () => {
   assert.equal(mustMake('d1', { mark: null }, false), false); // a PNG a person put there is left alone
   assert.equal(mustMake('d1', { mark: null }, true), true); // that drawing was just changed
 });
+
+test('a drawing nested too deep to be written again is none', () => {
+  const deep = `{"type":"konai-draw","elements":[${'['.repeat(20_000)}${']'.repeat(20_000)}]}`;
+  assert.deepEqual(drawingContent(deep), { kind: 'notDrawing' });
+});
+
+test('a backslash, which leads elsewhere on Windows, pairs nothing', () => {
+  assert.equal(drawingOf('asset/..\\..\\x.png'), null);
+  assert.equal(pictureOf('asset/konai/..\\..\\x.konai'), null);
+});

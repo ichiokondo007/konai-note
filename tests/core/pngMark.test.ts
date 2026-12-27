@@ -74,3 +74,12 @@ test('what is no whole PNG has no mark and takes none', () => {
     assert.throws(() => withMark(bytes, HASH));
   }
 });
+
+test('a huge mark is none', () => {
+  const huge = withChunk('tEXt', `konai-note\x001:${'a'.repeat(200_000)}`);
+  assert.equal(markOf(huge), null);
+  assert.equal(markOf(withMark(huge, HASH)), HASH);
+  // 256 bytes of data are the most: the keyword and `1:` take 13 of them.
+  assert.equal(markOf(withMark(PNG, 'a'.repeat(243))), 'a'.repeat(243));
+  assert.equal(markOf(withMark(PNG, 'a'.repeat(244))), null);
+});
