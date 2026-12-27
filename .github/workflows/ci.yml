@@ -1,7 +1,7 @@
 # Checks konai-note on Linux and Windows: the types, the unit tests (core, and the file operations in a temporary
 # folder), the build, and the smoke test (the round trip of Markdown, and the window) in the real app, headless. Then
-# it makes the packages (the AppImage; the installer and the portable app for Windows), starts what is in them, and
-# keeps them with the run as artifacts. Nothing is signed or released.
+# it makes the packages (the AppImage; the installer and the portable app for Windows), starts what is in them,
+# installs and uninstalls on Windows, and keeps them with the run as artifacts. Nothing is signed or released.
 name: ci
 on:
   push:
@@ -59,8 +59,13 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
         run: npm run check-package -- dist/*.AppImage
+      # It installs and uninstalls for real, and changes the PATH of the runner's user on the way.
+      - name: the installer and the PATH
+        id: installer
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.package.outcome == 'success' }}
+        run: npm run check-installer
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.packaged.outcome == 'success' && steps.appimage.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.packaged.outcome == 'success' && steps.appimage.outcome != 'failure' && steps.installer.outcome != 'failure' }}
         with:
           name: konai-note-${{ runner.os }}
           path: |

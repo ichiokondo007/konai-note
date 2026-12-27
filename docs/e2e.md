@@ -173,6 +173,7 @@
 
 `npm run check-package` は、パッケージの中のアプリを `.` と `docs/x.md` で起動して、打った場所のフォルダとファイルが開くことを
 確かめている（画面は出さない。配るアプリにテスト用のものは入っていないので、開発者ツールの口から見る：`scripts/outside.mjs`）。
+Windows の CI では `npm run check-installer` が、画面を出さないインストール、上書き、アンインストールと、そのたびの PATH を確かめている。
 次は人が確かめる。まだ誰も確かめていない。
 
 用意：GitHub の Actions で `ci` の実行を開き、Artifacts の `konai-note-Linux` か `konai-note-Windows` をダウンロードして展開する。
@@ -183,7 +184,11 @@
 | Linux：AppImage を `~/Applications/` に置き、`~/.local/bin/konai-note` に symlink して、`konai-note .` と打つ | そのフォルダが開く |
 | 同じ端末で `konai-note docs/x.md` と打つ | `docs/x.md` が開く。左は、Git のリポジトリならその最上位、違えば `docs` |
 | Windows：`konai-note Setup <版>.exe` を実行する | SmartScreen の警告のあと、入れる場所を選べる。終わると、スタートメニューにある |
-| Windows：入れたフォルダを PATH に足し、新しい端末（cmd と PowerShell）で `konai-note .` と `konai-note docs\x.md` | Linux と同じ |
+| Windows：「端末から使う」のページを見る（日本語の Windows と、英語の Windows） | 入れる場所のあとに出る。Windows の言葉で書いてある。文字が切れていない。チェックは付いている。Tab、スペース、Alt+P で動かせる。［戻る］で戻って来ても、選んだまま |
+| Windows：チェックを付けたまま入れ、新しい端末（cmd、PowerShell、Windows Terminal）で `konai-note .` と `konai-note docs\x.md` | Linux と同じ。端末はすぐに次を打てる |
+| Windows：もう一度インストーラーを実行し、チェックを外して入れる。さらにもう一度実行する | 「環境変数」の画面で、フォルダが PATH から消えている。次のページでは、チェックが外れている |
+| Windows：管理者ではないアカウントで「すべてのユーザー」を選び、管理者のパスワードを入れて、チェックを付けて入れる。そのあとアンインストールする | 入れた人の PATH にだけ足され、管理者の PATH と「システム環境変数」は変わらない。アンインストールで消える |
+| Windows：`C:\a;b` のようなフォルダに、チェックを付けて入れる | 「入りましたが、PATH に足していません」と、理由が出る。アプリは使える |
 | Windows：入れた版で、打つ、表で Tab、スクリーンショットの貼り付け、メモ帳での変更、ごみ箱（上の表） | 上の表のとおり |
 | Windows：もう一度インストーラーを実行する。アンインストールする | 上書きできる。消したあとも、開いていたフォルダのファイルは残っている |
 | Windows：portable の exe に、端末から `.` を渡す | 「打たれた場所が分かりません…フルパスで渡してください」と、［フォルダを開く］が出る |
