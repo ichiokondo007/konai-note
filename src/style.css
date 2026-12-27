@@ -18,7 +18,8 @@ html, body {
 .path { flex: 1 1 0; min-width: 0; max-width: max-content; color: var(--muted); }
 .path:empty { display: none; }
 .message { flex: 0 1 auto; min-width: 0; }
-.save-state { flex: none; color: var(--muted); }
+/* As wide as its longest text ("Cannot be saved": 8.2em) whatever it says, so that the bar does not wrap and unwrap while one types. */
+.save-state { flex: none; min-width: 8.5em; color: var(--muted); }
 .save-state:empty { display: none; }
 .save-state.failed { color: var(--error); font-weight: 600; }
 .watch-lost { flex: 0 1 auto; min-width: 0; height: 25px; display: flex; align-items: center; gap: 6px; color: var(--error); }

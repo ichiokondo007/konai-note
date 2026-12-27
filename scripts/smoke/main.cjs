@@ -2383,16 +2383,27 @@ async function settingsChanged(debug, js, wc, logged) {
   await expectSoon('settings:size:least', async () => [(await sizes())[0], await percent(), await js(`document.querySelector('.settings-bar .smaller').disabled`)], [12, '80%', true]);
   menuItem(wc, 'View', 'Normal Text Size');
   // Held down, the keys go on; those that save do not.
-  let writes = 0;
-  const { write: writeNote } = answers;
-  answers.write = async (...args) => { writes++; return writeNote(...args); };
   await expectSoon('settings:size:normal', percent, '100%');
   const hold = (keyCode) => { for (const isAutoRepeat of [false, true, true]) wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers: isAutoRepeat ? ['control', 'isautorepeat'] : ['control'] }); wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers: ['control'] }); };
   hold('=');
   await expectSoon('settings:size:held', percent, '120%');
   hold('-');
   await expectSoon('settings:size:held:back', percent, '100%');
+  // Each save that is asked for would try again to write what could not be written.
+  const { write: writeNote } = answers;
+  let writes = 0;
+  answers.write = async () => { writes++; throw new Error('held on purpose'); };
+  await type('held');
+  await expectSoon('settings:save:failed', status, 'Cannot be saved');
+  writes = 0;
+  hold('S');
+  await until(() => writes, Boolean);
+  await sleep(500);
+  check('settings:save:held', writes === 1, `${writes} times`);
+  await logged('settings:save:held:logged', /held on purpose/);
   answers.write = writeNote;
+  hold('S');
+  await expectSoon('settings:save:held:saved', async () => [await status(), await dirty(), disk('README.md').endsWith('\n\nheld\n')], ['Saved', false, true]);
   for (let i = 0; i < 3; i++) await click(wc, '.settings-bar .larger');
   await expectSoon('settings:size:18', async () => [(await sizes())[0], kept().fontSize], [18, 18]);
   check('settings:size:not-written', !await dirty(), 'the note is dirty');
@@ -2641,6 +2652,19 @@ async function writing(debug, js, wc) {
   await expectSoon('writing:table:last:shift-tab', async () => (await cell())?.[2], 'n');
   for (let i = 0; i < 4 && await rows() > 2; i++) await key('Z', ['control']);
   await expectSoon('writing:table:saved', () => /^Before\n\n\| a1 +\| b +\|\n.*\n\| x +\| y +\|\n\nafter\\-wards\n$/.test(disk('table.md')), true);
+  // A table with its header only: one row comes, and goes.
+  const header = 'be\\-fore\n\n| a | b |\n| - | - |\n\nafter\\-wards\n';
+  put('header.md', header);
+  await debug('open', 'header.md');
+  await pressCell(0, 1);
+  await key('Tab');
+  await expectSoon('writing:table:header:tab', async () => [await rows(), await cell(), disk('header.md')], [2, [1, 0, ''], header.replace('- |\n\n', '- |\n|   |   |\n\n')]);
+  await key('Z', ['control']);
+  await expectSoon('writing:table:header:tab:undone', async () => [await rows(), (await cell())?.[2], disk('header.md')], [1, 'b', header]);
+  await pressCell(0, 1);
+  await key('End');
+  await typeKeys('1');
+  await expectSoon('writing:table:header:typed', () => disk('header.md').replace(/-+/g, '-'), header.replace('| b |', '| b1 |').replace(/-+/g, '-'));
   await tableButtons(debug, js, wc, { disk, pressCell });
 
   // --- Undo and redo: at the text of the file again, there is nothing to save ---
@@ -2703,6 +2727,7 @@ async function writing(debug, js, wc) {
   await debug('barAction', 'reload');
   await click(wc, OTHER_LANGUAGE);
   await expectSoon('writing:watch:english', line, ['Changes made outside are no longer followed', 'Try Again']);
+  await barHeight(debug, js, wc, disk);
   await click(wc, OTHER_LANGUAGE);
   await expectSoon('writing:watch:japanese', line, LOST);
   // Again in vain, then not: what was changed meanwhile is there.
@@ -2723,6 +2748,41 @@ async function writing(debug, js, wc) {
   await expectSoon('writing:watch:follows', async () => (await debug('state')).tree.includes('later.md'), true);
 
   if (looking) await looks(debug, js, wc);
+}
+
+/** The bottom bar does not change its height while one types: where its parts just fit, the state would tip them over. */
+async function barHeight(debug, js, wc, disk) {
+  const win = BrowserWindow.fromWebContents(wc);
+  const size = win.getContentSize();
+  win.setContentSize(760, 600);
+  await until(() => js('innerWidth'), (width) => width === 760);
+  await js(`(() => {
+    const [bar, state] = ['.status', '.save-state'].map((s) => document.querySelector(s));
+    const note = () => window.__bar.push([state.textContent, bar.offsetHeight]);
+    window.__bar = [];
+    window.__barWatch = new MutationObserver(note);
+    window.__barWatch.observe(state, { childList: true, characterData: true, subtree: true });
+    note();
+  })()`);
+  await debug('type', 'bar');
+  await expectSoon('writing:bar:saved', async () => [disk('undo.md').endsWith('bar\n'), (await js('window.__bar')).at(-1)[0]], [true, 'Saved']);
+  const seen = await js('window.__barWatch.disconnect(); window.__bar');
+  check('writing:bar:height', ['Not saved yet', 'Saving…', 'Saved'].every((text) => seen.some(([said]) => said === text)) && new Set(seen.map(([, height]) => height)).size === 1, JSON.stringify(seen));
+  // Whatever it says, in both languages: also with the fonts of another OS.
+  const widths = await js(`(() => {
+    const copy = document.querySelector('.save-state').cloneNode();
+    document.querySelector('.status').append(copy);
+    const got = ['保存済み', '保存中…', '未保存', '保存できません', 'Saved', 'Saving…', 'Not saved yet', 'Cannot be saved'].map((text) => {
+      copy.textContent = text;
+      copy.classList.toggle('failed', text === '保存できません' || text === 'Cannot be saved');
+      return copy.getBoundingClientRect().width;
+    });
+    copy.remove();
+    return got;
+  })()`);
+  check('writing:bar:state-width', new Set(widths).size === 1, String(widths));
+  win.setContentSize(...size);
+  await until(() => js('innerWidth'), (width) => width === size[0]);
 }
 
 /** What the buttons of Crepe's tables do: rows and columns in, out and moved, and the three alignments. */
