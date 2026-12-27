@@ -196,17 +196,20 @@ export function createNoteSaving({ file, views, images, composition, bar }: Note
     },
     pause,
     flush: async () => {
-      await composition.end();
-      await images.settled();
-      const before = edits;
-      try {
-        await enqueue(async () => {
-          if (!await saveAll()) throw new Error('the note was changed outside, and the person has not answered yet');
-        });
-      } catch (cause) {
-        if (edits === before && !composition.isOn) bar.focusFailed();
-        throw cause;
-      }
+      // Again when a picture was pasted while the rest was written: nothing is to be on its way when the note goes.
+      do {
+        await composition.end();
+        await images.settled();
+        const before = edits;
+        try {
+          await enqueue(async () => {
+            if (!await saveAll()) throw new Error('the note was changed outside, and the person has not answered yet');
+          });
+        } catch (cause) {
+          if (edits === before && !composition.isOn) bar.focusFailed();
+          throw cause;
+        }
+      } while (images.busy);
     },
     saveAll,
     saveAs: async (to) => {

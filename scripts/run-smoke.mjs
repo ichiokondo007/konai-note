@@ -150,13 +150,15 @@ const STEPS = {
     });
     const leave = project('leave', { 'close.md': '# C\n', 'quit.md': '# Q\n', 'fail.md': '# F\n', 'hang.md': '# H\n', 'frozen.md': '# Z\n' });
     project('other', { 'other.md': '' });
+    const pasting = project('pasting', { 'README.md': '# README\n', 'docs/x.md': '', 'old/x.md': '', 'asset/x.txt': '' });
+    project('pasting-other', { 'other.md': '' });
     const failing = project('failing', {
       'README.md': '# README\n', 'docs/a.md': '# A\n', 'docs/b.md': '# B\n', 'docs/pic.md': '# P\n\n![a](../asset/a.png)\n', 'asset/a.png': PIXEL, 'docs/x.png': PIXEL,
       // Each picture written in two ways, as a block and in a line.
       'docs/both.md': '![1](../asset/a.png)\n\n![2](/asset/a.png)\n\n文 ![3](../asset/a.png) と ![4](/asset/a.png) と ![5](x.png) と ![6](/docs/x.png)\n\n![7](x.png)\n\n![8](/docs/x.png)\n',
       'docs/windows.md': '\uFEFF---\r\ntitle: a\r\n---\r\n# 見出し\r\n\r\n本文\r\n',
     });
-    return [[first], ...['close', 'quit', 'fail', 'hang', 'frozen'].map((name) => [join(leave, `${name}.md`)]), [failing]];
+    return [[first], ...['close', 'quit', 'fail', 'hang', 'frozen'].map((name) => [join(leave, `${name}.md`)]), [pasting], [failing]];
   },
   outside: () => {
     const lines = Array.from({ length: 80 }, (_, i) => `${i + 1} 行目`).join('\n\n');

@@ -18,6 +18,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { failedSave } = require('./failedSave.cjs');
+const { latePicture } = require('./latePicture.cjs');
 const { daily } = require('./daily.cjs');
 const { windowChecks } = require('./window.cjs');
 const { framesCanCall, guarded } = require('./guarded.cjs');
@@ -3353,6 +3354,7 @@ const steps = {
     leavingFailed,
     leavingHung,
     leavingFrozen,
+    latePicture({ answers, check, dialog, expectSoon, menuItem, noteTools, until, windowGone }),
     failedSave({ answers, check, click, dialog, expectSoon, menuItem, noteTools, press, shot, sleep, until }),
   ],
   outside: [outside],
