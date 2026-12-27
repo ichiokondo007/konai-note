@@ -167,6 +167,7 @@ const STEPS = {
     const dir = project('settings', {
       'README.md': '# Plan\n\nSome **words** and a [link](docs/api.md).\n\n- one\n- two\n\n| a | b |\n| - | - |\n| x | y |\n\n![out](https://example.com/e.png)\n\n![gone](none.png)\n\n```ts\nconst x = 1;\n```\n',
       'docs/api.md': 'API\n===\n\n\nWritten\\-so\n* * *\n',
+      'docs/superpowers/specs/2026-12-26-konai-note-design.md': '# Design\n',
       'bin.dat': Buffer.from([1, 0, 2]),
       'code.ts': 'const x = 1;\n',
       'large.md': `# Large\n\n${Array.from({ length: 12000 }, (_, i) => `Paragraph ${i}, with some words.`).join('\n\n')}\n`,

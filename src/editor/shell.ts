@@ -6,6 +6,7 @@ import { basename, fileKind, isWithin } from '../core/paths.ts';
 import type { SaveState } from '../core/saving.ts';
 import { nextView } from '../core/view.ts';
 import { dropFiles, findIn, installDebug, pasteFile, typeAtEnd } from './debug.ts';
+import { keepingFocus } from './keepFocus.ts';
 import { listenToKeys } from './keys.ts';
 import { createLanguage } from './language.ts';
 import { createMessageLine } from './messageLine.ts';
@@ -41,6 +42,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   const { say, label } = language;
 
   let shown = NOTHING;
+  const noteNow = (): Note | null => shown.note;
   let tree: Tree | null = null;
 
   // --- The frame ---
@@ -103,15 +105,21 @@ export async function startShell(app: HTMLElement): Promise<void> {
     stateText.classList.toggle('failed', saveState === 'failed');
   }
 
+  function showPath(path: string): void {
+    pathText.textContent = path;
+    // The first thing in the bar to be cut.
+    pathText.title = path;
+  }
+
   /** The frame has the new language already; the rest of the page takes it on in its turn. */
   function relabel(): Promise<void> {
     tree?.relabel();
     if (!tree) showWelcome();
-    return inTurn('viewFailed', async () => {
+    return keepingFocus(content, noteNow, () => inTurn('viewFailed', async () => {
       await shown.note?.relabel();
       // A message in the place of a file.
       if (shown.file !== null && !shown.note && content.querySelector('.notice')) await showAgain(shown.file);
-    });
+    }));
   }
 
   // --- What is on the right ---
@@ -166,7 +174,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     shown = NOTHING;
     message.clear(NOTE_MESSAGES);
     fileName.textContent = '';
-    pathText.textContent = '';
+    showPath('');
     saveState = null;
     showSaveState();
     showViews(null);
@@ -189,17 +197,13 @@ export async function startShell(app: HTMLElement): Promise<void> {
     if (!note) return;
     comingView = view;
     message.clear(VIEW_MESSAGES);
-    const wasInNote = content.contains(document.activeElement);
     try {
-      if (!await note.setView(view)) {
+      if (!await keepingFocus(content, noteNow, () => note.setView(view))) {
         if (shown.note === note) message.show(whyNot(viewState!.bytes));
         return;
       }
       // The next note opens in it, unless that is large.
       if (view !== settings.now.view) settings.change({ view });
-      // The pane that had the focus is gone. The person may have gone on to somewhere else meanwhile.
-      const at = document.activeElement;
-      if (shown.note === note && wasInNote && (at === document.body || content.contains(at))) note.focus();
     } catch (cause) {
       message.tell('viewFailed', cause);
     } finally {
@@ -221,7 +225,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     tree?.select(path, keyboard);
     if (shown.note) return;
     fileName.textContent = basename(path);
-    pathText.textContent = path;
+    showPath(path);
     const host = element('div', 'host');
     content.append(host);
     try {

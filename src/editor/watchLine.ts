@@ -17,6 +17,7 @@ export function createWatchLine({ say, label }: Language, again: () => void): Wa
   element.append(text, button);
   label(() => {
     text.textContent = say('watchLost');
+    text.title = text.textContent;
     button.textContent = say('watchAgain');
   });
   return { element, show: (lost) => { element.hidden = !lost; } };

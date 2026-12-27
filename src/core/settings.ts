@@ -27,6 +27,9 @@ const LARGEST = 24;
 /** lang is only a stand-in: the main process puts that of the OS in its place. */
 export const DEFAULTS: Settings = { lang: 'en', theme: 'system', fontSize: FONT_SIZE, sidebar: true, view: 'preview', lastRoot: null };
 
+/** On Linux, or on Windows (a drive, or a folder of the network). */
+const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
+
 const within = (size: number): number => Math.min(LARGEST, Math.max(SMALLEST, Math.round(size)));
 
 /** Makes settings of whatever comes: what is not known or not right is as in defaults. */
@@ -40,7 +43,7 @@ export function checkSettings(value: unknown, defaults: Settings): Settings {
     fontSize: typeof fontSize === 'number' && Number.isFinite(fontSize) ? within(fontSize) : defaults.fontSize,
     sidebar: typeof sidebar === 'boolean' ? sidebar : defaults.sidebar,
     view: oneOf(['preview', 'source', 'split'], given.view, defaults.view),
-    lastRoot: typeof lastRoot === 'string' || lastRoot === null ? lastRoot : defaults.lastRoot,
+    lastRoot: lastRoot === null || (typeof lastRoot === 'string' && ABSOLUTE.test(lastRoot)) ? lastRoot : defaults.lastRoot,
   };
 }
 

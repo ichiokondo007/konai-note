@@ -12,26 +12,27 @@ html, body {
 /* The frame: the list and the file side by side, the bar under them */
 .frame { height: 100%; display: flex; flex-direction: column; }
 .panes { flex: 1; min-height: 0; display: flex; }
-.status { box-sizing: border-box; flex: none; height: 26px; display: flex; gap: 14px; padding: 0 10px; border-top: 1px solid var(--line); background: var(--side); }
-.status > * { line-height: 25px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.path, .message { min-width: 0; }
-.path { flex: 0 1 auto; color: var(--muted); }
+.status { box-sizing: border-box; flex: none; min-height: 26px; display: flex; flex-wrap: wrap; column-gap: 14px; padding: 0 10px; border-top: 1px solid var(--line); background: var(--side); }
+.status > * { max-width: 100%; line-height: 25px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The path has only the room that is left. When the others do not fit without it, they go on in a second line. */
+.path { flex: 1 1 0; min-width: 0; max-width: max-content; color: var(--muted); }
 .path:empty { display: none; }
-.message { flex: 1 1 0; }
+.message { flex: 0 1 auto; min-width: 0; }
 .save-state { flex: none; color: var(--muted); }
 .save-state:empty { display: none; }
 .save-state.failed { color: var(--error); font-weight: 600; }
 .watch-lost { flex: 0 1 auto; min-width: 0; height: 25px; display: flex; align-items: center; gap: 6px; color: var(--error); }
 .watch-lost[hidden] { display: none; }
 .watch-lost span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.settings-bar { flex: none; display: flex; align-items: center; height: 25px; }
+.settings-bar { flex: none; margin-left: auto; display: flex; align-items: center; height: 25px; }
 .frame .status button { flex: none; height: 22px; padding: 0 7px; line-height: 20px; }
 .status .watch-lost button { border: 1px solid var(--line); }
 .status .settings-bar button { color: var(--muted); }
 .settings-bar button:disabled { opacity: 0.45; cursor: default; }
 .frame .status .text-size { min-width: 46px; padding: 0 2px; font-variant-numeric: tabular-nums; }
 .settings-bar :is(.theme, .lang) { margin-left: 8px; }
-.settings-bar .lang .current { color: var(--ink); font-weight: 600; }
+.frame .status .lang button { padding: 0 4px; }
+.frame .status .lang [aria-pressed="true"] { color: var(--ink); font-weight: 600; }
 
 .side { flex: none; width: 250px; display: flex; flex-direction: column; overflow: hidden; background: var(--side); }
 /* Hidden, not only narrow, so that Tab does not go into it. */

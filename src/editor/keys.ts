@@ -1,6 +1,9 @@
 // The keys that do the same as the menu bar. The menu only shows them: the page has them first.
 import type { MenuAction } from '../core/api.ts';
 
+/** What goes on as long as the keys are held. */
+const REPEATED: MenuAction[] = ['textLarger', 'textSmaller'];
+
 function actionOf(e: KeyboardEvent): MenuAction | null {
   const mod = navigator.platform.startsWith('Mac') ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
   if (!mod || e.altKey) return null;
@@ -25,6 +28,6 @@ export function listenToKeys(act: (action: MenuAction) => void): void {
     // Whatever has the focus does not get it as well.
     e.preventDefault();
     e.stopPropagation();
-    if (!e.repeat) act(action);
+    if (!e.repeat || REPEATED.includes(action)) act(action);
   }, { capture: true });
 }

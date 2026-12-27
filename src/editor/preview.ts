@@ -9,6 +9,7 @@ import { codeTheme } from './codeTheme.ts';
 import { emptyParagraphs, isUnwritten, sameInFile } from './emptyParagraphs.ts';
 import { keepDefinitions } from './keepDefinitions.ts';
 import { takeFilesWith, type TakeFiles } from './previewFiles.ts';
+import { tableTab } from './tableTab.ts';
 import { undoCursor } from './undoCursor.ts';
 
 export interface EditorPane {
@@ -101,7 +102,7 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
     },
   });
   if (options.takeFiles) takeFilesWith(crepe, options.takeFiles);
-  crepe.editor.use(keepDefinitions).use(emptyParagraphs).use(undoCursor);
+  crepe.editor.use(keepDefinitions).use(emptyParagraphs).use(undoCursor).use(tableTab);
   try {
     await crepe.create();
   } catch (error) {

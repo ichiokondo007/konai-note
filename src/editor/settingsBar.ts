@@ -1,5 +1,5 @@
 // The settings on the page: the buttons for them, on the right of the bottom bar, and what a change of them does.
-import type { Key } from '../core/i18n.ts';
+import type { Key, Lang } from '../core/i18n.ts';
 import { DEFAULTS, fontPercent, nextTheme, stepFont, type Settings, type Theme } from '../core/settings.ts';
 import type { Language } from './language.ts';
 import { showFontSize } from './theme.ts';
@@ -51,15 +51,21 @@ export function createSettingsBar(first: Settings, { say, label, set }: Language
     if (fontSize !== now.fontSize) change({ fontSize });
   }
 
+  function choose(lang: Lang): void {
+    if (lang !== now.lang) change({ lang });
+  }
+
   const smaller = button('smaller', () => resize(-1));
   smaller.textContent = '−';
   const size = button('text-size', () => resize(0));
   const larger = button('larger', () => resize(1));
   larger.textContent = '+';
   const theme = button('theme', () => change({ theme: nextTheme(now.theme) }));
-  const lang = button('lang', () => change({ lang: now.lang === 'ja' ? 'en' : 'ja' }));
-  const names = { ja: document.createElement('span'), en: document.createElement('span') };
-  lang.append(names.ja, ' / ', names.en);
+  const languages = { ja: button('', () => choose('ja')), en: button('', () => choose('en')) };
+  const lang = document.createElement('span');
+  lang.className = 'lang';
+  lang.setAttribute('role', 'group');
+  lang.append(languages.ja, '/', languages.en);
 
   const element = document.createElement('div');
   element.className = 'settings-bar';
@@ -71,16 +77,20 @@ export function createSettingsBar(first: Settings, { say, label, set }: Language
     size.textContent = fontPercent(now.fontSize);
     smaller.disabled = stepFont(now.fontSize, -1) === now.fontSize;
     larger.disabled = stepFont(now.fontSize, 1) === now.fontSize;
-    theme.textContent = say(THEME_NAMES[now.theme]);
-    for (const [name, span] of Object.entries(names)) span.classList.toggle('current', name === now.lang);
+    const name = say(THEME_NAMES[now.theme]);
+    theme.textContent = name;
+    // It has three states, one more than a pressed button can tell: its name says which.
+    theme.setAttribute('aria-label', say('themeNow', { name }));
+    for (const [its, b] of Object.entries(languages)) b.setAttribute('aria-pressed', String(its === now.lang));
   }
 
   label(() => {
     element.setAttribute('aria-label', say('settings'));
-    for (const [b, key] of [[smaller, 'textSmaller'], [size, 'textNormal'], [larger, 'textLarger'], [theme, 'nextTheme'], [lang, 'otherLanguage']] as const) b.title = say(key);
+    for (const [b, key] of [[smaller, 'textSmaller'], [size, 'textNormal'], [larger, 'textLarger'], [theme, 'nextTheme']] as const) b.title = say(key);
     for (const [b, key] of [[smaller, 'textSmaller'], [larger, 'textLarger']] as const) b.setAttribute('aria-label', say(key));
-    names.ja.textContent = say('japanese');
-    names.en.textContent = say('english');
+    lang.setAttribute('aria-label', say('language'));
+    languages.ja.textContent = say('japanese');
+    languages.en.textContent = say('english');
     show();
   });
 

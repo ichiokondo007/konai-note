@@ -51,6 +51,9 @@ const PHRASES: Record<string, Key> = {
   'current match': 'currentMatch', 'on line': 'onLine', 'Go to line': 'goToLine', go: 'go',
 };
 
+/** Both on every OS, as in the preview and in the menu bar. CodeMirror itself has Ctrl+Shift+Z only on Linux. */
+const REDO = ['Mod-Shift-z', 'Mod-y'].map((key) => ({ key, run: redo, preventDefault: true }));
+
 /** Marks a change that nobody typed. */
 const loaded = Annotation.define<true>();
 
@@ -96,7 +99,7 @@ export function createSource(host: HTMLElement, text: string, { say, takeFiles }
       doc: text,
       extensions: [
         // Before minimalSetup's keys, which have others for some of these.
-        keymap.of([...searchKeymap, indentWithTab]),
+        keymap.of([...searchKeymap, indentWithTab, ...REDO]),
         minimalSetup,
         codeTheme,
         // A return that stands alone in the file is a letter like any other: it must not become a line ending.

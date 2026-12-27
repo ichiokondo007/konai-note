@@ -5,6 +5,7 @@ import './editor/theme.css';
 import './style.css';
 import type { KonaiNoteApi } from './core/api.ts';
 import { startShell } from './editor/shell.ts';
+import { ignoreStillPointer } from './editor/stillPointer.ts';
 import { followTheme } from './editor/theme.ts';
 
 declare global {
@@ -13,4 +14,5 @@ declare global {
 
 // Before anything is shown.
 followTheme();
+ignoreStillPointer();
 await startShell(document.querySelector<HTMLElement>('#app')!);

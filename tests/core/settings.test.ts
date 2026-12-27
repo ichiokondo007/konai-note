@@ -24,6 +24,13 @@ test('checkSettings: what is missing is that of the defaults it is given', () =>
   assert.equal(checkSettings({ lang: 'en' }, { ...DEFAULTS, lang: 'ja' }).lang, 'en');
 });
 
+test('checkSettings: the last folder is an absolute path', () => {
+  const root = (lastRoot: unknown): string | null => checkSettings({ lastRoot }, DEFAULTS).lastRoot;
+  for (const path of ['/home/a', 'C:\\a', 'c:/a', '\\\\server\\a']) assert.equal(root(path), path);
+  for (const path of ['', '.', 'a', '../a', 'a/b', 'C:a', '\\a', '~/a']) assert.equal(root(path), null);
+  assert.equal(checkSettings({ lastRoot: 'a' }, { ...DEFAULTS, lastRoot: '/b' }).lastRoot, '/b');
+});
+
 test('nextTheme goes round', () => {
   assert.deepEqual((['system', 'light', 'dark'] as const).map(nextTheme), ['light', 'dark', 'system']);
 });
