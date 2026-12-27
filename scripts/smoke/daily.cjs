@@ -4,11 +4,10 @@ const { BrowserWindow } = require('electron');
 const fs = require('node:fs');
 
 /** What it uses of main.cjs is given, as that holds the state of the run. */
-exports.daily = ({ check, click, expectSoon, language, menuItem, noteTools, press, shot, sleep, typingTools, until }) => async (debug, js, wc) => {
+exports.daily = ({ answers, check, click, expectSoon, language, menuItem, noteTools, press, shot, sleep, typingTools, until }) => async (debug, js, wc) => {
   const win = BrowserWindow.fromWebContents(wc);
   const tools = { ...noteTools('daily', debug, js), ...typingTools(js, wc) };
   const keys = async (...names) => { for (const name of names) { press(wc, name); await sleep(100); } };
-  const theme = (wanted) => until(async () => { await click(wc, '.settings-bar .theme'); await sleep(200); return js(`document.documentElement.dataset.theme + document.querySelector('.settings-bar .theme').textContent`); }, (now) => now === wanted, 4);
 
   // --- Find in a file that is only shown ---
   const find = () => js(`(() => { const b = document.querySelector('.find-bar'); return b && [b.querySelector('input').value, b.querySelector('.count').textContent, CSS.highlights.size, document.activeElement === b.querySelector('input')]; })()`);
@@ -52,6 +51,7 @@ exports.daily = ({ check, click, expectSoon, language, menuItem, noteTools, pres
   await expectSoon('daily:find:gone', async () => [await find(), await js(`CSS.highlights.size`)], [null, 0]);
   check('daily:find:not-written', fs.readFileSync(`${tools.dir}/long.ts`, 'utf8').startsWith('const value0'), 'the file is another one');
   await blockMenu({ debug, js, wc, tools, keys, ...{ check, expectSoon, press, shot, sleep, until } });
+  await pictures({ answers, debug, js, wc, tools, keys, ...{ check, expectSoon, press, shot, sleep, until } });
   // One as large as is opened, with a letter that is everywhere in it.
   await debug('open', 'large.txt');
   press(wc, 'F', ['control']);
@@ -61,7 +61,43 @@ exports.daily = ({ check, click, expectSoon, language, menuItem, noteTools, pres
   press(wc, 'Enter', ['shift']);
   await expectSoon('daily:find:large:before', async () => [(await find())[1], await current()], ['600000 / 600000', ['a', true]], 200);
   await keys('Escape');
+  if (process.env.KONAI_NOTE_SHOTS) await looks({ debug, js, wc, win, tools, keys, ...{ click, press, shot, sleep, until } });
 };
+
+/** Pictures of what is checked above, in both themes and languages, in a window of the usual width and a narrow one. */
+async function looks({ debug, js, wc, win, tools, keys, click, press, shot, sleep, until }) {
+  const size = win.getSize();
+  tools.put('looks.md', 'before\n\n![one](https://one.test/e.png)\n\n文の![two](https://two.test/f.png)中\n');
+  for (const [name, theme, lang] of [['light-en', 'light', 'en'], ['dark-en', 'dark', 'en'], ['dark-ja', 'dark', 'ja']]) {
+    await until(async () => { await click(wc, '.settings-bar .theme'); await sleep(200); return js(`document.querySelector('.settings-bar .theme').textContent`); }, (now) => ({ light: ['Light', '明るい'], dark: ['Dark', '暗い'] })[theme].includes(now), 6);
+    if (await js('document.documentElement.lang') !== lang) await click(wc, '.settings-bar .lang [aria-pressed="false"]');
+    for (const [width, wide] of [[size[0], ''], [640, '-narrow']]) {
+      win.setSize(width, size[1]);
+      await debug('open', 'long.ts');
+      press(wc, 'F', ['control']);
+      await until(() => js(`!!document.querySelector('.find-bar input')`), Boolean);
+      await wc.insertText('value');
+      await sleep(300);
+      await shot(wc, `${name}-text-find${wide}`);
+      await keys('Escape');
+      await debug('open', 'looks.md');
+      await tools.select('p');
+      await keys('Down');
+      await sleep(300);
+      await shot(wc, `${name}-picture${wide}`);
+      await debug('setView', 'split');
+      await js(`document.querySelector('.source .cm-content').focus()`);
+      await sleep(800);
+      await keys('Escape', 'Tab');
+      await shot(wc, `${name}-picture-split${wide}`);
+      await js(`document.querySelector('.side-edge').focus()`);
+      await keys('Right', 'Left');
+      await shot(wc, `${name}-edge${wide}`);
+      await debug('setView', 'preview');
+    }
+  }
+  win.setSize(...size);
+}
 
 /** The block menu from Japanese input, with real conversions. */
 async function blockMenu({ debug, js, wc, tools, keys, check, expectSoon, press, shot, sleep, until }) {
@@ -155,4 +191,96 @@ async function blockMenu({ debug, js, wc, tools, keys, check, expectSoon, press,
   await confirm('引用');
   await expectSoon('daily:menu:half', items, ['引用']);
   await keys('Escape');
+}
+
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+/** Outside pictures by key: selected in the text and loaded by Enter, and in the read-only side by Tab. */
+async function pictures({ answers, debug, js, wc, tools, keys, check, expectSoon, press, shot, sleep, until }) {
+  const { disk, put, text, dirty, select, typeKeys } = tools;
+  const { fetchImage } = answers;
+  const asked = [];
+  let letGo = () => {};
+  let answer = async () => ({ bytes: new Uint8Array(PIXEL), type: 'image/png' });
+  answers.fetchImage = async (_e, url) => { asked.push(url); return answer(); };
+  const written = 'before\n\n![one](https://one.test/e.png)\n\n文の![two](https://two.test/f.png)中\n\nend\n';
+  put('pictures.md', written);
+  await debug('open', 'pictures.md');
+  /** For each picture: what it is called, whether Tab goes to it, and whether it is there. */
+  const IMG = '.content .ProseMirror img[data-type="image-block"], .content .ProseMirror img.image-inline';
+  const all = () => js(`[...document.querySelectorAll('${IMG}')].map((img) => [img.getAttribute('role'), img.getAttribute('aria-label'), img.getAttribute('tabindex'), img.src.startsWith('blob:')])`);
+  const OUTSIDE = (alt, tab = null) => ['button', `${alt} — 外部の画像（押すか Enter で読み込む） — ${alt}.test`, tab, false];
+  const THERE = (tab = null) => [null, null, tab, true];
+  await expectSoon('daily:pictures:named', all, [OUTSIDE('one'), OUTSIDE('two')]);
+  const selected = () => js(`[...document.querySelectorAll('.content .ProseMirror .selected')].map((e) => e.className.split(' ')[0])`);
+  await select('p');
+  press(wc, 'Down');
+  await expectSoon('daily:pictures:selected', selected, ['milkdown-image-block']);
+  await shot(wc, 'light-picture-selected');
+  // The key is held until the picture is there: nothing else comes of it.
+  answer = () => new Promise((resolve) => { letGo = () => resolve({ bytes: new Uint8Array(PIXEL), type: 'image/png' }); });
+  const down = (isAutoRepeat) => { wc.sendInputEvent({ type: 'keyDown', keyCode: 'Enter', modifiers: isAutoRepeat ? ['isautorepeat'] : [] }); wc.sendInputEvent({ type: 'char', keyCode: '\r' }); };
+  down(false);
+  down(true);
+  await until(() => asked.length, Boolean);
+  letGo();
+  await expectSoon('daily:pictures:loaded', all, [THERE(), OUTSIDE('two')]);
+  down(true);
+  wc.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+  await sleep(200);
+  check('daily:pictures:held', asked.join() === 'https://one.test/e.png' && await text() === written && !await dirty() && (await selected()).length === 1, JSON.stringify([asked, await text()]));
+  // On with the arrow keys, over the one in the line, which does not come at first.
+  answer = async () => null;
+  await keys('Down', 'Home', 'Right', 'Right', 'Right');
+  await expectSoon('daily:pictures:inline', selected, ['milkdown-image-inline']);
+  await shot(wc, 'light-picture-inline');
+  await keys('Enter');
+  await expectSoon('daily:pictures:failed', async () => (await all())[1], ['button', 'two — 読み込めませんでした（押すか Enter でもう一度） — two.test', null, false]);
+  answer = async () => ({ bytes: new Uint8Array(PIXEL), type: 'image/png' });
+  await keys('Enter');
+  await expectSoon('daily:pictures:again', all, [THERE(), THERE()]);
+  check('daily:pictures:not-changed', await text() === written && !await dirty(), await text());
+  await keys('Right');
+  await typeKeys('x');
+  await expectSoon('daily:pictures:typed', () => disk('pictures.md'), written.replace('中', 'x中'));
+  // On one that is there, Enter is the key it was.
+  await select('p');
+  press(wc, 'Down');
+  await expectSoon('daily:pictures:there:selected', selected, ['milkdown-image-block']);
+  const paragraphs = () => js(`document.querySelectorAll('.content .ProseMirror > p').length`);
+  const before = await paragraphs();
+  down(false);
+  wc.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+  await expectSoon('daily:pictures:there:enter', paragraphs, before + 1);
+  // Bold ends before a picture: → goes out of it first, and what is typed there is not bold.
+  put('pictures-bold.md', '**太**![two](https://two.test/f.png)中\n');
+  await debug('open', 'pictures-bold.md');
+  await select('p');
+  await keys('Home', 'Right', 'Right');
+  await expectSoon('daily:pictures:bold', selected, []);
+  await typeKeys('y');
+  await expectSoon('daily:pictures:bold:typed', () => disk('pictures-bold.md'), '**太**y![two](https://two.test/f.png)中\n');
+  await keys('Right');
+  await expectSoon('daily:pictures:bold:next', selected, ['milkdown-image-inline']);
+
+  // --- Side by side: the right side takes no text, and Tab goes to its pictures ---
+  put('pictures.md', written);
+  await debug('open', 'note.md');
+  await debug('open', 'pictures.md');
+  await debug('setView', 'split');
+  await expectSoon('daily:pictures:split', all, [OUTSIDE('one', '0'), OUTSIDE('two', '0')]);
+  await js(`document.querySelector('.source .cm-content').focus()`);
+  const on = () => js(`document.activeElement.getAttribute('aria-label') ?? document.activeElement.tagName`);
+  await keys('Escape', 'Tab');
+  await expectSoon('daily:pictures:split:tab', on, OUTSIDE('one')[1]);
+  await shot(wc, 'light-picture-split');
+  await keys('Enter');
+  await expectSoon('daily:pictures:split:enter', async () => [await all(), await on()], [[THERE('-1'), OUTSIDE('two', '0')], 'IMG']);
+  await keys('Tab');
+  await expectSoon('daily:pictures:split:tab:next', on, OUTSIDE('two')[1]);
+  await keys('Space');
+  await expectSoon('daily:pictures:split:space', async () => (await all())[1], THERE('-1'));
+  check('daily:pictures:split:not-changed', await text() === written && !await dirty(), await text());
+  await debug('setView', 'preview');
+  answers.fetchImage = fetchImage;
 }

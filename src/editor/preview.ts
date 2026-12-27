@@ -9,6 +9,7 @@ import { codeTheme } from './codeTheme.ts';
 import { emptyParagraphs, isUnwritten, sameInFile } from './emptyParagraphs.ts';
 import { fullWidthSlash } from './fullWidthSlash.ts';
 import { keepDefinitions } from './keepDefinitions.ts';
+import { outsideKeys } from './outsideKeys.ts';
 import { takeFilesWith, type TakeFiles } from './previewFiles.ts';
 import { tableTab } from './tableTab.ts';
 import { undoCursor } from './undoCursor.ts';
@@ -35,6 +36,8 @@ export interface PaneOptions {
   labels: CrepeLabels;
   /** The URL that shows a picture, for what the Markdown has. */
   domUrl?: (src: string) => string;
+  /** Enter was pressed on this picture: gives whether it is one to load, and loads it. */
+  pressPicture?: (src: string) => boolean;
   /** Files were pasted, dropped or chosen: gives the pictures to put in for them. */
   takeFiles?: TakeFiles;
 }
@@ -103,6 +106,7 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
     },
   });
   if (options.takeFiles) takeFilesWith(crepe, options.takeFiles);
+  if (options.pressPicture) crepe.editor.use(outsideKeys(options.pressPicture));
   crepe.editor.config(fullWidthSlash);
   crepe.editor.use(keepDefinitions).use(emptyParagraphs).use(undoCursor).use(tableTab);
   try {

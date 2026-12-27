@@ -1958,7 +1958,7 @@ async function images(debug, js, wc, logged) {
   const IMG = '.content .ProseMirror img:not(.ProseMirror-separator)';
   const shown = () => js(`[...document.querySelectorAll('${IMG}')].map((img) => [img.complete && img.naturalWidth, img.getAttribute('src')?.startsWith('data:') ? [...new DOMParser().parseFromString(decodeURIComponent(img.src.replace(/^[^,]*,|#.*$/g, '')), 'image/svg+xml').querySelectorAll('text')].map((e) => e.textContent).join('|') : img.src.split(':')[0]])`);
   const PICTURE = [1, 'konai-asset'];
-  const outside = (host = 'example.com') => [360, `外部の画像（押すと読み込む）|${host}`];
+  const outside = (host = 'example.com') => [360, `外部の画像（押すか Enter で読み込む）|${host}`];
   const LOST = [360, '画像が見つかりません|'];
   const TIME = /image-\d{8}-\d{6}(-\d+)?\.png/;
 
@@ -2230,7 +2230,7 @@ async function images(debug, js, wc, logged) {
   await debug('open', 'outside.md');
   await expectSoon('images:outside', shown, [...names2.map(() => outside(host)), outside(`127.0.0.1:${port}`), outside(host)]);
   check('images:outside:nothing-asked', served.length === 0 && requests.length === 0, JSON.stringify([served, requests]));
-  const FAILED = (h = host) => [360, `読み込めませんでした（押すともう一度）|${h}`];
+  const FAILED = (h = host) => [360, `読み込めませんでした（押すか Enter でもう一度）|${h}`];
   const pressAt = async (i) => {
     await js(`(() => { document.querySelector('#pressed')?.removeAttribute('id'); const img = document.querySelectorAll('${IMG}')[${i}]; img.id = 'pressed'; img.scrollIntoView({ block: 'center' }); })()`);
     await sleep(100);
@@ -2518,7 +2518,7 @@ async function settingsChanged(debug, js, wc, logged) {
   // Out of the bar, the cursor is where it was.
   press(wc, 'Escape');
   await expectSoon('settings:english:find:cursor', () => js(`(() => { const { anchorNode: at, anchorOffset } = getSelection(); return [at?.parentElement?.closest('p')?.textContent.slice(0, 10), anchorOffset, !!document.activeElement.closest('.content .ProseMirror')]; })()`), ['Some words', 4, true]);
-  await expectSoon('settings:english:pictures', () => js(`[...document.querySelectorAll('.content .ProseMirror img')].filter((img) => img.src.startsWith('data:')).map((img) => decodeURIComponent(img.src)).map((s) => [s.includes('press to load'), s.includes('not found')])`), [[true, false], [false, true]]);
+  await expectSoon('settings:english:pictures', () => js(`[...document.querySelectorAll('.content .ProseMirror img')].filter((img) => img.src.startsWith('data:')).map((img) => decodeURIComponent(img.src)).map((s) => [s.includes('press or Enter to load'), s.includes('not found')])`), [[true, false], [false, true]]);
   await click(wc, '.tree [data-path="README.md"]', 'right');
   await expectSoon('settings:english:list-menu', () => js(`[...document.querySelectorAll('.context-menu .label')].map((e) => e.textContent)`), ['New note', 'New folder', 'Rename', 'Delete', 'Open with the default app', 'Show in folder']);
   press(wc, 'Escape');
@@ -3315,7 +3315,7 @@ const steps = {
   outside: [outside],
   images: [images, imagesBlocked, emptyParagraphs],
   view: [view],
-  daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }), daily({ check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
+  daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }), daily({ answers, check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };
 

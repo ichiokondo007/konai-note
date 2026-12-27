@@ -83,6 +83,10 @@ ${line(detail ? 47 : 55, 14, 'text', text)}${line(70, 12, 'detail', detail)}</sv
 export interface Images {
   /** The URL that shows the picture a note has written as src. */
   domUrl(src: string): string;
+  /** Loads the outside picture that a note has written as src, if that is one to load. Gives whether it is. */
+  press(src: string): boolean;
+  /** What is in pane can be changed, or not any more: Tab goes to the outside pictures only when it cannot. */
+  named(pane: HTMLElement): void;
   /**
    * Makes the pasted or dropped files pictures of the note, in their order, and gives what to write for them. Those
    * that cannot be are left out, and the person is told why. Never rejects.
@@ -127,14 +131,17 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
   let notFound = placeholder(on.say('imageNotFound'));
 
   let places = 0;
-  /** An outside picture that is not there. No two have the same URL: a press on one is known by it. */
-  function waiting(src: string, key: Key): { url: string; key: Key } {
-    let host = '';
+  function hostOf(src: string): string {
     try {
-      ({ host } = new URL(src, 'https://-/'));
+      return new URL(src, 'https://-/').host;
     } catch {
       // It is refused when it is pressed.
+      return '';
     }
+  }
+  /** An outside picture that is not there. No two have the same URL: a press on one is known by it. */
+  function waiting(src: string, key: Key): { url: string; key: Key } {
+    const host = hostOf(src);
     return { url: `${placeholder(on.say(key), host.length > 45 ? `…${host.slice(-44)}` : host)}#${++places}`, key };
   }
 
@@ -168,10 +175,43 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
     show(src, image ? { url: URL.createObjectURL(new Blob([new Uint8Array(image.bytes)], { type: image.type })), key: null } : waiting(src, 'imageFailed'));
   }
 
+  function press(src: string): boolean {
+    const isWaiting = (outside.get(src)?.key ?? null) !== null;
+    if (isWaiting && !loading.has(src)) void load(src);
+    return isWaiting;
+  }
+
+  /** An outside picture that is not there is a button, with a name that says what a press does. */
+  function name(img: HTMLImageElement): void {
+    const src = outsideOf(img);
+    const key = src === null ? null : outside.get(src)!.key;
+    if (src === null || key === null) {
+      img.removeAttribute('role');
+      img.removeAttribute('aria-label');
+      // The keyboard may be on it.
+      if (img.hasAttribute('tabindex')) img.tabIndex = -1;
+      return;
+    }
+    img.setAttribute('role', 'button');
+    img.setAttribute('aria-label', [img.alt, on.say(key), hostOf(src)].filter(Boolean).join(' — '));
+    // In a note that is typed in, the arrow keys go to it (outsideKeys.ts), and the focus stays with the text.
+    if (img.closest<HTMLElement>('.ProseMirror')?.isContentEditable) img.removeAttribute('tabindex');
+    else img.tabIndex = 0;
+  }
+
   root.addEventListener('click', (e) => {
     const src = outsideOf(e.target);
-    if (src !== null && !loading.has(src) && outside.get(src)!.key !== null) void load(src);
+    if (src !== null) press(src);
   });
+  root.addEventListener('keydown', (e) => {
+    if (!(e.target instanceof HTMLImageElement) || (e.key !== 'Enter' && e.key !== ' ') || e.ctrlKey || e.metaKey || e.altKey) return;
+    // Space would scroll as well.
+    e.preventDefault();
+    const src = outsideOf(e.target);
+    if (src !== null && !e.repeat) press(src);
+  });
+  // What stands in the place of a picture is loaded like one, and says so each time it is another. It does not bubble.
+  root.addEventListener('load', ({ target }) => { if (target instanceof HTMLImageElement) name(target); }, { capture: true });
   // An error of a picture does not bubble.
   root.addEventListener('error', ({ target }) => {
     if (!(target instanceof HTMLImageElement)) return;
@@ -219,6 +259,8 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
 
   return {
     domUrl,
+    press,
+    named: (pane) => { for (const img of pane.querySelectorAll('img')) name(img); },
     moved: () => {
       const before = new Map([...inside].map(([src, url]) => [url, src]));
       inside.clear();
