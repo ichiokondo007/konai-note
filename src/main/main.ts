@@ -19,6 +19,7 @@ import { isSandboxed } from './protection.ts';
 import { keepQuiet } from './quiet.ts';
 import { openSettings, type SettingsFile } from './settingsFile.ts';
 import { reportStart } from './startReport.ts';
+import { showTextMenu } from './textMenu.ts';
 import { watch } from './watch.ts';
 
 const APP_NAME = 'konai-note';
@@ -373,6 +374,7 @@ function createWindow(): void {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.on('page-title-updated', (e) => e.preventDefault());
+  showTextMenu(win, say);
   saveBeforeClosing(win);
 }
 

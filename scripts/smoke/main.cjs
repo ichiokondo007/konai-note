@@ -341,6 +341,8 @@ async function openFolder(debug, js, wc, logged) {
   // The list never opens a folder this way: it is a failure no one expects, and only those are logged.
   await logged('open:docs:logged', /not a file/);
 
+  await textMenus(debug, js, wc);
+
   // What the OS is given. Whatever the page asks for, a program is not opened.
   const inProject = (...parts) => path.join(process.env.KONAI_NOTE_TEMP, 'open', ...parts);
   const pressed = async (file) => {
@@ -520,6 +522,62 @@ async function openFolder(debug, js, wc, logged) {
   await debug('open', 'docs/api.md').catch(() => undefined);
   await expectSoon('open:after-failed-destroy', async () => [(await shown()).file, await js(`document.querySelectorAll('.content .milkdown').length`)], ['docs/api.md', 1]);
   await logged('open:after-failed-destroy:logged', /destroy on purpose/);
+}
+
+/**
+ * The menu of the right button on a text: the OS's own. It is kept from opening, as no one could close it here; what
+ * would have opened is told.
+ */
+async function textMenus(debug, js, wc) {
+  const popup = Menu.prototype.popup;
+  const opened = [];
+  // Whether something can be pasted is up to the clipboard of the computer.
+  Menu.prototype.popup = function () { opened.push(this.items.map(({ label, role, enabled }) => `${label} ${role}${enabled || role === 'paste' ? '' : ' (off)'}`)); };
+  const select = (selector) => js(`(() => { const at = document.querySelector('${selector}'); at.focus(); getSelection().selectAllChildren(at); })()`);
+  /** What opens at a press on selector: a list for each menu. The event of the press is awaited, with a menu or not. */
+  const menusAt = async (selector) => {
+    opened.length = 0;
+    const told = new Promise((resolve) => { wc.once('context-menu', () => setImmediate(resolve)); });
+    await click(wc, selector, 'right');
+    await told;
+    return opened.slice();
+  };
+  const expectMenus = async (name, selector, wanted) => {
+    const got = await menusAt(selector);
+    check(`open:text-menu:${name}`, JSON.stringify(got) === JSON.stringify(wanted), JSON.stringify(got));
+  };
+  const [CUT, COPY, PASTE, ALL] = ['切り取り cut', 'コピー copy', '貼り付け paste', 'すべて選択 selectall'];
+  const NOTHING_SELECTED = [[`${CUT} (off)`, `${COPY} (off)`, PASTE, ALL]];
+
+  await debug('open', 'docs/api.md');
+  await expectMenus('preview', '.content h1', NOTHING_SELECTED);
+  await select('.content h1');
+  await expectMenus('preview:selected', '.content h1', [[CUT, COPY, PASTE, ALL]]);
+  await expectMenus('beside-the-note', '.file-name', []);
+  await click(wc, OTHER_LANGUAGE);
+  await expectSoon('open:text-menu:language', () => js(`document.documentElement.lang`), 'en');
+  await expectMenus('english', '.content h1', [['Cut cut (off)', 'Copy copy (off)', 'Paste paste', 'Select All selectall']]);
+  await click(wc, OTHER_LANGUAGE);
+  await expectSoon('open:text-menu:language:back', () => js(`document.documentElement.lang`), 'ja');
+  await debug('setView', 'source');
+  await expectMenus('source', '.source .cm-line', NOTHING_SELECTED);
+  await debug('setView', 'preview');
+  await debug('open', 'src/x.ts');
+  await expectMenus('viewer', '.content pre', []);
+  await select('.content pre');
+  await expectMenus('viewer:selected', '.content pre', [[COPY, ALL]]);
+
+  // The list has its own menu, and only that; but a name that is typed in it is a text.
+  opened.length = 0;
+  await click(wc, '.tree [data-path="docs"]', 'right');
+  await expectSoon('open:text-menu:list', async () => [await js(`document.querySelectorAll('.context-menu').length`), opened.length], [1, 0]);
+  press(wc, 'Escape');
+  await js(`document.querySelector('.tree').focus()`);
+  press(wc, 'F2');
+  await expectSoon('open:text-menu:name', () => js(`!!document.querySelector('.tree .edit input')`), true);
+  await expectMenus('name', '.tree .edit input', [[CUT, COPY, PASTE, ALL]]);
+  press(wc, 'Escape');
+  Menu.prototype.popup = popup;
 }
 
 async function openFile(debug) {
