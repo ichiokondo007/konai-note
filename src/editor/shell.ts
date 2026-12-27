@@ -29,13 +29,14 @@ export async function startShell(app: HTMLElement): Promise<void> {
   const turns = createTurns(frame.message);
   const goOn = createGoOn();
   const os = createOsRequests(frame.message);
-  const drawings = createDrawings(frame.message, () => right.note);
+  const drawings = createDrawings(frame.message, () => right.note ?? right.pictures);
   const right = createRightSide(frame, say, { turns, goOn, os, drawings }, {
     onShown: (path, keyboard) => folder.tree?.select(path, keyboard),
     onNewNote: () => void changes.newNote(),
   });
   const folder = createProjectFolder(frame, say, { turns, goOn, right }, {
     open: right.open,
+    openPictures: right.openPictures,
     openNew: right.openNew,
     create: (path, dir) => changes.create(path, dir),
     rename: (from, to) => changes.rename(from, to),

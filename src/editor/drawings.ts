@@ -5,6 +5,8 @@ import { drawingWith } from '../core/drawings.ts';
 import type { MessageLine } from './messageLine.ts';
 
 export interface Drawings {
+  /** As they were told last. */
+  readonly all: Drawing[];
   /** The drawing of this picture. It answers at once: the list is here. */
   of(picture: string): Drawing | undefined;
   /** Has its picture made again; how that went is told, unless what is on the right is another one by then. */
@@ -35,21 +37,23 @@ export function createDrawings(message: MessageLine, showing: () => unknown): Dr
   });
 
   async function redraw({ drawing }: Drawing): Promise<void> {
-    message.clear(['drawNone', 'drawFailed', 'imageNotDrawing']);
+    message.clear(['drawNone', 'drawFailed', 'imageNotDrawing', 'imageNotDrawn']);
     const asked = showing();
     const how = await api.redraw(drawing).catch((cause: unknown) => {
       console.error(cause);
       return 'failed' as const;
     });
-    // The person may be at another note, or in another folder, by now.
-    if (showing() !== asked) return;
+    // The person may be at another note, or in another folder, by now; and the drawing may be gone.
+    if (showing() !== asked || !all.some((one) => one.drawing === drawing)) return;
     if (how === 'none') message.show('drawNone');
     else if (how === 'failed') message.show('drawFailed');
     // Its old picture may still be there, and nothing else would say why that stays.
     else if (how === 'notDrawing') message.show('imageNotDrawing');
+    else if (how === 'empty') message.show('imageNotDrawn');
   }
 
   return {
+    get all() { return all; },
     of: (picture) => drawingWith(all, picture, navigator.platform),
     redraw: (drawing) => void redraw(drawing),
     onChange: (cb) => {

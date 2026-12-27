@@ -7,7 +7,8 @@
 //   KONAI_NOTE_STEP=images     pictures: shown, pasted, dropped, and from outside when pressed
 //   KONAI_NOTE_STEP=view       the three views of a note, and find in the note
 //   KONAI_NOTE_STEP=daily      the window's place and title, the width of the list, find in a file that is no note
-//   KONAI_NOTE_STEP=draw       the pictures of drawings, made by a stand-in for konai-draw (KONAI_NOTE_DRAW), and in a note
+//   KONAI_NOTE_STEP=draw       the pictures of drawings, made by a stand-in for konai-draw (KONAI_NOTE_DRAW), in a note
+//                              and as the cards of a folder
 //   KONAI_NOTE_STEP=settings   language, theme, size and what else is kept; the `/` menu, tables, undo
 // KONAI_NOTE_SHOTS=<folder> also saves pictures of the window there, to look at.
 // KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
@@ -23,6 +24,7 @@ const { failedSave } = require('./failedSave.cjs');
 const { latePicture, latePictureAtTheEnd } = require('./latePicture.cjs');
 const { daily } = require('./daily.cjs');
 const { inTheBin, ownClipboard, realBin } = require('./desktop.cjs');
+const { cardsFollow, cardsShown } = require('./cards.cjs');
 const { draw, drawing, drawInNote, drawWithout } = require('./draw.cjs');
 const { pictureInPanes } = require('./pictureInPanes.cjs');
 const { windowChecks } = require('./window.cjs');
@@ -40,11 +42,18 @@ app.setPath('userData', profile);
 app.commandLine.appendSwitch('lang', 'ja');
 // What the main process answers the page with, by name: a check may put its own answer in for a while.
 const answers = {};
+/** The settings the page has sent, while they are being written. */
+const settingsOnTheWay = new Set();
 const handle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (name, answer) => {
   answers[name] = answer;
   handle(name, async (...args) => {
-    const given = await answers[name](...args);
+    const answered = answers[name](...args);
+    if (name === 'saveSettings') {
+      settingsOnTheWay.add(answered);
+      answered.catch(() => undefined).then(() => settingsOnTheWay.delete(answered));
+    }
+    const given = await answered;
     if (name === 'list') wasSaid.lists++;
     return given;
   });
@@ -1331,12 +1340,22 @@ async function windowGone(name, tries) {
   await expectSoon(name, () => [BrowserWindow.getAllWindows().length, quits], [0, 1], tries);
 }
 
-/** Closing the window, or quitting, right after typing. */
-const leaving = (name, leave) => async (debug, js, wc) => {
+/** Closing the window, or quitting, right after typing and a press on the button for the theme, which makes it this one. */
+const leaving = (name, leave, theme) => async (debug, js, wc) => {
   const { disk, type } = noteTools('leave', debug, js);
   await type('最後');
+  // As on a slow disk.
+  const { rename } = fs.promises;
+  fs.promises.rename = async (from, to) => {
+    if (to === settingsFile) await sleep(1000);
+    return rename(from, to);
+  };
+  // The main process hears of the press when it has begun to close the window.
+  const pressed = js(`document.querySelector('.settings-bar .theme').click()`);
   leave(BrowserWindow.fromWebContents(wc));
+  await pressed;
   await windowGone(`save:${name}:gone`);
+  check(`save:${name}:settings`, kept().theme === theme, String(kept().theme));
   check(`save:${name}`, disk(`${name}.md`).endsWith('\n\n最後\n'), JSON.stringify(disk(`${name}.md`)));
 };
 
@@ -2056,6 +2075,14 @@ async function images(debug, js, wc, logged) {
   await debug('open', 'lost.md');
   await expectSoon('images:lost', shown, [LOST, LOST, LOST, LOST, LOST]);
   await expectSoon('images:lost:not-changed', dirty, false);
+  // Each kind that the app calls a picture.
+  await debug('open', 'formats.md');
+  const KINDS = { avif: [16, 'avif'], bmp: [3, 'bmp'], gif: [3, 'gif'], jpeg: [3, 'jpeg'], jpg: [3, 'jpeg'], png: [1, 'png'], svg: [10, 'svg+xml'], webp: [3, 'webp'] };
+  await expectSoon('images:formats', shown, Object.values(KINDS).map(([width]) => [width, 'konai-asset']));
+  for (const [ending, [, type]] of Object.entries(KINDS)) {
+    const { status: ok, headers } = await net.fetch(`konai-asset://p/formats/x.${ending}`);
+    check(`images:formats:${ending}`, ok === 200 && headers.get('content-type') === `image/${type}` && Date.parse(headers.get('last-modified')) > 0, JSON.stringify([ok, ...headers]));
+  }
   // By the real file, not by the name of the link to it.
   const asset = async (file) => (await net.fetch(`konai-asset://p/asset/${file}`)).status;
   if (START.includes('linked.png')) await expectSoon('images:asset:link', async () => [await asset('linked.png'), await asset('a.png')], [403, 200]);
@@ -2531,8 +2558,15 @@ async function imagesBlocked(debug, js) {
 }
 
 const settingsFile = path.join(profile, 'settings.json');
-/** What is in it; nothing when it cannot be read. The app writes it a moment after a change: wait for what is wanted. */
+/** What is in it; nothing when it cannot be read. The app writes it a moment after a change: wait for what is wanted, or for settingsWritten. */
 const kept = () => { try { return JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch { return {}; } };
+/** Resolves when all that the page has changed of the settings until now is in the file, or could not be written. */
+async function settingsWritten() {
+  const [win] = BrowserWindow.getAllWindows();
+  // The page is answered in the order it asks: what it sent before this has come. Without a window, all has.
+  if (win) await win.webContents.executeJavaScript('konaiNote.settings().then(() => 0)');
+  await Promise.allSettled(settingsOnTheWay);
+}
 /** Everything the page says: its texts, and what the names, hints and placeholders of its parts are. */
 const SAID = `(() => {
   const said = [];
@@ -2637,6 +2671,19 @@ async function settingsChanged(debug, js, wc, logged) {
   await expectSoon('settings:english:drawings:menu', () => js(`[...document.querySelectorAll('.context-menu .label')].map((e) => e.textContent)`), ['Make the picture again']);
   await allEnglish('drawings:page');
   press(wc, 'Escape');
+  // The same as cards, and one of them by itself.
+  await click(wc, '.tree [data-path="asset"] span:last-child');
+  const CARDS = `[document.querySelector('.cards')?.getAttribute('aria-label') ?? null, ...[...document.querySelectorAll('.card')].map((e) => e.getAttribute('aria-label'))]`;
+  await expectSoon('settings:english:cards', () => js(CARDS),
+    ['Pictures', 'broken.png — drawing — The drawing cannot be read', 'empty.png — drawing — Not drawn yet', 'late.png — drawing — There is no picture yet']);
+  await allEnglish('cards');
+  await back();
+  await expectSoon('settings:japanese:cards', () => js(CARDS), ['画像の一覧', 'broken.png — 図 — 図を読めません', 'empty.png — 図 — まだ描かれていません', 'late.png — 図 — 絵がまだありません']);
+  await click(wc, '.card');
+  await expectSoon('settings:japanese:card', () => js(`[document.querySelector('.back').textContent, ${NOTICE}]`), ['← 一覧へ', '図を読めません']);
+  await toEnglish();
+  await expectSoon('settings:english:card', () => js(`[document.querySelector('.back').textContent, ${NOTICE}]`), ['← All pictures', 'The drawing cannot be read']);
+  await allEnglish('card');
   await back();
   await debug('open', 'bin.dat');
   await expectSoon('settings:notice:japanese', () => js(NOTICE), '表示できません');
@@ -2760,6 +2807,15 @@ async function settingsChanged(debug, js, wc, logged) {
     const ink = await lightness(js, part, 'color');
     check(`settings:dark:${part}:letters`, ink > 0.5, String(ink));
   }
+  await click(wc, '.tree [data-path="asset"] span:last-child');
+  await until(() => js(`!!document.querySelector('.card')`), Boolean);
+  for (const [part, property, isLight] of [['.pictures', 'backgroundColor', false], ['.card-picture', 'backgroundColor', false], ['.card-name', 'color', true], ['.card-said', 'color', true]]) {
+    const got = await lightness(js, part, property);
+    check(`settings:dark:${part}:${property}`, isLight ? got > 0.5 : got < 0.3, String(got));
+  }
+  await debug('open', 'README.md');
+  await toCode();
+  await js(`document.querySelector('.content .ProseMirror img[src^="data:"]').scrollIntoView({ block: 'center' })`);
   const darkPicture = await inPicture();
   check('settings:dark:picture', lightPicture > 0.9 && darkPicture < 0.3, `${lightPicture}, ${darkPicture}`);
   await click(wc, '.settings-bar .theme');
@@ -3419,9 +3475,9 @@ const steps = {
   files: [files, firstNote],
   save: [
     saving,
-    leaving('close', (win) => win.close()),
+    leaving('close', (win) => win.close(), 'light'),
     // The item 終了 of the menu is this.
-    leaving('quit', () => app.quit()),
+    leaving('quit', () => app.quit(), 'dark'),
     leavingFailed,
     leavingHung,
     leavingFrozen,
@@ -3432,11 +3488,13 @@ const steps = {
   outside: [outside],
   images: [images, imagesBlocked, emptyParagraphs, drags({ check, expectSoon, noteTools, press, until })],
   view: [view, changingView({ answers, check, expectSoon, kept, menuItem, noteTools, until }), pictureInPanes({ answers, check, expectSoon, noteTools, until })],
-  daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }), daily({ answers, check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
+  daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, settingsWritten, shot, sleep, until, windowGone }), daily({ answers, check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
   draw: [
     draw({ check, dialog, expectSoon, menuItem, until, windowGone }),
     drawInNote({ answers, check, click, expectSoon, menuItem, noteTools, pictures, press, shot, sleep, typingTools, until, windowGone }),
     drawWithout({ check, click, expectSoon, noteTools, sleep, until }),
+    cardsShown({ answers, check, click, dialog, expectSoon, menuItem, noteTools, pictures, press, shot, sleep, until, windows: BrowserWindow.getAllWindows }),
+    cardsFollow({ answers, check, click, expectSoon, noteTools, pictures, press, shot, sleep, until }),
   ],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };
@@ -3484,6 +3542,8 @@ app.whenReady().then(async () => {
     if (ends.length >= loops.length && ends.every((end) => end === 'at rest' || end === 'gone')) console.log(`ok let go: ${said}`);
     else problems.push(`warning: ${said}`);
   }
+  // The next start of the step reads them, and app.exit waits for nothing.
+  await settingsWritten();
   check('the page has no errors or warnings', problems.length === 0, problems.join(' | '));
   // The runner fails a run without this line: it ended before all was checked.
   console.log(`done ${step} ${process.env.KONAI_NOTE_RUN}`);

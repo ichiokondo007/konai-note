@@ -9,15 +9,19 @@ export function assetUrl(path: string): string {
 
 let shownPictures = 0;
 
+/**
+ * The page keeps a picture by its address, also when the file has changed or another folder is open: a new address each
+ * time.
+ */
+export const newAssetUrl = (path: string): string => `${assetUrl(path)}?${++shownPictures}`;
+
 /** null when there is no picture to show: the file is gone, or is not one. */
 export async function pictureView(path: string): Promise<HTMLElement | null> {
   const view = document.createElement('div');
   view.className = 'picture';
   const img = document.createElement('img');
   img.alt = path;
-  // The page keeps a picture by its address, also when the file has changed or another folder is open: a new
-  // address each time.
-  img.src = `${assetUrl(path)}?${++shownPictures}`;
+  img.src = newAssetUrl(path);
   const loaded = await new Promise<boolean>((resolve) => {
     img.addEventListener('load', () => resolve(true));
     img.addEventListener('error', () => resolve(false));

@@ -31,6 +31,7 @@ exports.drawing = drawing;
 
 /** The fake is started twice for the first picture, and Windows takes its time. */
 const TRIES = 300;
+exports.TRIES = TRIES;
 
 /** What it uses of main.cjs is given, as that holds the state of the run. */
 exports.draw = ({ check, dialog, expectSoon, menuItem, until, windowGone }) => async (_debug, js, wc) => {
@@ -93,6 +94,7 @@ exports.draw = ({ check, dialog, expectSoon, menuItem, until, windowGone }) => a
 
 /** A picture that konai-draw has not made. */
 const png = (width, height) => nativeImage.createFromBitmap(Buffer.alloc(width * height * 4, 0x99), { width, height }).toPNG();
+exports.png = png;
 
 /** What both starts with a note use. tools is what is used of main.cjs. */
 function pictureTools({ click, expectSoon, sleep }, js, wc) {
@@ -303,6 +305,8 @@ exports.drawInNote = (tools) => async (debug, js, wc, logged) => {
   await expectSoon('draw:note:made-after-all', async () => [await shown(), await message()], [[NOT_DRAWN, NOT_DRAWING, LOST, 60], ''], TRIES);
   await redraw('draw:note:not-a-drawing', 1);
   await expectSoon('draw:note:not-a-drawing', message, '図を読めません', TRIES);
+  await redraw('draw:note:nothing-drawn', 0);
+  await expectSoon('draw:note:nothing-drawn', message, 'まだ描かれていません', TRIES);
   put('asset/konai/empty.konai', drawing(2));
   await expectSoon('draw:note:drawn-now', shown, [20, NOT_DRAWING, LOST, 60], TRIES);
   put('asset/konai/empty.konai', drawing(0));

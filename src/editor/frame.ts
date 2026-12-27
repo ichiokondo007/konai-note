@@ -18,6 +18,8 @@ import { noticeView } from './viewers.ts';
 export interface Frame {
   /** The place on the right. */
   readonly content: HTMLElement;
+  /** The button before the name, from a picture to the cards of its folder. Hidden, unless there is something to go back to. */
+  readonly back: HTMLButtonElement;
   /** The place on the left: another one for each folder. */
   readonly list: HTMLElement;
   readonly message: MessageLine;
@@ -75,9 +77,12 @@ export function createFrame(app: HTMLElement, first: Settings, language: Languag
     toggle.setAttribute('aria-label', say('toggleSide'));
   });
   toggle.addEventListener('click', toggleSide);
+  const back = element('button', 'back');
+  back.hidden = true;
+  label(() => { back.textContent = say('backToPictures'); });
   const views = createViewButtons(language, on.onView);
   const content = element('div', 'content');
-  const main = element('main', 'main', element('div', 'main-top', fileName, views.notice, views.element, toggle), content);
+  const main = element('main', 'main', element('div', 'main-top', back, fileName, views.notice, views.element, toggle), content);
   let saveState: SaveState | null = null;
   const stateText = element('span', 'save-state');
   label(() => {
@@ -128,6 +133,7 @@ export function createFrame(app: HTMLElement, first: Settings, language: Languag
 
   return {
     content,
+    back,
     get list() { return list; },
     message,
     settings,

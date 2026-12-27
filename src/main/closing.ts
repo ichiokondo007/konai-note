@@ -1,7 +1,7 @@
 // Closing the window: the page saves before it, and the person is asked when that cannot be done or takes long. And the
 // end of the app after it.
 import type { App, BrowserWindow, WebContents } from 'electron';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promises';
 import type { Flushed } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
 import type { Dialogs } from './dialogs.ts';
@@ -90,6 +90,8 @@ export function endBeforeQuitting(app: { on(event: 'will-quit', listener: (e: { 
     if (state === 'ending') return;
     state = 'ending';
     void (async () => {
+      // Electron does not hear a quit while it is still telling of one: end may fail at once.
+      await nextTurn();
       const stop = new AbortController();
       try {
         await Promise.race([end(), sleep(ms, undefined, { signal: stop.signal }).catch(() => undefined)]);
