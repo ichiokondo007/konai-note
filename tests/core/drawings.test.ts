@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Drawing } from '../../src/core/api.ts';
-import { DRAWINGS, drawingContent, drawingName, drawingOf, EMPTY_DRAWING, mustMake, pictureOf, saidInstead } from '../../src/core/drawings.ts';
+import { DRAWINGS, drawingContent, drawingName, drawingOf, drawingWith, EMPTY_DRAWING, mustMake, pictureOf, saidInstead } from '../../src/core/drawings.ts';
 
 test('pictures and drawings belong together only right in asset/', () => {
   assert.equal(DRAWINGS, 'asset/konai');
@@ -51,6 +51,19 @@ test('a drawing nested too deep to be written again is none', () => {
 test('a backslash, which leads elsewhere on Windows, pairs nothing', () => {
   assert.equal(drawingOf('asset/..\\..\\x.png'), null);
   assert.equal(pictureOf('asset/konai/..\\..\\x.konai'), null);
+});
+
+test('the drawing of a picture: on Windows also by a name in other capitals', () => {
+  const all = ['asset/Hoge.png', 'asset/図.png'].map((picture): Drawing => ({ drawing: '', picture, state: 'drawn', making: false }));
+  // As navigator.platform says it.
+  for (const platform of ['Win32', 'Linux x86_64']) {
+    assert.equal(drawingWith(all, 'asset/Hoge.png', platform), all[0]);
+    assert.equal(drawingWith(all, 'asset/図.png', platform), all[1]);
+    assert.equal(drawingWith(all, 'asset/none.png', platform), undefined);
+  }
+  assert.equal(drawingWith(all, 'ASSET/hoge.PNG', 'Win32'), all[0]);
+  // Two files there.
+  assert.equal(drawingWith(all, 'asset/hoge.png', 'Linux x86_64'), undefined);
 });
 
 test('what is said in the place of a picture', () => {

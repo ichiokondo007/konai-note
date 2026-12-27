@@ -52,6 +52,8 @@ async function bench(files: Record<string, string | Uint8Array> = {}) {
   const renders: Render[] = [];
   const lists: Drawing[][] = [];
   const failures: string[] = [];
+  /** All that onDrawFailed was given. */
+  const said: (string | null)[] = [];
   let timers: { run: () => void; at: number; ms: number }[] = [];
   let time = 0;
   const auto: { how: ((text: string) => Uint8Array | 'none' | 'failed') | null } = { how: null };
@@ -65,7 +67,10 @@ async function bench(files: Record<string, string | Uint8Array> = {}) {
       });
     },
     onDrawings: (all) => lists.push(all),
-    onDrawFailed: (why) => failures.push(why),
+    onDrawFailed: (why) => {
+      said.push(why);
+      if (why !== null) failures.push(why);
+    },
     later: (run, ms) => {
       const timer = { run, at: time + ms, ms };
       timers.push(timer);
@@ -75,7 +80,7 @@ async function bench(files: Record<string, string | Uint8Array> = {}) {
   });
   const pictures = start();
   const bench = {
-    root, put, renders, lists, failures, pictures, start, auto,
+    root, put, renders, lists, failures, said, pictures, start, auto,
     remove: (rel: string) => fs.rm(at(rel)),
     /** In how many ms each timer is up that waits for quiet. */
     waiting: () => timers.filter(({ ms }) => ms <= 500).map(({ at }) => at - time),
@@ -476,6 +481,67 @@ test('a drawing that can never be drawn: not told again for each other one that 
   b.change(D);
   await b.rest();
   assert.deepEqual(b.failures, ['failed', 'failed']);
+});
+
+test('a failure that was told is over when it is made, and that is told once', async () => {
+  const b = await failing([D], 'failed');
+  assert.deepEqual(b.said, ['failed']);
+  b.auto.how = png;
+  for (const what of ['good', 'better']) {
+    await b.put(D, drawn(what));
+    b.change(D);
+    await b.rest();
+  }
+  assert.deepEqual(b.said, ['failed', null]);
+  // It is news again.
+  b.auto.how = () => 'failed';
+  await b.put(D, drawn('bad'));
+  b.change(D);
+  await b.rest();
+  assert.deepEqual(b.said, ['failed', null, 'failed']);
+});
+
+test('a failure is over when none is left: not while another one is still not made', async () => {
+  const B = 'asset/konai/b.konai';
+  const b = await failing([D, B], 'none');
+  b.auto.how = (text) => (text === drawn(B) ? 'failed' : png(text));
+  await b.rest();
+  assert.deepEqual(b.said, ['none', 'failed']);
+  b.auto.how = png;
+  await b.rest();
+  assert.deepEqual(b.said, ['none', 'failed', null]);
+});
+
+test('a failure is over also when its drawing is deleted, or is empty now, and when its picture came from outside', async () => {
+  const ways: Record<string, (b: Awaited<ReturnType<typeof bench>>) => Promise<void>> = {
+    deleted: (b) => b.remove(D), empty: (b) => b.put(D, EMPTY_DRAWING), outside: (b) => b.put(P, madeOf(drawn(D))),
+  };
+  for (const [way, how] of Object.entries(ways)) {
+    const b = await failing([D], 'failed');
+    b.skip(MINUTE);
+    await how(b);
+    b.change(D, P);
+    await b.looked();
+    assert.deepEqual(b.said, ['failed', null], way);
+  }
+});
+
+test('a failure that only the one who asked was told is over as well, however it is made then', async () => {
+  for (const isAsked of [true, false]) {
+    const b = await bench({ [D]: drawn('1'), [P]: madeOf(drawn('1')) });
+    await b.rest();
+    b.auto.how = () => 'failed';
+    assert.equal(await b.pictures.redraw(D), 'failed');
+    assert.deepEqual(b.said, []);
+    b.auto.how = png;
+    if (isAsked) assert.equal(await b.pictures.redraw(D), 'made');
+    else {
+      await b.put(D, drawn('2'));
+      b.change(D);
+    }
+    await b.rest();
+    assert.deepEqual(b.said, [null]);
+  }
 });
 
 test('making: only while it waits or is drawn, and not after a failure', async () => {

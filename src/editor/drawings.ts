@@ -1,6 +1,7 @@
 // The drawings of the opened folder on the page: which picture is one, and having it made again. What the main process
 // says of pictures that could not be made is told here, too.
 import type { Drawing } from '../core/api.ts';
+import { drawingWith } from '../core/drawings.ts';
 import type { MessageLine } from './messageLine.ts';
 
 export interface Drawings {
@@ -28,10 +29,10 @@ export function createDrawings(message: MessageLine, showing: () => unknown): Dr
   });
   // What is told is never older than this answer.
   api.drawings().then((first) => { if (!isTold) take(first); }, (cause: unknown) => console.error(cause));
-  api.onDrawFailed((why) => { message.show(why === 'none' ? 'drawNone' : 'drawFailed'); });
-
-  // Windows finds a file by its name in other capitals, too: a link may have it so.
-  const nameOf = navigator.platform.startsWith('Win') ? (path: string) => path.toLowerCase() : (path: string) => path;
+  api.onDrawFailed((why) => {
+    if (why === null) message.clear(['drawNone', 'drawFailed']);
+    else message.show(why === 'none' ? 'drawNone' : 'drawFailed');
+  });
 
   async function redraw({ drawing }: Drawing): Promise<void> {
     message.clear(['drawNone', 'drawFailed', 'imageNotDrawing']);
@@ -49,7 +50,7 @@ export function createDrawings(message: MessageLine, showing: () => unknown): Dr
   }
 
   return {
-    of: (picture) => all.find((one) => nameOf(one.picture) === nameOf(picture)),
+    of: (picture) => drawingWith(all, picture, navigator.platform),
     redraw: (drawing) => void redraw(drawing),
     onChange: (cb) => {
       listeners.add(cb);

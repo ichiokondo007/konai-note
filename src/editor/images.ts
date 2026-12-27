@@ -171,6 +171,9 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
     if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url);
   }
 
+  /** Whether it is in a pane. An <img> is there as soon as its URL was asked for: nothing else is done in between. */
+  const isOnPage = ({ url }: Shown): boolean => [...root.querySelectorAll('img')].some((img) => img.getAttribute('src') === url);
+
   /** The picture that an <img> stands for, as it is written in the note. */
   function srcOf(target: EventTarget | null): string | null {
     if (!(target instanceof HTMLImageElement)) return null;
@@ -194,8 +197,16 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
 
   /** The last picture that is being loaded for each: one that was asked for before it does not count any more. */
   const coming = new Map<string, HTMLImageElement>();
-  /** Loads the picture of path again, and shows it when it is there, or what is said instead when it is not. */
+  /**
+   * Loads the picture of path again, and shows it when it is there, or what is said instead when it is not. One that is
+   * not on the page is forgotten: domUrl gives it anew.
+   */
   function renew(src: string, path: string): void {
+    if (!isOnPage(shown.get(src)!)) {
+      shown.delete(src);
+      coming.delete(src);
+      return;
+    }
     const next = picture(path);
     const img = new Image();
     coming.set(src, img);
@@ -320,7 +331,10 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
       try {
         const from = await place.settled();
         const link = await linkFor(from, file);
-        images.push({ name: basename(resolveLink(from, link)!), link });
+        const path = resolveLink(from, link)!;
+        images.push({ name: basename(path), link });
+        // The note may have a link to it already, from when it was not there.
+        changed([path]);
       } catch (cause) {
         if (!(cause instanceof Refused)) console.error(cause);
         refused.push(cause instanceof Refused ? cause.key : 'pictureFailed');
@@ -333,20 +347,25 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
   function domUrl(src: string): string {
     // The whole picture is in the note.
     if (/^data:image\//i.test(src)) return src;
-    const now = shown.get(src) ?? firstOf(src);
+    const known = shown.get(src);
+    // A picture that was not there may be by now, also when no one has told that.
+    const isOver = known && !isExternal(src) && known.key !== null && !isOnPage(known);
+    const now = known && !isOver ? known : firstOf(src);
     shown.set(src, now);
     return now.url;
+  }
+
+  function changed(paths: string[]): void {
+    // Windows finds a file by its name in other capitals, too; elsewhere, one picture more is loaded again.
+    const lower = paths.map((path) => path.toLowerCase());
+    forInside((src, path) => { if (lower.some((one) => isWithin(path.toLowerCase(), one))) renew(src, path); });
   }
 
   return {
     domUrl,
     press,
     named: (pane) => { for (const img of pane.querySelectorAll('img')) name(img); },
-    changed: (paths) => {
-      // Windows finds a file by its name in other capitals, too; elsewhere, one picture more is loaded again.
-      const lower = paths.map((path) => path.toLowerCase());
-      forInside((src, path) => { if (lower.some((one) => isWithin(path.toLowerCase(), one))) renew(src, path); });
-    },
+    changed,
     moved: () => {
       // What is being loaded is from the old place.
       coming.clear();

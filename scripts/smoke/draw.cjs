@@ -118,7 +118,7 @@ function pictureTools({ click, expectSoon, sleep }, js, wc) {
 
 /** What an open note shows of all that. tools: as for draw. */
 exports.drawInNote = (tools) => async (debug, js, wc, logged) => {
-  const { answers, check, expectSoon, noteTools, press, shot, sleep, typingTools, until, windowGone } = tools;
+  const { answers, check, expectSoon, noteTools, pictures, press, shot, sleep, typingTools, until, windowGone } = tools;
   const { dir, disk, put, stamp, text, dirty, status, message } = noteTools('draw-note', debug, js);
   const { IMG, shown, instead, srcs, menuOn, menu, redraw } = pictureTools(tools, js, wc);
   const { select } = typingTools(js, wc);
@@ -170,6 +170,24 @@ exports.drawInNote = (tools) => async (debug, js, wc, logged) => {
   await expectSoon('draw:note:ordinary:twice', shown, [30, 30, 30, 60]);
   await quiet();
   await expectSoon('draw:note:ordinary:last-wins', shown, [30, 30, 30, 60]);
+  // The first of two takes longer: it is not shown any more when it comes.
+  const real = pictures.answer;
+  const held = [];
+  pictures.answer = async (request, give) => {
+    const response = await give(request);
+    const body = Buffer.from(await response.arrayBuffer());
+    if (request.url.includes('photo.png') && body.length > 24 && body.readUInt32BE(16) === 80) await new Promise((resolve) => { held.push(resolve); });
+    return new Response(body, { status: response.status, headers: response.headers });
+  };
+  put('pics/photo.png', png(80, 20));
+  await until(() => held.length, Boolean);
+  put('pics/photo.png', png(60, 21));
+  const height = () => js(`document.querySelectorAll('${IMG}')[3].naturalHeight`);
+  await expectSoon('draw:note:late-load:second', height, 21);
+  for (const go of held) go();
+  await sleep(500);
+  check('draw:note:late-load:first', held.length > 0 && await height() === 21, `${held.length} held, ${await height()} high`);
+  pictures.answer = real;
   // Windows may tell only the folder; and a notice may not say what it is about.
   for (const paths of [['pics'], [''], []]) {
     const before = await srcs();
@@ -222,7 +240,7 @@ exports.drawInNote = (tools) => async (debug, js, wc, logged) => {
   await expectSoon('draw:note:menu:keys:closed', async () => [await menu(), await js(`!!document.querySelector('.content .milkdown-image-block.selected') && !!document.activeElement.closest('.content .ProseMirror')`)], [[], true]);
 
   // --- How it went, when it did not ---
-  const { redraw: real } = answers;
+  const { redraw: realRedraw } = answers;
   const NONE = 'konai-draw が見つからないので、図の絵を作れません';
   const FAILED = '図の絵を作れませんでした';
   for (const [how, said] of [['none', NONE], ['failed', FAILED], ['same', '']]) {
@@ -243,7 +261,7 @@ exports.drawInNote = (tools) => async (debug, js, wc, logged) => {
   answer('failed');
   await sleep(500);
   check('draw:note:redraw:late', await message() === '', await message());
-  answers.redraw = real;
+  answers.redraw = realRedraw;
 
   // --- One above what is seen gets higher ---
   await until(shown, ([width]) => width === 60);
@@ -274,17 +292,24 @@ exports.drawInNote = (tools) => async (debug, js, wc, logged) => {
   process.env.FAKE_DRAW = 'new';
   await redraw('draw:note:not-yet:redraw', 3);
   await expectSoon('draw:note:not-yet:redraw', async () => [await shown(), await message()], [[NOT_DRAWN, NOT_DRAWING, LOST, 40], ''], TRIES);
+  // It fails again, and is saved again: what is said of it is over by itself.
+  process.env.FAKE_DRAW = 'renderFails';
+  put('asset/konai/late.konai', drawing(5));
+  await expectSoon('draw:note:fails', message, FAILED, TRIES);
+  process.env.FAKE_DRAW = 'new';
+  put('asset/konai/late.konai', drawing(6));
+  await expectSoon('draw:note:made-after-all', async () => [await shown(), await message()], [[NOT_DRAWN, NOT_DRAWING, LOST, 60], ''], TRIES);
   await redraw('draw:note:not-a-drawing', 1);
   await expectSoon('draw:note:not-a-drawing', message, '図を読めません', TRIES);
   put('asset/konai/empty.konai', drawing(2));
-  await expectSoon('draw:note:drawn-now', shown, [20, NOT_DRAWING, LOST, 40], TRIES);
+  await expectSoon('draw:note:drawn-now', shown, [20, NOT_DRAWING, LOST, 60], TRIES);
   put('asset/konai/empty.konai', drawing(0));
-  await expectSoon('draw:note:empty-again', shown, [NOT_DRAWN, NOT_DRAWING, LOST, 40], TRIES);
+  await expectSoon('draw:note:empty-again', shown, [NOT_DRAWN, NOT_DRAWING, LOST, 60], TRIES);
   check('draw:note:empty-again:kept', fs.existsSync(path.join(dir, 'asset', 'empty.png')), 'its picture was deleted');
   put('asset/none.png', png(5, 5));
-  await expectSoon('draw:note:appears', shown, [NOT_DRAWN, NOT_DRAWING, 5, 40]);
+  await expectSoon('draw:note:appears', shown, [NOT_DRAWN, NOT_DRAWING, 5, 60]);
   fs.rmSync(path.join(dir, 'asset', 'none.png'));
-  await expectSoon('draw:note:goes', shown, [NOT_DRAWN, NOT_DRAWING, LOST, 40]);
+  await expectSoon('draw:note:goes', shown, [NOT_DRAWN, NOT_DRAWING, LOST, 60]);
   await expectSoon('draw:note:instead:not-changed', async () => [await dirty(), await text() === disk('states.md'), await status()], [false, true, '保存済み']);
 
   // --- The other views ---
@@ -303,6 +328,15 @@ exports.drawInNote = (tools) => async (debug, js, wc, logged) => {
   put('asset/konai/図 1.konai', drawing(6));
   await until(() => fs.readFileSync(path.join(dir, 'asset', '図 1.png')).readUInt32BE(16), (width) => width === 60, TRIES);
   await sleep(500);
+  // Nothing is loaded for a view that shows none.
+  const asked = [];
+  pictures.answer = (request, give) => {
+    asked.push(request.url);
+    return give(request);
+  };
+  for (const paths of [['asset'], ['']]) wc.send('changed', paths);
+  await sleep(500);
+  check('draw:note:source:nothing-loaded', asked.length === 0, asked.join(' '));
   await debug('setView', 'preview');
   await expectSoon('draw:note:back', shown, [60, 60, 60, 70]);
   await expectSoon('draw:note:end:not-changed', async () => [await dirty(), disk('docs/plan.md') === content, stamp('docs/plan.md') === file], [false, true, true]);

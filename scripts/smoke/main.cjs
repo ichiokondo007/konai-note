@@ -13,7 +13,7 @@
 // KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
 // KONAI_NOTE_RUN is which start of the step this is (from 0); scripts/run-smoke.mjs has the files and arguments of each.
 const { spawnSync } = require('node:child_process');
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, session, shell } = require('electron');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -49,6 +49,10 @@ ipcMain.handle = (name, answer) => {
     return given;
   });
 };
+/** How the pictures of the project are given to the page: a check may hold one back. */
+const pictures = { answer: (request, real) => real(request) };
+const handleScheme = protocol.handle.bind(protocol);
+protocol.handle = (scheme, real) => handleScheme(scheme, (request) => pictures.answer(request, real));
 if (process.env.KONAI_NOTE_TRASH) {
   shell.trashItem = async (file) => {
     fs.mkdirSync(process.env.KONAI_NOTE_TRASH, { recursive: true });
@@ -2347,6 +2351,22 @@ async function images(debug, js, wc, logged) {
   const asked = await js(`Promise.all(['http://localhost/a.png', 'file:///etc/hostname', 1].map((url) => window.konaiNote.fetchImage(url).catch((e) => /string is expected/.test(e.message))))`);
   check('images:outside:refused', JSON.stringify(asked) === '[null,null,true]', JSON.stringify(asked));
 
+  // --- Not there at first; here no notice of a change comes ---
+  put('gone.md', 'text\n\n![1](asset/gone.png)\n');
+  await debug('open', 'gone.md');
+  await expectSoon('images:gone', shown, [LOST]);
+  await select('p');
+  await pastePicture(js, 'gone.png');
+  await expectSoon('images:gone:pasted', async () => [await shown(), disk('gone.md')], [[PICTURE, PICTURE], 'text\n\n![gone.png](asset/gone.png)\n\n![1](asset/gone.png)\n']);
+  put('gone.md', '![1](asset/gone-later.png)\n');
+  await debug('open', 'README.md');
+  await debug('open', 'gone.md');
+  await expectSoon('images:gone:later', shown, [LOST]);
+  put('asset/gone-later.png', PIXEL);
+  await debug('setView', 'source');
+  await debug('setView', 'preview');
+  await expectSoon('images:gone:other-view', shown, [PICTURE]);
+
   // --- To look at ---
   if (process.env.KONAI_NOTE_SHOTS) {
     PICTURES['/plan.png'][1] = await wc.capturePage({ x: 0, y: 0, width: 500, height: 200 }).then((image) => image.toPNG());
@@ -3415,7 +3435,7 @@ const steps = {
   daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }), daily({ answers, check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
   draw: [
     draw({ check, dialog, expectSoon, menuItem, until, windowGone }),
-    drawInNote({ answers, check, click, expectSoon, noteTools, press, shot, sleep, typingTools, until, windowGone }),
+    drawInNote({ answers, check, click, expectSoon, noteTools, pictures, press, shot, sleep, typingTools, until, windowGone }),
     drawWithout({ check, click, expectSoon, noteTools, sleep, until }),
   ],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],

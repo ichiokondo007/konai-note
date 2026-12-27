@@ -77,6 +77,12 @@ export function mustMake(drawing: string, picture: { mark: string | null } | nul
   return picture.mark === null ? live : picture.mark !== drawing;
 }
 
+/** The drawing of a picture. platform is navigator.platform: Windows finds a file by its name in other capitals, too. */
+export function drawingWith(all: Drawing[], picture: string, platform: string): Drawing | undefined {
+  const nameOf = (path: string): string => (platform.startsWith('Win') ? path.toLowerCase() : path);
+  return all.find((one) => nameOf(one.picture) === nameOf(picture));
+}
+
 /** What a note says in the place of a picture; null: the picture is shown. isThere: whether its file can be. */
 export function saidInstead(drawing: Drawing | undefined, isThere: boolean): Key | null {
   // The picture of what was drawn there once is not that of the drawing any more.
