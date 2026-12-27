@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import type { KonaiNoteApi, MenuAction, Opened } from '../core/api.ts';
 import { langOf, t, type Key, type Lang } from '../core/i18n.ts';
 import { checkSettings, DEFAULTS } from '../core/settings.ts';
+import { shownName } from '../core/shownName.ts';
 import { needsFullPath, target, typedIn } from './args.ts';
 import type { Target } from './args.ts';
 import { askThrough } from './ask.ts';
@@ -221,10 +222,12 @@ const handlers: { [K in Exclude<keyof KonaiNoteApi, 'pathOf' | 'onChanged' | 'on
   copyText: async (text) => clipboard.writeText(str(text)),
   create: async (rel, dir) => projectFs.create(openRoot(), str(rel), bool(dir)),
   // Both questions are asked here, whatever the page has asked before: no call of it does this without the person.
-  rename: async (from, to) => projectFs.rename(openRoot(), str(from), str(to), (a, b) => confirm(say('renameConfirm', { from: a, to: b }), say('renameOk'))),
+  rename: async (from, to) => projectFs.rename(openRoot(), str(from), str(to), (a, b) => confirm(say('renameConfirm', { from: shownName(a), to: shownName(b) }), say('renameOk'))),
   trash: async (rel) => {
     const file = await projectFs.changeablePath(openRoot(), str(rel));
-    if (!await confirm(say('trashConfirm', { name: path.basename(file) }), say('trashOk'))) return false;
+    const still = projectFs.holding(file);
+    if (!await confirm(say('trashConfirm', { name: shownName(path.basename(file)) }), say('trashOk'))) return false;
+    still();
     await shell.trashItem(file);
     return true;
   },

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { MAX_HELD_BYTES, MAX_TEXT_BYTES, changeablePath, create, createFile, entryPath, existingPath, inside, list, namesAnother, openablePath, pictureFile, read, relativePath, rename, write, writeBytes } from '../../src/main/projectFs.ts';
+import { MAX_HELD_BYTES, MAX_TEXT_BYTES, changeablePath, create, createFile, entryPath, existingPath, holding, inside, list, namesAnother, openablePath, pictureFile, read, relativePath, rename, write, writeBytes } from '../../src/main/projectFs.ts';
 
 const base = await fs.mkdtemp(path.join(os.tmpdir(), 'konai-note-test-'));
 let n = 0;
@@ -328,6 +328,40 @@ test('read says of a note that it cannot be saved where it is', async (t) => {
     await fs.chmod(path.join(root, 'a.md'), 0o666);
   }
   if (await link(t, path.join(root, 'run.sh'), 'linked.md', 'file')) assert.deepEqual(await read(root, 'linked.md'), { kind: 'text', text: 'x', notSavable: true });
+});
+
+test('create and rename take no name that the input would refuse', async () => {
+  await put('a.md', 'a');
+  await fs.mkdir(path.join(root, 'd'));
+  const refused = { message: 'not a name for a file' };
+  const never = async () => assert.fail('asked');
+  // On Windows some of these are refused before, as paths that mean something else.
+  for (const name of ['b.txt?\n\nPress Rename to go on.\n\n\n.md', 'd/x\ny.md', 'con.md', 'a*.md', '"a".md', ...(process.platform === 'win32' ? [] : ['a\\b.md', 'a:b.md'])]) {
+    await assert.rejects(rename(root, 'a.md', name, never), refused, name);
+    await assert.rejects(rename(root, 'd', name, never), refused, name);
+    await assert.rejects(create(root, name, false), refused, name);
+    await assert.rejects(create(root, name, true), refused, name);
+  }
+  assert.deepEqual(await fs.readdir(root, { recursive: true }), ['a.md', 'd']);
+});
+
+test('what was put in the place of a file while the person was asked is not touched', async () => {
+  await put('a.md', 'a');
+  await put('other.md', 'other');
+  const swap = async () => {
+    await fs.rename(path.join(root, 'a.md'), path.join(root, 'away.md'));
+    await fs.rename(path.join(root, 'other.md'), path.join(root, 'a.md'));
+    return true;
+  };
+  await assert.rejects(rename(root, 'a.md', 'a.sh', swap), { message: 'something else is there by now' });
+  assert.deepEqual((await fs.readdir(root)).sort(), ['a.md', 'away.md']);
+  assert.equal(await get('a.md'), 'other');
+  const still = holding(path.join(root, 'a.md'));
+  await put('a.md', 'written in place');
+  still();
+  await fs.rm(path.join(root, 'a.md'));
+  assert.throws(still);
+  assert.throws(() => holding(path.join(root, 'a.md')));
 });
 
 test('rename changes only the case', async () => {

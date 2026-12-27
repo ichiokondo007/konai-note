@@ -153,13 +153,32 @@ exports.guarded = ({ check, dialog, expectSoon, message, press }) => async (debu
   const japanese = await js(`document.documentElement.lang`) === 'ja';
   const RENAMES = (from, to) => (japanese ? `${from} の名前を ${to} に変えますか？ 拡張子が変わると、開くアプリや、ファイルの働き方が変わります。`
     : `Rename ${from} to ${to}? With another extension, the file opens in another app, or works in another way.`);
+  const TRASH = (name) => (japanese ? `${name} をごみ箱に移しますか？` : `Move ${name} to the trash?`);
   for (const [from, to] of [['a.md', 'new.sh'], ['a.md', 'package.json'], ['a.md', 'Makefile'], ['run.sh', 'run.md']]) await calls(`rename:no:${to}`, `rename('${from}', '${to}')`, ['false', RENAMES(from, to)]);
   check('open:guarded:rename:no:disk', disk('a.md') === 'one two\n' && disk('run.sh') === 'old' && !['new.sh', 'package.json', 'Makefile', 'run.md'].some((rel) => fs.existsSync(at(rel))), String(fs.readdirSync(dir)));
-  await calls('trash:no', `trash('a.md')`, ['false', japanese ? 'a.md をごみ箱に移しますか？' : 'Move a.md to the trash?']);
+  await calls('trash:no', `trash('a.md')`, ['false', TRASH('a.md')]);
   check('open:guarded:trash:no:disk', fs.existsSync(at('a.md')), 'it is gone');
   await calls('rename:silent', `rename('c.md', 'gone/C2.MD')`, ['true']);
   await calls('rename:silent:folder', `rename('any.folder', 'other')`, ['true']);
   for (const to of ['.git', 'other/.git', 'gone/.GIT/config']) await calls(`rename:git:${to}`, `rename('${to.endsWith('config') ? 'a.md' : 'other'}', '${to}')`, ['refused']);
+  // Names that would hide what is asked.
+  await calls('rename:lines', `rename('a.md', ${JSON.stringify('b.txt?\n\nPress Rename to go on.\n\n\n.sh')})`, ['refused']);
+  await calls('rename:direction', `rename('a.md', ${JSON.stringify('note\u202Etxt.sh')})`, ['false', RENAMES('a.md', 'note<U+202E>txt.sh')]);
+  await calls('rename:spaces', `rename('a.md', 'ok.txt' + ' '.repeat(200) + '.sh')`, ['false', RENAMES('a.md', 'ok.txt<␣×200>.sh')]);
+  const odd = 'old\u202Etxt.md';
+  fs.writeFileSync(at(odd), 'odd');
+  await calls('trash:direction', `trash(${JSON.stringify(odd)})`, ['false', TRASH('old<U+202E>txt.md')]);
+  // Another file is put there while the person is asked, and they say yes.
+  const asking = dialog.showMessageBox;
+  dialog.showMessageBox = async (...args) => {
+    await asking(...args);
+    fs.renameSync(at(odd), at('away.md'));
+    fs.writeFileSync(at(odd), 'another');
+    return { response: 0 };
+  };
+  await calls('trash:swapped', `trash(${JSON.stringify(odd)})`, ['refused', TRASH('old<U+202E>txt.md')]);
+  check('open:guarded:trash:swapped:disk', disk(odd) === 'another' && disk('away.md') === 'odd', String(fs.readdirSync(dir)));
+  dialog.showMessageBox = asking;
   // The question of the list, by hand: with "no" the name stays in the input, to be put right.
   await debug('open', 'a.md');
   await js(`document.querySelector('.content .ProseMirror').id = 'same-note'; 0`);

@@ -1,14 +1,14 @@
 // The files of the opened folder. Nothing outside it is read or written, whatever path is asked for: every
 // function goes through inside(). Node only (no electron), so that the tests run it as it is.
 import { randomUUID } from 'node:crypto';
-import { renameSync, statSync } from 'node:fs';
+import { lstatSync, renameSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Entry, FileContent } from '../core/api.ts';
 import { isAssetPicture, isNoteFile } from '../core/mayWrite.ts';
 import { openKind } from '../core/openKind.ts';
-import { compareEntries, fileKind, join, sameEnding } from '../core/paths.ts';
+import { compareEntries, fileKind, join, sameEnding, validName } from '../core/paths.ts';
 
 export const MAX_TEXT_BYTES = 5 * 1024 * 1024;
 /** The most that heldBytes can ask for. */
@@ -291,9 +291,28 @@ export async function createFile(root: string, rel: string, bytes: Uint8Array): 
   }
 }
 
+/** For a name the page has made up: with a line break or a `\` in it, it is no name that the input takes either. */
+function checkName(abs: string): void {
+  if (!validName(path.basename(abs))) throw new Error('not a name for a file');
+}
+
+/**
+ * Notes what is at abs (a link itself, not where it leads), and gives what fails when that is something else by then:
+ * while a person is asked about it, the page could put another file there.
+ */
+export function holding(abs: string): () => void {
+  const now = (): string => {
+    const { dev, ino } = lstatSync(abs, { bigint: true });
+    return `${dev} ${ino}`;
+  };
+  const before = now();
+  return () => { if (now() !== before) throw new Error('something else is there by now'); };
+}
+
 /** An empty note or folder; fails when the name is taken. */
 export async function create(root: string, rel: string, dir: boolean): Promise<void> {
   const abs = await (dir ? changeablePath(root, rel) : writablePath(root, rel, isNoteFile));
+  checkName(abs);
   if (dir) await fs.mkdir(abs);
   else await fs.writeFile(abs, '', { flag: 'wx' });
 }
@@ -302,6 +321,7 @@ export async function create(root: string, rel: string, dir: boolean): Promise<v
 async function renaming(root: string, from: string, to: string): Promise<{ absFrom: string; absTo: string }> {
   const absFrom = await changeablePath(root, from);
   const absTo = await changeablePath(root, to);
+  checkName(absTo);
   const there = await orNull(fs.lstat(absTo, { bigint: true }));
   if (there) {
     // readme.md → README.md where case does not count (Windows): what is there is the file itself.
@@ -327,9 +347,11 @@ export async function rename(root: string, from: string, to: string, mayEnd: (fr
   }
   const sameDir = path.dirname(absFrom) === path.dirname(absTo);
   const nameOf = (abs: string): string => (sameDir ? path.basename(abs) : path.relative(root, abs).split(path.sep).join('/'));
+  const still = holding(absFrom);
   if (!await mayEnd(nameOf(absFrom), nameOf(absTo))) return false;
   // The answer may have taken long.
   await renaming(root, from, to);
-  await fs.rename(absFrom, absTo);
+  still();
+  renameSync(absFrom, absTo);
   return true;
 }
