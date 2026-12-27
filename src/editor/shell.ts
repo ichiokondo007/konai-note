@@ -1,9 +1,8 @@
 // The window's frame: the file list on the left, what is opened on the right, a bar under both. One thing is
 // shown on the right at a time.
-import type { MenuAction, Opened, View } from '../core/api.ts';
+import type { MenuAction, Opened } from '../core/api.ts';
 import { crepeLabels, type Key } from '../core/i18n.ts';
 import { basename, dirname, fileKind, isWithin } from '../core/paths.ts';
-import { nextView } from '../core/view.ts';
 import { dropFiles, findIn, installDebug, pasteFile, selectedIn, typeAtEnd } from './debug.ts';
 import { element } from './dom.ts';
 import { createFrame } from './frame.ts';
@@ -12,13 +11,13 @@ import { keepingFocus } from './keepFocus.ts';
 import { listenToKeys } from './keys.ts';
 import { createLanguage } from './language.ts';
 import { createNewNoteHint } from './newNoteHint.ts';
-import { openNote, type Note, type ViewState } from './note.ts';
+import { openNote, type Note } from './note.ts';
 import { osActions } from './osActions.ts';
 import { painted } from './painted.ts';
 import { createTextViewer, type TextViewer } from './textViewer.ts';
 import { createTurns } from './turns.ts';
 import { createTree, type Tree } from './tree.ts';
-import { whyNot } from './viewButtons.ts';
+import { createViewChoice, VIEW_MESSAGES } from './viewChoice.ts';
 import { noticeView, pictureView } from './viewers.ts';
 
 /** What is on the right. kind is a FileKind, a FileContent's kind when that cannot be shown, `failed`, or `none`. text: a file that is only shown. */
@@ -26,7 +25,6 @@ interface Shown { file: string | null; kind: string; note: Note | null; text?: T
 const NOTHING: Shown = { file: null, kind: 'none', note: null };
 
 /** What the bottom bar says when something about the note did not work. */
-const VIEW_MESSAGES: Key[] = ['viewFailed', 'sourceOnly', 'noSplit'];
 const NOTE_MESSAGES: Key[] = ['notSavable', 'noteNotClosed', 'chooseAbove', 'answerFirst', 'textCopied', 'copyFailed', 'outsideFailed', ...VIEW_MESSAGES];
 
 export async function startShell(app: HTMLElement): Promise<void> {
@@ -41,13 +39,14 @@ export async function startShell(app: HTMLElement): Promise<void> {
 
   const frame = createFrame(app, first, language, {
     onPickFolder: () => void pickFolder(),
-    onView: (view) => void chooseView(view),
+    onView: (view) => void views.choose(view),
     onLanguage: () => void relabel(),
     onWatchAgain: () => void followFolder(),
   });
   const { content, message, settings } = frame;
   const { enqueue, inTurn } = createTurns(message);
   const goOn = createGoOn();
+  const views = createViewChoice(frame, noteNow);
   const hint = createNewNoteHint(content, say, () => void newNote());
   let seesNote = true;
   // Not while a file is on its way.
@@ -119,56 +118,9 @@ export async function startShell(app: HTMLElement): Promise<void> {
     message.clear(NOTE_MESSAGES);
     frame.showPath('');
     frame.showSaveState(null);
-    showViews(null);
+    views.show(null);
     content.replaceChildren();
     showHint();
-  }
-
-  // --- The views of a note ---
-  /** The one that was asked for and is not there yet. */
-  let comingView: View | null = null;
-  let viewState: ViewState | null = null;
-
-  /** null: no note is open. */
-  function showViews(state: ViewState | null): void {
-    viewState = state;
-    frame.showViews(state);
-  }
-
-  async function chooseView(view: View): Promise<void> {
-    const { note } = shown;
-    if (!note) return;
-    comingView = view;
-    message.clear(VIEW_MESSAGES);
-    try {
-      if (!await keepingFocus(content, noteNow, () => note.setView(view))) {
-        if (shown.note === note) message.show(whyNot(viewState!.bytes));
-        return;
-      }
-      // The next note opens in it, unless that is large.
-      if (view !== settings.now.view) settings.change({ view });
-    } catch (cause) {
-      message.tell('viewFailed', cause);
-    } finally {
-      if (comingView === view) comingView = null;
-    }
-  }
-
-  /** Its top in the source: the front matter. */
-  async function showFrontMatter(): Promise<void> {
-    await chooseView('source');
-    const { note } = shown;
-    if (!note || !('goTo' in note.pane)) return;
-    note.pane.goTo(0);
-    note.focus();
-  }
-
-  function chooseNextView(): void {
-    if (!shown.note || !viewState) return;
-    const from = comingView ?? shown.note.view;
-    const next = nextView(from, viewState.bytes);
-    if (next === from) message.show(whyNot(viewState.bytes));
-    else void chooseView(next);
   }
 
   async function show(path: string, keyboard: 'follows' | 'stays' = 'follows'): Promise<void> {
@@ -245,8 +197,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
         // Saved by itself: the person may be busy with something else by now.
         if (state === 'unsaved' || (state === 'saved' && trying === 0)) goOn.forget();
       },
-      onView: showViews,
-      onFrontMatter: () => void showFrontMatter(),
+      onView: views.show,
+      onFrontMatter: () => void views.showFrontMatter(),
       onRefused: (why, more = 0) => {
         if (why === null) forgetRefusal();
         else if (more > 0) forgetRefusal = message.show('morePictures', () => ({ first: say(why), count: String(more) }));
@@ -463,8 +415,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
       case 'toggleSide': frame.toggleSide(); break;
       case 'preview':
       case 'source':
-      case 'split': void chooseView(action); break;
-      case 'nextView': chooseNextView(); break;
+      case 'split': void views.choose(action); break;
+      case 'nextView': views.next(); break;
       case 'textLarger': settings.resize(1); break;
       case 'textSmaller': settings.resize(-1); break;
       case 'textNormal': settings.resize(0); break;
@@ -513,7 +465,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     type: async (text) => typeAtEnd(openedNote().pane, text),
     paste: async (bytes, name) => pasteFile(openedNote().pane, bytes, name),
     drop: async (files) => dropFiles(openedNote().pane, files),
-    setView: chooseView,
+    setView: views.choose,
     find: async (query) => {
       openedNote().find();
       return findIn(app, query);
