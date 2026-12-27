@@ -1,9 +1,8 @@
 // What is open on the right: one thing at a time, a note, another file, the pictures of a folder or nothing. It is changed
 // in turns, and a note that cannot be saved stays there, with what was typed.
 import type { Flushed } from '../core/api.ts';
-import { saidInstead } from '../core/drawings.ts';
 import { crepeLabels, type Key } from '../core/i18n.ts';
-import { basename, dirname, fileKind, isWithin } from '../core/paths.ts';
+import { basename, dirname, isWithin } from '../core/paths.ts';
 import { picturesIn } from '../core/pictures.ts';
 import { element } from './dom.ts';
 import type { Drawings } from './drawings.ts';
@@ -15,6 +14,7 @@ import { createNewNoteHint } from './newNoteHint.ts';
 import { openNote, type Note } from './note.ts';
 import type { OsRequests } from './osActions.ts';
 import { createPictureGrid, type PictureGrid } from './pictureGrid.ts';
+import { createSinglePicture } from './singlePicture.ts';
 import type { Turns } from './turns.ts';
 import { createViewChoice, VIEW_MESSAGES, type ViewChoice } from './viewChoice.ts';
 import { noticeView } from './viewers.ts';
@@ -87,7 +87,7 @@ export function createRightSide(
   frame: Frame, say: (key: Key, vars?: Record<string, string>) => string, { turns, goOn, os, drawings }: { turns: Turns; goOn: GoOn; os: OsRequests; drawings: Drawings },
   on: RightSideHost,
 ): RightSide {
-  const { content, back, message, settings } = frame;
+  const { content, message, settings } = frame;
   const { inTurn } = turns;
   let shown = NOTHING;
   const noteNow = (): Note | null => shown.note;
@@ -137,23 +137,19 @@ export function createRightSide(
   /** Opens a picture from its card: the keyboard is on the way back then. */
   async function openCard(path: string): Promise<void> {
     await open(path);
-    if (shown.file === path && document.activeElement === document.body) back.focus();
+    if (shown.file === path && document.activeElement === document.body) single.focusBack();
   }
 
-  /** The picture that the button leads back from, also while it is still being loaded. */
-  let backFrom: string | null = null;
-  back.addEventListener('click', () => {
-    const from = backFrom;
-    if (from !== null) void openWith(dirname(from), () => showPictures(dirname(from), from));
+  const single = createSinglePicture(frame.back, turns, drawings, {
+    now: () => (shown.file !== null && shown.picture ? { path: shown.file, said: shown.picture.said } : null),
+    showAnew: async () => {
+      const path = shown.file!;
+      const host = element('div', 'host');
+      shown = { file: path, ...await showIn(host, path) };
+      content.replaceChildren(host);
+    },
+    onBack: (path) => void openWith(dirname(path), () => showPictures(dirname(path), path)),
   });
-  // Held down from the press on the card, it would lead back at once.
-  back.addEventListener('keydown', (e) => { if (e.repeat && e.key === 'Enter') e.preventDefault(); });
-  /** Shows the way back from this picture; null: none. */
-  function showBack(from: string | null): void {
-    backFrom = from;
-    if (from === null) back.blur();
-    back.hidden = from === null;
-  }
 
   async function openNew(path: string): Promise<void> {
     await open(path);
@@ -188,7 +184,7 @@ export function createRightSide(
     frame.showPath('');
     frame.showSaveState(null);
     views.show(null);
-    showBack(null);
+    single.showBack('');
     content.replaceChildren();
     showHint();
   }
@@ -199,8 +195,7 @@ export function createRightSide(
     on.onShown(path, keyboard);
     if (shown.note) return;
     frame.showPath(path);
-    // The project's own folder is in no list, and has no cards.
-    showBack(fileKind(path) === 'image' && dirname(path) !== '' ? path : null);
+    single.showBack(path);
     const host = element('div', 'host');
     // Also in the place of the hint.
     content.replaceChildren(host);
@@ -210,7 +205,7 @@ export function createRightSide(
       // A notice that came while it was being opened found nothing to tell.
       void shown.note?.checkFile();
       shown.note?.picturesChanged(missed);
-      if (shown.picture) followPicture(missed);
+      single.changed(missed);
     } catch (cause) {
       console.error(cause);
       host.replaceChildren(noticeView(say('failed')));
@@ -234,32 +229,10 @@ export function createRightSide(
     shown = { file: dir, kind: 'pictures', note: null, pictures };
   }
 
-  /** A picture by itself is to be looked at again, and that waits for its turn. */
-  let isFollowing = false;
-  /** Shows the picture that is there by itself anew, when one of paths is about it. What is there stays until then. */
-  function followPicture(paths: string[]): void {
-    const { file } = shown;
-    // As the cards do.
-    if (isFollowing || file === null || !paths.some((path) => isWithin(file.toLowerCase(), path.toLowerCase()))) return;
-    isFollowing = true;
-    turns.enqueue(async () => {
-      isFollowing = false;
-      const now = shown;
-      if (now.file === null || !now.picture) return;
-      const host = element('div', 'host');
-      shown = { file: now.file, ...await showIn(host, now.file) };
-      content.replaceChildren(host);
-    }).catch((cause: unknown) => console.error(cause));
-  }
-  drawings.onChange(() => {
-    const { file, picture } = shown;
-    if (file !== null && picture && saidInstead(drawings.of(file), picture.said === null) !== picture.said) followPicture([file]);
-  });
-
   function changed(paths: string[]): void {
     const all = paths.length > 0 ? paths : [''];
     if (shown.pictures) return shown.pictures.changed(all);
-    if (shown.picture) return followPicture(all);
+    if (shown.picture) return single.changed(all);
     const { note } = shown;
     if (!note) return void missed?.push(...all);
     if (all.some((path) => isWithin(note.path, path))) void note.checkFile();
