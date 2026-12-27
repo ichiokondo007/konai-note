@@ -112,14 +112,42 @@ test('namesAnother: what Windows would take for another name, only there', () =>
   assert.deepEqual([...bad, ...good].filter((rel) => namesAnother(rel, 'win32')), bad);
   assert.deepEqual([...bad, ...good].filter((rel) => namesAnother(rel, 'linux')), []);
 });
-test('on Windows, nothing is reached by another name for it', { skip: process.platform !== 'win32' }, async () => {
+
+test('on Windows, nothing is reached by another name for it', async (t) => {
   await fs.mkdir(path.join(root, '.git'));
   await put('a.md', 'x');
+  if (process.platform !== 'win32') {
+    // Here these are names like any other: with files that have them, only the rule for Windows can refuse them.
+    await fs.mkdir(path.join(root, '.git.'));
+    for (const rel of ['.git ', '.git./x', '.git::$INDEX_ALLOCATION', 'a.md.', 'a.md:s']) await put(rel, 'x');
+    const { platform } = process;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    t.after(() => Object.defineProperty(process, 'platform', { value: platform }));
+  }
+  const before = await fs.readdir(root, { recursive: true });
+  const none = new Uint8Array();
+  // Functions, called one at a time: a promise that fails while another is awaited has no one to handle it.
+  const acts: Record<string, (rel: string) => Promise<unknown>> = {
+    changeablePath: (rel) => changeablePath(root, rel),
+    openablePath: (rel) => openablePath(root, rel),
+    existingPath: (rel) => existingPath(root, rel),
+    write: (rel) => write(root, rel, ''),
+    writeBytes: (rel) => writeBytes(root, rel, none),
+    createFile: (rel) => createFile(root, rel, none),
+    create: (rel) => create(root, rel, false),
+    'rename from': (rel) => rename(root, rel, 'b.md'),
+    'rename to': (rel) => rename(root, 'a.md', rel),
+    read: (rel) => read(root, rel),
+  };
+  const wrong: string[] = [];
   for (const rel of ['.git.', '.git ', '.git./x', '.git::$INDEX_ALLOCATION', 'a.md.', 'a.md:s']) {
-    for (const act of [changeablePath(root, rel), openablePath(root, rel), existingPath(root, rel), write(root, rel, ''), writeBytes(root, rel, new Uint8Array()), createFile(root, rel, new Uint8Array()), create(root, rel, false), rename(root, rel, 'b.md'), rename(root, 'a.md', rel), read(root, rel)]) {
-      await assert.rejects(act, { message: 'outside the project' }, rel);
+    for (const [name, act] of Object.entries(acts)) {
+      const said = await act(rel).then((result) => `not refused, ${JSON.stringify(result)}`, String);
+      if (said !== 'Error: outside the project') wrong.push(`${name} ${JSON.stringify(rel)}: ${said}`);
     }
   }
+  assert.deepEqual(wrong, []);
+  assert.deepEqual(await fs.readdir(root, { recursive: true }), before);
   assert.equal(await get('a.md'), 'x');
 });
 
