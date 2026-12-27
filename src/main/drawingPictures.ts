@@ -178,8 +178,8 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
     return pair.png === png && mustMake(pair.hash, png === null ? null : { mark: pair.mark }, since !== null && since !== pair.hash);
   }
 
-  /** Whether the picture is not just coming from outside, maybe with a drawing that is not there yet. */
-  const isSettled = ({ at }: Known): boolean => stirred === null || now() - at >= LATE_MS;
+  /** Whether the picture is not just coming from outside, maybe with a drawing that is not there yet. Where there is none, none is lost. */
+  const isSettled = ({ png, at }: Known): boolean => png === null || stirred === null || now() - at >= LATE_MS;
 
   /** For make: what is there is for the next look, or as it should be. That look is not to take it for being made. */
   function leave(): 'same' {
