@@ -33,7 +33,8 @@ async function until(what: string, test: () => boolean | Promise<boolean>): Prom
   const limit = performance.now() + 20_000;
   while (!await test()) {
     assert.ok(performance.now() < limit, `${what}: it does not come`);
-    await new Promise((resolve) => { setImmediate(resolve); });
+    // Not at once: on Windows a file that is read all the time cannot be replaced.
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
   }
 }
 
@@ -132,6 +133,18 @@ test('three changes in a row are drawn once, with the last content', async () =>
   assert.deepEqual(texts(b), [drawn('3')]);
   assert.deepEqual(await b.bytes(P), Buffer.from(madeOf(drawn('3'), 'new')));
   assert.deepEqual(await fs.readdir(path.join(b.root, 'asset')), ['a.png', 'konai']);
+});
+
+test('the first picture of a drawing is not put off by a notice that comes while it is drawn', async () => {
+  const b = await bench({ [D]: drawn('1') });
+  await b.pictures.lookAtAll();
+  const first = await b.render(0);
+  b.pictures.changed([D]);
+  first.answer(png('new'));
+  await until('the picture', async () => await b.markAt(P) === hashOf(drawn('1')));
+  b.timeUp();
+  await b.rest();
+  assert.equal(b.renders.length, 1);
 });
 
 test('changed while it is drawn: the first picture is thrown away, and the last content stays', async () => {
@@ -895,7 +908,7 @@ test('a picture with no mark: made anew also when its drawing, or another one, i
 });
 
 test('left alone as a notice came: the look after it has it made, also when that is before the end', async (t) => {
-  const b = await bench({ [D]: drawn('1') });
+  const b = await bench({ [D]: drawn('1'), [P]: madeOf(drawn('0')) });
   await b.pictures.lookAtAll();
   const render = await b.render(0);
   b.pictures.changed(['asset']);
