@@ -222,7 +222,7 @@ export function createNoteSaving({ file, views, images, composition, bar }: Note
           return;
         }
         images.moved();
-        on.onMoved(to);
+        if (!closed) on.onMoved(to);
         // What was typed meanwhile is saved there as well: its pause comes, or has come and waits for its turn.
         file.holds(content, mine);
         tell(null);

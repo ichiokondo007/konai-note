@@ -28,7 +28,11 @@ export function createOutsideChanges(
   /** To be looked at when the conversion is over. */
   let checkAfter = false;
 
-  const inTurn = (work: () => Promise<void>): Promise<void> => saving.enqueue(work).catch(on.onOutsideFailed);
+  const inTurn = (work: () => Promise<void>): Promise<void> => saving.enqueue(work).catch((cause: unknown) => {
+    // The person may be at another note by now.
+    if (saving.closed) console.error(cause);
+    else on.onOutsideFailed(cause);
+  });
   const check = (): Promise<void> => inTurn(checkFile);
 
   async function checkFile(): Promise<void> {

@@ -90,7 +90,11 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   let forced = firstView !== wanted;
   let making = false;
   const root = document.createElement('div');
-  const images = createImages(root, file, on);
+  const images = createImages(root, file, {
+    say: on.say,
+    // Not over the next note.
+    onRefused: (why, more) => { if (!saving.closed) on.onRefused(why, more); },
+  });
   const composition = createComposition(root, compositionOver);
   const views = await createViews(host, root, { view: firstView, content: first.content }, images, {
     say: on.say,

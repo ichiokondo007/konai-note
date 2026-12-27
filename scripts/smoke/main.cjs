@@ -1257,34 +1257,48 @@ async function saving(debug, js, wc, logged) {
   await expectSoon('save:changed-while-opening', text, '# API\n\n追記\n');
   answers.read = read;
 
-  // --- Deleted while its file is being read: what comes of that is not said of the note that is open by then ---
-  put('late.md', '# L\n');
-  await debug('open', 'late.md');
-  await expectSoon('save:late:opened', async () => [await file(), await status()], ['late.md', '保存済み']);
-  const { trash } = answers;
-  let [letTrash, letLate] = [null, null];
-  answers.trash = async (...args) => {
-    const done = await trash(...args);
-    await new Promise((resolve) => { letTrash = resolve; });
-    return done;
+  // --- Deleted while something of it is on its way: what comes of that is not said over the note that is open by then ---
+  const { trash, createFile } = answers;
+  const PNG = [...Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')];
+  /** What is on its way when the note goes, and the answer it gets when the next one is there. */
+  const late = {
+    '': { start: (name) => wc.send('changed', [name]), read },
+    ':read-failed': { start: (name) => wc.send('changed', [name]), read: async () => { throw new Error('late read on purpose'); }, logged: /late read on purpose/ },
+    ':picture-failed': { start: () => debug('paste', PNG, null), createFile: async () => { throw new Error('late picture on purpose'); }, logged: /late picture on purpose/ },
   };
-  answers.read = async (e, name, held) => {
-    if (name === 'late.md') await new Promise((resolve) => { letLate = resolve; });
-    return read(e, name, held);
-  };
-  const deleted = debug('treeAction', 'delete', 'late.md');
-  await until(() => letTrash, Boolean);
-  wc.send('changed', ['late.md']);
-  await until(() => letLate, Boolean);
-  await sleep(300);
-  letTrash();
-  await deleted;
-  await debug('open', API2);
-  await expectSoon('save:late:next', async () => [await file(), await status()], [API2, '保存済み']);
-  letLate();
-  await sleep(500);
-  check('save:late', await status() === '保存済み', await status());
-  Object.assign(answers, { trash, read });
+  for (const [kind, { start, logged: pattern, ...given }] of Object.entries(late)) {
+    const name = `late${kind.replace(':', '-')}.md`;
+    put(name, '# L\n');
+    await debug('open', name);
+    await expectSoon(`save:late${kind}:opened`, async () => [await file(), await status()], [name, '保存済み']);
+    let [letTrash, letLate] = [null, null];
+    answers.trash = async (...args) => {
+      const done = await trash(...args);
+      await new Promise((resolve) => { letTrash = resolve; });
+      return done;
+    };
+    const deleted = debug('treeAction', 'delete', name);
+    await until(() => letTrash, Boolean);
+    const [[channel, answer]] = Object.entries(given);
+    const usual = answers[channel];
+    answers[channel] = async (...args) => {
+      if (channel === 'read' && args[1] !== name) return usual(...args);
+      await new Promise((resolve) => { letLate = resolve; });
+      return answer(...args);
+    };
+    await start(name);
+    await until(() => letLate, Boolean);
+    await sleep(300);
+    letTrash();
+    await deleted;
+    await debug('open', API2);
+    await expectSoon(`save:late${kind}:next`, async () => [await file(), await status(), await message()], [API2, '保存済み', '']);
+    letLate();
+    await sleep(500);
+    check(`save:late${kind}`, await status() === '保存済み' && await message() === '', `${await status()}, ${await message()}`);
+    if (pattern) await logged(`save:late${kind}:logged`, pattern);
+    Object.assign(answers, { trash, read, createFile });
+  }
 
   // --- Another folder: written to the old one, before ---
   await type('旧');
