@@ -42,7 +42,9 @@ const FIRST = edited(NOTE, {
   // The one block that is typed in is written anew.
   '|名前|数|\r\n|:--|--:|\r\n|りんご|3|': '| 名前   |  数 |\r\n| :--- | -: |\r\n| りんご青 |  3 |',
 });
-const SECOND = `${FIRST}閉じる`;
+/** What another program makes of it, while the app has it open. */
+const OUTSIDE = edited(FIRST, { '* 卵': '* 卵と豆腐' });
+const SECOND = `${OUTSIDE}閉じる`;
 const THIRD = `${SECOND}並べる途中`;
 /** Longer than the longest pause after which the app saves (core/saving.ts). */
 const PAUSE_MS = 3000;
@@ -116,7 +118,7 @@ export async function checkWriting({ check, start, dir }) {
     check(`writing: ${name}`, failure === null && status === 0, `${failure ?? ''} ${why}`);
   }
 
-  await once('in a paragraph, a list and a table, saved after a pause', async (app, { goTo, find, convert, confirm }) => {
+  await once('in a paragraph, a list and a table, saved after a pause; what another program writes then is shown', async (app, { goTo, find, convert, confirm }) => {
     await goTo('p', '最初の段落。');
     await convert('k', 'きょ', 'きょう', '今日');
     await find('p', '最初の段落。今日');
@@ -138,11 +140,12 @@ export async function checkWriting({ check, start, dir }) {
       if (['保存済み', 'Saved'].includes(said)) return true;
       throw new Error(said);
     });
+    checkDisk('all of it is on the disk, and nothing else has changed', FIRST);
+    writeFileSync(file, OUTSIDE);
+    await find('li p', '卵と豆腐');
   });
-  checkDisk('all of it is on the disk, and nothing else has changed', FIRST);
-
   await once('there after another start; in the source, closed at once', async (app, { goTo, find, convert, confirm, nextView }) => {
-    for (const [selector, text] of [['p', '最初の段落。今日'], ['li p', '牛乳二本'], ['td p', 'りんご青']]) await find(selector, text);
+    for (const [selector, text] of [['p', '最初の段落。今日'], ['li p', '牛乳二本'], ['li p', '卵と豆腐'], ['td p', 'りんご青']]) await find(selector, text);
     const press = await app.closeButton();
     await nextView();
     await goTo('.cm-line', '最後の行');
