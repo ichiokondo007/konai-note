@@ -270,9 +270,6 @@ const DRAWING = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="160
 <rect width="420" height="160" fill="#eef6f5"/><rect x="30" y="50" width="130" height="60" rx="8" fill="#fff" stroke="#0f766e"/><rect x="260" y="50" width="130" height="60" rx="8" fill="#fff" stroke="#0f766e"/>
 <path d="M160 80h92m-8-6 8 6-8 6" fill="none" stroke="#0f766e" stroke-width="2"/><text x="95" y="86">画面</text><text x="325" y="86">main</text></svg>`;
 
-/** The steps that lean on the OS's notices of changed files: not on CI's Windows, where a person checks them. */
-const BY_HAND = process.platform === 'win32' && process.env.CI ? ['outside'] : [];
-
 const TIMEOUT_MS = Number(process.env.KONAI_NOTE_TIMEOUT_MS) || 300000;
 
 /** The Electron that is running. */
@@ -363,10 +360,6 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 try {
   for (const step of (process.env.KONAI_NOTE_STEPS || Object.keys(STEPS).join()).split(',')) {
     if (stopped) break;
-    if (BY_HAND.includes(step)) {
-      console.log(`--- ${step}: skipped on Windows CI, checked by hand (docs/e2e.md) ---`);
-      continue;
-    }
     console.log(`--- ${step} ---`);
     for (const [index, args] of STEPS[step]().entries()) {
       if (!stopped) await run(step, index, typeof args === 'function' ? args() : args);
