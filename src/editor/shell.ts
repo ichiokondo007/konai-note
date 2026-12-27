@@ -1,31 +1,19 @@
 // The window's frame: the file list on the left, what is opened on the right, a bar under both. One thing is
 // shown on the right at a time.
 import type { MenuAction, Opened } from '../core/api.ts';
-import { crepeLabels, type Key } from '../core/i18n.ts';
-import { basename, dirname, fileKind, isWithin } from '../core/paths.ts';
+import type { Key } from '../core/i18n.ts';
+import { dirname, isWithin } from '../core/paths.ts';
 import { dropFiles, findIn, installDebug, pasteFile, selectedIn, typeAtEnd } from './debug.ts';
-import { element } from './dom.ts';
 import { createFrame } from './frame.ts';
 import { createGoOn } from './goOn.ts';
-import { keepingFocus } from './keepFocus.ts';
 import { listenToKeys } from './keys.ts';
 import { createLanguage } from './language.ts';
-import { createNewNoteHint } from './newNoteHint.ts';
-import { openNote, type Note } from './note.ts';
-import { osActions } from './osActions.ts';
+import type { Note } from './note.ts';
+import { createOsRequests } from './osActions.ts';
 import { painted } from './painted.ts';
-import { createTextViewer, type TextViewer } from './textViewer.ts';
+import { createRightSide } from './rightSide.ts';
 import { createTurns } from './turns.ts';
 import { createTree, type Tree } from './tree.ts';
-import { createViewChoice, VIEW_MESSAGES } from './viewChoice.ts';
-import { noticeView, pictureView } from './viewers.ts';
-
-/** What is on the right. kind is a FileKind, a FileContent's kind when that cannot be shown, `failed`, or `none`. text: a file that is only shown. */
-interface Shown { file: string | null; kind: string; note: Note | null; text?: TextViewer }
-const NOTHING: Shown = { file: null, kind: 'none', note: null };
-
-/** What the bottom bar says when something about the note did not work. */
-const NOTE_MESSAGES: Key[] = ['notSavable', 'noteNotClosed', 'chooseAbove', 'answerFirst', 'textCopied', 'copyFailed', 'outsideFailed', ...VIEW_MESSAGES];
 
 export async function startShell(app: HTMLElement): Promise<void> {
   const api = window.konaiNote;
@@ -33,223 +21,29 @@ export async function startShell(app: HTMLElement): Promise<void> {
   const language = createLanguage(first.lang);
   const { say } = language;
 
-  let shown = NOTHING;
-  const noteNow = (): Note | null => shown.note;
   let tree: Tree | null = null;
 
   const frame = createFrame(app, first, language, {
     onPickFolder: () => void pickFolder(),
-    onView: (view) => void views.choose(view),
+    onView: (view) => void right.views.choose(view),
     onLanguage: () => void relabel(),
     onWatchAgain: () => void followFolder(),
   });
   const { content, message, settings } = frame;
-  const { enqueue, inTurn } = createTurns(message);
+  const turns = createTurns(message);
+  const { enqueue, inTurn } = turns;
   const goOn = createGoOn();
-  const views = createViewChoice(frame, noteNow);
-  const hint = createNewNoteHint(content, say, () => void newNote());
-  let seesNote = true;
-  // Not while a file is on its way.
-  const showHint = (): void => hint.show(shown === NOTHING && !seesNote && !content.querySelector('.host'));
+  const os = createOsRequests(message);
+  const right = createRightSide(frame, say, { turns, goOn, os }, {
+    onShown: (path, keyboard) => tree?.select(path, keyboard),
+    onNewNote: () => void newNote(),
+  });
 
   /** The frame has the new language already; the rest of the page takes it on in its turn. */
   function relabel(): Promise<void> {
     tree?.relabel();
     if (!tree) showWelcome();
-    showHint();
-    return keepingFocus(content, noteNow, () => inTurn('viewFailed', async () => {
-      await shown.note?.relabel();
-      shown.text?.relabel();
-      // A message in the place of a file.
-      if (shown.file !== null && !shown.note && content.querySelector('.notice')) await showAgain(shown.file);
-    }));
-  }
-
-  // --- What is on the right ---
-  /** The file asked for last: one that was asked for before it and is still waiting is not opened. */
-  let wanted: string | null = null;
-  /** Saves the person has asked for that are on their way. */
-  let trying = 0;
-  function open(path: string): Promise<void> {
-    wanted = path;
-    goOn.forget();
-    return inTurn('failed', async () => {
-      if (wanted !== path) return;
-      message.clear();
-      await show(path);
-      if (shown.file === path || shown.note?.bar !== 'failed') return;
-      goOn.later(path, async () => {
-        await open(path);
-        // From the bar that is gone, back to where it was asked for.
-        if (document.activeElement === document.body) frame.list.focus({ preventScroll: true });
-      });
-    });
-  }
-
-  async function openNew(path: string): Promise<void> {
-    await open(path);
-    // Not when the person has gone on to something else.
-    if (shown.file === path && document.activeElement === frame.list) shown.note?.focus();
-  }
-
-  /** Does what saves the open note. When it cannot be saved, the person is told why, and it is given. */
-  async function saving(work: 'flush' | 'close'): Promise<Key | null> {
-    try {
-      await shown.note?.[work]();
-      return null;
-    } catch (cause) {
-      const bar = shown.note?.bar ?? null;
-      const failure = bar === null ? 'noteNotClosed' : bar === 'failed' ? 'chooseAbove' : 'answerFirst';
-      message.tell(failure, cause);
-      return failure;
-    }
-  }
-
-  /** Empties the right side. When the note there cannot be saved, it stays, with what was typed: see saving. */
-  async function close(): Promise<Key | null> {
-    const failure = await saving('close');
-    if (!failure) empty();
-    return failure;
-  }
-
-  function empty(): void {
-    shown.text?.close();
-    shown = NOTHING;
-    message.clear(NOTE_MESSAGES);
-    frame.showPath('');
-    frame.showSaveState(null);
-    views.show(null);
-    content.replaceChildren();
-    showHint();
-  }
-
-  async function show(path: string, keyboard: 'follows' | 'stays' = 'follows'): Promise<void> {
-    // The note that is open stays as it is, with its undo history.
-    if (shown.note?.path !== path && await close()) return;
-    tree?.select(path, keyboard);
-    if (shown.note) return;
-    frame.showPath(path);
-    const host = element('div', 'host');
-    // Also in the place of the hint.
-    content.replaceChildren(host);
-    try {
-      shown = { file: path, ...await fill(host, path) };
-      // A notice that came while it was being opened found no note to tell.
-      void shown.note?.checkFile();
-    } catch (cause) {
-      console.error(cause);
-      host.replaceChildren(noticeView(say('failed')));
-      shown = { file: path, kind: 'failed', note: null };
-    }
-  }
-
-  /** Shows path anew, in the place of what is there of it. */
-  async function showAgain(path: string): Promise<void> {
-    empty();
-    await show(path, 'stays');
-  }
-
-  /** Puts what path is into host. */
-  async function fill(host: HTMLElement, path: string): Promise<Omit<Shown, 'file'>> {
-    const kind = fileKind(path);
-    if (kind === 'image') {
-      const picture = await pictureView(path);
-      if (picture) {
-        host.append(picture);
-        return { kind, note: null };
-      }
-      const gone = (await api.read(path)).kind === 'missing';
-      host.append(gone ? noticeView(say('missing')) : withOs(say('binary'), path));
-      return { kind: gone ? 'missing' : 'binary', note: null };
-    }
-    if (kind === 'konai') {
-      host.append(noticeView(say('konai')));
-      return { kind, note: null };
-    }
-    const file = await api.read(path);
-    if (file.kind === 'text') {
-      if (kind === 'markdown') {
-        const note = await openShownNote(host, path, file.text);
-        // Now, not when something is typed.
-        if (file.notSavable) message.show('notSavable');
-        return { kind, note };
-      }
-      const text = createTextViewer(file.text, say);
-      host.append(text.element);
-      return { kind, note: null, text };
-    }
-    if (file.kind === 'missing') host.append(noticeView(say('missing')));
-    else if (file.kind === 'tooLarge') host.append(withOs(say('tooLarge', { size: (file.bytes / 1024 / 1024).toFixed(1) }), path));
-    else host.append(withOs(say(file.kind), path));
-    return { kind: file.kind, note: null };
-  }
-
-  async function openShownNote(host: HTMLElement, path: string, text: string): Promise<Note> {
-    /** Takes away what was said last of files that were to be pictures in it. */
-    let forgetRefusal = (): void => {};
-    const note = await openNote(host, path, text, settings.now.view, {
-      say,
-      labels: () => crepeLabels(settings.now.lang),
-      onState: (state) => {
-        frame.showSaveState(state);
-        // What the person was told of the note is over.
-        if (state === 'saved') message.clear(NOTE_MESSAGES);
-        // Saved by itself: the person may be busy with something else by now.
-        if (state === 'unsaved' || (state === 'saved' && trying === 0)) goOn.forget();
-      },
-      onView: views.show,
-      onFrontMatter: () => void views.showFrontMatter(),
-      onRefused: (why, more = 0) => {
-        if (why === null) forgetRefusal();
-        else if (more > 0) forgetRefusal = message.show('morePictures', () => ({ first: say(why), count: String(more) }));
-        else forgetRefusal = message.show(why);
-      },
-      onOutsideFailed: (cause) => message.tell('outsideFailed', cause),
-      onMoved: (to) => {
-        shown = { ...shown, file: to };
-        frame.showPath(to);
-        tree?.select(to, 'stays');
-        goOn.now();
-      },
-      onRetry: () => void save(note),
-      onCopy: () => {
-        api.copyText(note.text()).then(() => message.show('textCopied'), (cause: unknown) => message.tell('copyFailed', cause));
-      },
-      onDiscard: () => void giveUp(note),
-      onUnreadable: () => void inTurn('failed', async () => {
-        if (shown.note !== note) return;
-        await note.discard();
-        await showAgain(note.path);
-      }),
-    });
-    return note;
-  }
-
-  /** The person has asked for it: when that was the way out, what they wanted before goes on. */
-  async function save(note: Note): Promise<void> {
-    trying++;
-    await note.save();
-    trying--;
-    if (shown.note === note && note.bar === null) goOn.now();
-  }
-
-  /** After asking: what cannot be saved is dropped, and the file is shown as it is, or what the person wanted before. */
-  function giveUp(note: Note): Promise<void> {
-    return inTurn('failed', async () => {
-      if (shown.note !== note) return;
-      const { path } = note;
-      const ask = (gone: boolean): Promise<boolean> => api.confirm(say(gone ? 'discardAll' : 'discardConfirm', { name: basename(path) }), say('discardChanges'));
-      if (!await note.giveUp(ask)) return;
-      empty();
-      if (goOn.now()) return;
-      await show(path, 'stays');
-      shown.note?.focus();
-    });
-  }
-
-  /** A message with the button that opens the file in the OS's app, or shows it in its folder. */
-  function withOs(text: string, path: string): HTMLElement {
-    return noticeView(text, osActions({ path, dir: false }, say, { openWithOs, revealInFolder })[0]);
+    return right.relabel();
   }
 
   // --- Changes from the list ---
@@ -273,24 +67,21 @@ export async function startShell(app: HTMLElement): Promise<void> {
    * nothing left to write to the old place, and opened where it is now (movedTo; null: nowhere).
    */
   async function changeEntry(path: string, work: () => Promise<boolean>, movedTo: string | null): Promise<Key | null | false> {
-    const file = shown.file !== null && isWithin(shown.file, path) ? shown.file : null;
+    const file = right.file !== null && isWithin(right.file, path) ? right.file : null;
     if (file !== null) {
-      const failure = await saving('flush');
+      const failure = await right.flush();
       if (failure) return failure;
       content.inert = true;
     }
     try {
       if (!await work()) return false;
-      if (file !== null) {
-        await shown.note?.discard();
-        empty();
-      }
+      if (file !== null) await right.drop();
     } finally {
       content.inert = false;
     }
     // It is not there any more.
     goOn.forget((other) => isWithin(other, path));
-    if (file !== null && movedTo !== null) await show(movedTo + file.slice(path.length));
+    if (file !== null && movedTo !== null) await right.show(movedTo + file.slice(path.length));
     return null;
   }
 
@@ -299,7 +90,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     if (!tree) return pickFolder();
     // The input is in the list.
     if (!settings.now.sidebar) frame.toggleSide();
-    await tree.newNote(shown.note ? dirname(shown.note.path) : '');
+    await tree.newNote(right.note ? dirname(right.note.path) : '');
   }
 
   function create(path: string, dir: boolean): Promise<Key | null> {
@@ -321,14 +112,6 @@ export async function startShell(app: HTMLElement): Promise<void> {
     return failure;
   }
 
-  function openWithOs(path: string): void {
-    api.openWithOs(path).catch((cause: unknown) => message.tell('openWithOsFailed', cause));
-  }
-
-  function revealInFolder(path: string): void {
-    api.revealInFolder(path).catch((cause: unknown) => message.tell('revealFailed', cause));
-  }
-
   // --- The folder ---
   function pickFolder(): Promise<void> {
     return inTurn('folderFailed', async () => {
@@ -340,8 +123,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
 
   async function openPicked(): Promise<void> {
     // Before the main process changes folders: what is written later would go into the new one.
-    if (await close()) {
-      if (shown.note?.bar === 'failed') goOn.later(null, () => inTurn('folderFailed', openPicked));
+    if (await right.close()) {
+      if (right.note?.bar === 'failed') goOn.later(null, () => inTurn('folderFailed', openPicked));
       return;
     }
     await showProject(await api.openPicked());
@@ -354,27 +137,20 @@ export async function startShell(app: HTMLElement): Promise<void> {
     frame.showWelcome(welcome());
   }
 
-  function listed(sees: boolean): void {
-    if (sees === seesNote) return;
-    seesNote = sees;
-    showHint();
-  }
-
   /** The right side must be empty by now. */
   async function showProject(opened: Opened): Promise<void> {
     // Files of the old folder that are still waiting are not opened.
-    wanted = null;
+    right.dropWaiting();
     frame.showWatchLost(false);
     frame.showUnprotected(!opened.sandboxed);
     const { fullPathNeeded, notFound } = opened;
     welcome = () => (notFound === null ? say(fullPathNeeded ? 'fullPathNeeded' : 'welcome') : say('notFound', { path: notFound }));
     if (opened.root === null) return showWelcome();
     frame.showProject(opened.rootName, opened.root);
-    seesNote = true;
-    showHint();
-    tree = createTree(frame.list, say, { open, openNew, create, rename, trash, openWithOs, revealInFolder, listed });
+    right.listed(true);
+    tree = createTree(frame.list, say, { open: right.open, openNew: right.openNew, create, rename, trash, ...os, listed: right.listed });
     await tree.refresh();
-    if (opened.file !== null) await show(opened.file);
+    if (opened.file !== null) await right.show(opened.file);
   }
 
   /** Follows the changes in the folder from now on. What was changed before that is looked for: no one tells of it. */
@@ -384,7 +160,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     if (!from || tree !== from) return;
     frame.showWatchLost(!now);
     if (!now) return;
-    void shown.note?.checkFile();
+    void right.note?.checkFile();
     // What is in the project's folder, and in all that are open.
     void tree.refreshAround(['']);
   }
@@ -401,22 +177,22 @@ export async function startShell(app: HTMLElement): Promise<void> {
   function stepHistory(step: 'undo' | 'redo'): void {
     const at = document.activeElement;
     if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) document.execCommand(step);
-    else shown.note?.[step]();
+    else right.note?.[step]();
   }
 
   function act(action: MenuAction): void {
     switch (action) {
       case 'newNote': void newNote(); break;
       case 'openFolder': void pickFolder(); break;
-      case 'save': if (shown.note) void save(shown.note); break;
+      case 'save': void right.save(); break;
       case 'undo':
       case 'redo': stepHistory(action); break;
-      case 'find': (shown.note ?? shown.text)?.find(); break;
+      case 'find': right.find(); break;
       case 'toggleSide': frame.toggleSide(); break;
       case 'preview':
       case 'source':
-      case 'split': void views.choose(action); break;
-      case 'nextView': views.next(); break;
+      case 'split': void right.views.choose(action); break;
+      case 'nextView': right.views.next(); break;
       case 'textLarger': settings.resize(1); break;
       case 'textSmaller': settings.resize(-1); break;
       case 'textNormal': settings.resize(0); break;
@@ -427,10 +203,10 @@ export async function startShell(app: HTMLElement): Promise<void> {
   api.onMenu(act);
 
   // Another window may be about to read the file.
-  window.addEventListener('blur', () => void shown.note?.pause());
+  window.addEventListener('blur', () => void right.note?.pause());
 
   api.onChanged((paths) => {
-    const { note } = shown;
+    const { note } = right;
     if (note && paths.some((path) => isWithin(note.path, path))) void note.checkFile();
     void tree?.refreshAround(paths);
   });
@@ -440,7 +216,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   api.onFlush(async () => {
     try {
       // Not in its turn: a dialog or a slow file may be holding the others up.
-      await shown.note?.flush();
+      await right.note?.flush();
       return true;
     } catch (cause) {
       console.error(cause);
@@ -451,13 +227,13 @@ export async function startShell(app: HTMLElement): Promise<void> {
   await inTurn('folderFailed', async () => showProject(await api.opened()));
 
   function openedNote(): Note {
-    if (!shown.note) throw new Error('no note is open');
-    return shown.note;
+    if (!right.note) throw new Error('no note is open');
+    return right.note;
   }
 
   // For the smoke test: not in the app that ships (scripts/bundles.mjs).
   KONAI_NOTE_DEBUG: installDebug({
-    open,
+    open: right.open,
     treeAction: async (action, path, name) => {
       if (!tree) throw new Error('no folder is open');
       return tree.act(action, path, name);
@@ -465,20 +241,20 @@ export async function startShell(app: HTMLElement): Promise<void> {
     type: async (text) => typeAtEnd(openedNote().pane, text),
     paste: async (bytes, name) => pasteFile(openedNote().pane, bytes, name),
     drop: async (files) => dropFiles(openedNote().pane, files),
-    setView: views.choose,
+    setView: right.views.choose,
     find: async (query) => {
       openedNote().find();
       return findIn(app, query);
     },
-    bar: () => shown.note?.bar ?? null,
+    bar: () => right.note?.bar ?? null,
     selected: () => selectedIn(openedNote().pane),
     barAction: (which) => openedNote().answer(which),
     state: () => ({
-      file: shown.file,
-      kind: shown.kind,
-      dirty: shown.note?.dirty ?? false,
-      view: shown.note?.view ?? 'preview',
-      text: shown.note?.text() ?? null,
+      file: right.file,
+      kind: right.kind,
+      dirty: right.note?.dirty ?? false,
+      view: right.note?.view ?? 'preview',
+      text: right.note?.text() ?? null,
       tree: [...app.querySelectorAll<HTMLElement>('.tree [data-path]')].map((row) => row.dataset.path!),
     }),
   });

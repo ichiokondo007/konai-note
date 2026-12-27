@@ -2,11 +2,20 @@
 import type { Key } from '../core/i18n.ts';
 import { openKind } from '../core/openKind.ts';
 import { basename } from '../core/paths.ts';
+import type { MessageLine } from './messageLine.ts';
 
 /** Does it, and tells the person a failure. */
 export interface OsRequests {
   openWithOs(path: string): void;
   revealInFolder(path: string): void;
+}
+
+export function createOsRequests(message: MessageLine): OsRequests {
+  const api = window.konaiNote;
+  return {
+    openWithOs: (path) => { api.openWithOs(path).catch((cause: unknown) => message.tell('openWithOsFailed', cause)); },
+    revealInFolder: (path) => { api.revealInFolder(path).catch((cause: unknown) => message.tell('revealFailed', cause)); },
+  };
 }
 
 export interface OsAction { label: string; run(): void }

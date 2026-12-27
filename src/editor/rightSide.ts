@@ -1,0 +1,258 @@
+// What is open on the right: one thing at a time, a note, another file or nothing. It is changed in turns, and a note
+// that cannot be saved stays there, with what was typed.
+import { crepeLabels, type Key } from '../core/i18n.ts';
+import { basename } from '../core/paths.ts';
+import { element } from './dom.ts';
+import { showFile, type FileView } from './fileView.ts';
+import type { Frame } from './frame.ts';
+import type { GoOn } from './goOn.ts';
+import { keepingFocus } from './keepFocus.ts';
+import { createNewNoteHint } from './newNoteHint.ts';
+import { openNote, type Note } from './note.ts';
+import type { OsRequests } from './osActions.ts';
+import type { Turns } from './turns.ts';
+import { createViewChoice, VIEW_MESSAGES, type ViewChoice } from './viewChoice.ts';
+import { noticeView } from './viewers.ts';
+
+export interface RightSide {
+  /** What is there; null: nothing. */
+  readonly file: string | null;
+  /** See FileView; also `failed`, or `none`. */
+  readonly kind: string;
+  /** When that is a note. */
+  readonly note: Note | null;
+  /** The views of the note. */
+  readonly views: ViewChoice;
+  /** In its turn, as the person asked: not when they have asked for another one by then. */
+  open(path: string): Promise<void>;
+  /** Opens a note that was just made, ready to type in. */
+  openNew(path: string): Promise<void>;
+  /** The files that are still waiting for their turn are not opened. */
+  dropWaiting(): void;
+  /** Saves the note, as the person asked: when that was the way out, what they wanted before goes on. */
+  save(): Promise<void>;
+  /** Opens the search in what is there. */
+  find(): void;
+  /** There is a note in the list, or none: then the empty side says how to make one. */
+  listed(seesNote: boolean): void;
+  /** The language is another one: it is put on what is there in its turn. */
+  relabel(): Promise<void>;
+
+  // The rest is for a turn that has begun (Turns).
+  /** Shows path in the place of what is there, when that can be left. */
+  show(path: string): Promise<void>;
+  /** Saves the note. Gives why it cannot be saved, which the person is told, or null. */
+  flush(): Promise<Key | null>;
+  /** The same, and empties the side when it is saved. */
+  close(): Promise<Key | null>;
+  /** Empties the side, and saves nothing. */
+  drop(): Promise<void>;
+}
+
+export interface RightSideHost {
+  /** path is there, or on its way: the list is to mark it. */
+  onShown(path: string, keyboard: 'follows' | 'stays'): void;
+  onNewNote(): void;
+}
+
+/** What is on the right. kind may also be `failed`, or `none`. */
+interface Shown extends FileView { file: string | null }
+const NOTHING: Shown = { file: null, kind: 'none', note: null };
+
+/** What the bottom bar says when something about the note did not work. */
+const NOTE_MESSAGES: Key[] = ['notSavable', 'noteNotClosed', 'chooseAbove', 'answerFirst', 'textCopied', 'copyFailed', 'outsideFailed', ...VIEW_MESSAGES];
+
+export function createRightSide(
+  frame: Frame, say: (key: Key, vars?: Record<string, string>) => string, { turns, goOn, os }: { turns: Turns; goOn: GoOn; os: OsRequests }, on: RightSideHost,
+): RightSide {
+  const { content, message, settings } = frame;
+  const { inTurn } = turns;
+  let shown = NOTHING;
+  const noteNow = (): Note | null => shown.note;
+  const views = createViewChoice(frame, noteNow);
+  const hint = createNewNoteHint(content, say, on.onNewNote);
+  let seesNote = true;
+  // Not while a file is on its way.
+  const showHint = (): void => hint.show(shown === NOTHING && !seesNote && !content.querySelector('.host'));
+
+  /** The file asked for last: one that was asked for before it and is still waiting is not opened. */
+  let wanted: string | null = null;
+  /** Saves the person has asked for that are on their way. */
+  let trying = 0;
+  function open(path: string): Promise<void> {
+    wanted = path;
+    goOn.forget();
+    return inTurn('failed', async () => {
+      if (wanted !== path) return;
+      message.clear();
+      await show(path);
+      if (shown.file === path || shown.note?.bar !== 'failed') return;
+      goOn.later(path, async () => {
+        await open(path);
+        // From the bar that is gone, back to where it was asked for.
+        if (document.activeElement === document.body) frame.list.focus({ preventScroll: true });
+      });
+    });
+  }
+
+  async function openNew(path: string): Promise<void> {
+    await open(path);
+    // Not when the person has gone on to something else.
+    if (shown.file === path && document.activeElement === frame.list) shown.note?.focus();
+  }
+
+  /** Does what saves the open note. Gives why it cannot be saved, which the person is told, or null. */
+  async function saving(work: 'flush' | 'close'): Promise<Key | null> {
+    try {
+      await shown.note?.[work]();
+      return null;
+    } catch (cause) {
+      const bar = shown.note?.bar ?? null;
+      const failure = bar === null ? 'noteNotClosed' : bar === 'failed' ? 'chooseAbove' : 'answerFirst';
+      message.tell(failure, cause);
+      return failure;
+    }
+  }
+
+  async function close(): Promise<Key | null> {
+    const failure = await saving('close');
+    if (!failure) empty();
+    return failure;
+  }
+
+  function empty(): void {
+    shown.text?.close();
+    shown = NOTHING;
+    message.clear(NOTE_MESSAGES);
+    frame.showPath('');
+    frame.showSaveState(null);
+    views.show(null);
+    content.replaceChildren();
+    showHint();
+  }
+
+  async function show(path: string, keyboard: 'follows' | 'stays' = 'follows'): Promise<void> {
+    // The note that is open stays as it is, with its undo history.
+    if (shown.note?.path !== path && await close()) return;
+    on.onShown(path, keyboard);
+    if (shown.note) return;
+    frame.showPath(path);
+    const host = element('div', 'host');
+    // Also in the place of the hint.
+    content.replaceChildren(host);
+    try {
+      shown = { file: path, ...await showFile(host, path, { say, message, os, openNote: (text) => openShownNote(host, path, text) }) };
+      // A notice that came while it was being opened found no note to tell.
+      void shown.note?.checkFile();
+    } catch (cause) {
+      console.error(cause);
+      host.replaceChildren(noticeView(say('failed')));
+      shown = { file: path, kind: 'failed', note: null };
+    }
+  }
+
+  /** Shows path anew, in the place of what is there of it. */
+  async function showAgain(path: string): Promise<void> {
+    empty();
+    await show(path, 'stays');
+  }
+
+  async function openShownNote(host: HTMLElement, path: string, text: string): Promise<Note> {
+    /** Takes away what was said last of files that were to be pictures in it. */
+    let forgetRefusal = (): void => {};
+    const note = await openNote(host, path, text, settings.now.view, {
+      say,
+      labels: () => crepeLabels(settings.now.lang),
+      onState: (state) => {
+        frame.showSaveState(state);
+        // What the person was told of the note is over.
+        if (state === 'saved') message.clear(NOTE_MESSAGES);
+        // Saved by itself: the person may be busy with something else by now.
+        if (state === 'unsaved' || (state === 'saved' && trying === 0)) goOn.forget();
+      },
+      onView: views.show,
+      onFrontMatter: () => void views.showFrontMatter(),
+      onRefused: (why, more = 0) => {
+        if (why === null) forgetRefusal();
+        else if (more > 0) forgetRefusal = message.show('morePictures', () => ({ first: say(why), count: String(more) }));
+        else forgetRefusal = message.show(why);
+      },
+      onOutsideFailed: (cause) => message.tell('outsideFailed', cause),
+      onMoved: (to) => {
+        shown = { ...shown, file: to };
+        frame.showPath(to);
+        on.onShown(to, 'stays');
+        goOn.now();
+      },
+      onRetry: () => void save(note),
+      onCopy: () => {
+        window.konaiNote.copyText(note.text()).then(() => message.show('textCopied'), (cause: unknown) => message.tell('copyFailed', cause));
+      },
+      onDiscard: () => void giveUp(note),
+      onUnreadable: () => void inTurn('failed', async () => {
+        if (shown.note !== note) return;
+        await note.discard();
+        await showAgain(note.path);
+      }),
+    });
+    return note;
+  }
+
+  /** The person has asked for it: when that was the way out, what they wanted before goes on. */
+  async function save(note = shown.note): Promise<void> {
+    if (!note) return;
+    trying++;
+    await note.save();
+    trying--;
+    if (shown.note === note && note.bar === null) goOn.now();
+  }
+
+  /** After asking: what cannot be saved is dropped, and the file is shown as it is, or what the person wanted before. */
+  function giveUp(note: Note): Promise<void> {
+    return inTurn('failed', async () => {
+      if (shown.note !== note) return;
+      const { path } = note;
+      const ask = (gone: boolean): Promise<boolean> => window.konaiNote.confirm(say(gone ? 'discardAll' : 'discardConfirm', { name: basename(path) }), say('discardChanges'));
+      if (!await note.giveUp(ask)) return;
+      empty();
+      if (goOn.now()) return;
+      await show(path, 'stays');
+      shown.note?.focus();
+    });
+  }
+
+  function relabel(): Promise<void> {
+    showHint();
+    return keepingFocus(content, noteNow, () => inTurn('viewFailed', async () => {
+      await shown.note?.relabel();
+      shown.text?.relabel();
+      // A message in the place of a file.
+      if (shown.file !== null && !shown.note && content.querySelector('.notice')) await showAgain(shown.file);
+    }));
+  }
+
+  return {
+    get file() { return shown.file; },
+    get kind() { return shown.kind; },
+    get note() { return shown.note; },
+    views,
+    open,
+    openNew,
+    dropWaiting: () => { wanted = null; },
+    save,
+    find: () => (shown.note ?? shown.text)?.find(),
+    listed: (sees) => {
+      if (sees === seesNote) return;
+      seesNote = sees;
+      showHint();
+    },
+    relabel,
+    show,
+    flush: () => saving('flush'),
+    close,
+    drop: async () => {
+      await shown.note?.discard();
+      empty();
+    },
+  };
+}
