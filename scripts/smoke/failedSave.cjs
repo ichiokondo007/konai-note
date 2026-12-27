@@ -199,6 +199,8 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   answers.list = real.list;
   await click(wc, '.bar button:nth-of-type(3)');
   await expectSoon('save:stuck:late-name:asks-again', input, ['b-2.md', 'b-2']);
+  press(wc, 'S', ['control']);
+  await expectSoon('save:stuck:again:beside-the-name', async () => [await input(), /ディスクに空きがありません.*もう一度試しましたが、保存できませんでした（\d+:\d+:\d+）$/.test(await said())], [['b-2.md', 'b-2'], true]);
   await keys('Escape');
   await failLogged('save:stuck:late-name');
 
@@ -225,6 +227,23 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   menuItem(wc, '編集', '元に戻す');
   await expectSoon('save:stuck:pictures:undo', async () => [(await text()).includes('Z'), disk('pic.md').includes('Z')], [false, false]);
   await failLogged('save:stuck:pictures');
+
+  // --- One picture written in two ways: each is looked for by its own ---
+  await debug('open', 'docs/both.md');
+  /** Which are there: a file of one pixel, or what is shown for one that was not found. */
+  const found = () => js(`[...document.querySelectorAll('.content img[src]')].filter((img) => !img.matches('.ProseMirror-separator')).map((img) => img.naturalWidth === 1)`);
+  await expectSoon('save:stuck:both:before', found, Array(8).fill(true));
+  await type('Z');
+  await until(bar, Boolean);
+  await js(`document.querySelectorAll('.bar button')[2].click()`);
+  await until(input, Boolean);
+  enter();
+  const absolute = [false, true, false, true, false, true, false, true];
+  await expectSoon('save:stuck:both', async () => [await file(), await found()], ['both.md', absolute]);
+  await debug('open', 'README.md');
+  await debug('open', 'both.md');
+  await expectSoon('save:stuck:both:reopened', async () => [await file(), await found()], ['both.md', absolute]);
+  await failLogged('save:stuck:both');
 
   // --- Typed and pasted while the new file is being made: in the new one, with links from there ---
   await debug('open', 'docs/a.md');
@@ -335,6 +354,25 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   await expectSoon('save:stuck:gone:by-itself', async () => [await bar(), disk('docs/b.md') === await text(), (await text()).includes('四五六')], [null, true, true]);
   await failLogged('save:stuck:gone');
 
+  // --- Where one wanted to go is renamed or deleted: the note stays ---
+  answers.trash = async (_e, rel) => fs.rmSync(path.join(dir, rel));
+  for (const [action, target, name] of [['rename', 'windows.md', 'moved.md'], ['delete', 'moved.md']]) {
+    unlock = lock('docs');
+    await type('行');
+    await until(bar, Boolean);
+    await click(wc, row(target));
+    await expectSoon(`save:stuck:target:${action}:leave`, message, CHOOSE);
+    await debug('treeAction', action, target, name);
+    check(`save:stuck:target:${action}:done`, disk(target) === null, 'it is still there');
+    unlock();
+    await js(`document.querySelector('.bar button').click()`);
+    await expectSoon(`save:stuck:target:${action}:saved`, async () => [await bar(), await status()], [null, '保存済み']);
+    await sleep(300);
+    check(`save:stuck:target:${action}`, await file() === 'docs/b.md', await file());
+  }
+  answers.trash = real.trash;
+  await failLogged('save:stuck:target');
+
   // --- Closing the window: the question that there is, and with "no" the bar ---
   unlock = lock('docs');
   await type('七');
@@ -356,4 +394,26 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   await expectSoon('save:stuck:folder:goes-on', async () => [(await debug('state')).tree, disk('docs/b.md').includes('七')], [['other.md'], false]);
   await failLogged('save:stuck:folder');
   unlock();
+
+  // --- Two presses on "try again" open the other folder once ---
+  const pick = (folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+    menuItem(wc, 'ファイル', 'フォルダを開く…');
+  };
+  pick(dir);
+  await expectSoon('save:stuck:twice:back', async () => (await debug('state')).tree.includes('README.md'), true);
+  unlock = lock('docs');
+  await debug('open', 'docs/b.md');
+  await type('八');
+  await until(bar, Boolean);
+  pick(path.join(dir, '..', 'other'));
+  await expectSoon('save:stuck:twice:leave', message, CHOOSE);
+  unlock();
+  const opens = counted('openPicked');
+  await js(`(() => { const again = document.querySelector('.bar button'); again.click(); again.click(); })()`);
+  await expectSoon('save:stuck:twice', async () => [(await debug('state')).tree, disk('docs/b.md').includes('八')], [['other.md'], true]);
+  await sleep(500);
+  check('save:stuck:twice:once', opens.count() === 1 && await message() === '', `${opens.count()} times, ${await message()}`);
+  opens.stop();
+  await failLogged('save:stuck:twice');
 };

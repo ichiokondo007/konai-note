@@ -153,9 +153,16 @@ export async function startShell(app: HTMLElement): Promise<void> {
   let wanted: string | null = null;
   /**
    * What the person wanted when the note could not be saved and left. It goes on when they have found a way out (another
-   * name, or giving up), unless they have typed or done something else since.
+   * name, trying again or giving up), unless they have typed or done something else since. path: the file it is about.
    */
-  let goOn: (() => Promise<void>) | null = null;
+  let goOn: { path: string | null; run(): Promise<void> } | null = null;
+  /** Once: two presses on a button must not do it twice. Gives whether there was something. */
+  function proceed(): boolean {
+    const next = goOn;
+    goOn = null;
+    void next?.run();
+    return next !== null;
+  }
   /** Saves the person has asked for that are on their way. */
   let trying = 0;
   function open(path: string): Promise<void> {
@@ -166,10 +173,13 @@ export async function startShell(app: HTMLElement): Promise<void> {
       message.clear();
       await show(path);
       if (shown.file === path || shown.note?.bar !== 'failed') return;
-      goOn = async () => {
-        await open(path);
-        // From the bar that is gone, back to where it was asked for.
-        if (document.activeElement === document.body) list.focus({ preventScroll: true });
+      goOn = {
+        path,
+        run: async () => {
+          await open(path);
+          // From the bar that is gone, back to where it was asked for.
+          if (document.activeElement === document.body) list.focus({ preventScroll: true });
+        },
       };
     });
   }
@@ -339,7 +349,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
         fileName.textContent = basename(to);
         showPath(to);
         tree?.select(to, 'stays');
-        void goOn?.();
+        proceed();
       },
       onRetry: () => void save(note),
       onCopy: () => {
@@ -360,7 +370,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     trying++;
     await note.save();
     trying--;
-    if (shown.note === note && note.bar === null) void goOn?.();
+    if (shown.note === note && note.bar === null) proceed();
   }
 
   /** After asking: what cannot be saved is dropped, and the file is shown as it is, or what the person wanted before. */
@@ -370,12 +380,9 @@ export async function startShell(app: HTMLElement): Promise<void> {
       const { path } = note;
       const ask = (gone: boolean): Promise<boolean> => api.confirm(say(gone ? 'discardAll' : 'discardConfirm', { name: basename(path) }), say('discardChanges'));
       if (!await note.giveUp(ask)) return;
-      if (goOn) {
-        empty();
-        void goOn();
-        return;
-      }
-      await showAgain(path);
+      empty();
+      if (proceed()) return;
+      await show(path, 'stays');
       shown.note?.focus();
     });
   }
@@ -414,6 +421,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
       if (file !== null) await show(file, 'stays');
       throw cause;
     }
+    // It is not there any more.
+    if (goOn?.path && isWithin(goOn.path, path)) goOn = null;
     if (file !== null && movedTo !== null) await show(movedTo + file.slice(path.length));
     return null;
   }
@@ -467,7 +476,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   async function openPicked(): Promise<void> {
     // Before the main process changes folders: what is written later would go into the new one.
     if (await close()) {
-      if (shown.note?.bar === 'failed') goOn = () => inTurn('folderFailed', openPicked);
+      if (shown.note?.bar === 'failed') goOn = { path: null, run: () => inTurn('folderFailed', openPicked) };
       return;
     }
     await showProject(await api.openPicked());

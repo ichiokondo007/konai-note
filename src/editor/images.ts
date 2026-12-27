@@ -115,8 +115,12 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
   const version = ++opened;
   /** What is shown now for each outside picture, by what is written in the note. key: what it says; null: it is there. */
   const outside = new Map<string, { url: string; key: Key | null }>();
-  /** What is written in the note for each picture of the project, by the URL that shows it. */
+  /**
+   * The URL that shows each picture of the project, by what is written in the note. No two have the same, also when they
+   * lead to one file: from another folder they may not.
+   */
   const inside = new Map<string, string>();
+  let insides = 0;
   /** The URL of those that were not found, in the place of which something else is shown. */
   const lost = new WeakMap<HTMLImageElement, string>();
   let closed = false;
@@ -208,16 +212,15 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
     if (/^data:image\//i.test(src)) return src;
     const path = resolveLink(place.now(), src);
     if (path === null) return notFound;
-    const url = `${assetUrl(path)}?${version}`;
-    inside.set(url, src);
+    const url = inside.get(src) ?? `${assetUrl(path)}?${version}-${++insides}`;
+    inside.set(src, url);
     return url;
   }
 
   return {
     domUrl,
     moved: () => {
-      // Two ways to write one picture may part now: all are read before one is written.
-      const before = new Map(inside);
+      const before = new Map([...inside].map(([src, url]) => [url, src]));
       inside.clear();
       for (const img of root.querySelectorAll('img')) {
         const shown = img.getAttribute('src') ?? '';

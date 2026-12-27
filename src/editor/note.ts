@@ -229,8 +229,8 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
       try {
         await write(standing(bar));
       } catch (cause) {
-        // The same bar as before would leave the person wondering.
-        if (request.cause === 'key' && bar === before) failedBar?.again();
+        // The same bar as before would leave the person wondering, and under the name input another one is not seen.
+        if (request.cause === 'key' && bar?.kind === 'failed' && (bar === before || failedBar?.asking)) failedBar?.again(bar.why);
         throw cause;
       }
     }

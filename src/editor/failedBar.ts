@@ -29,8 +29,8 @@ export interface FailedBar {
   readonly asking: boolean;
   /** Puts the keyboard on the first button, which tries again. */
   focus(): void;
-  /** The person has tried again, and it failed for the same reason: says so, each time in other words (the time). */
-  again(): void;
+  /** The person has tried again, and it failed: says so, each time in other words (the time), also beside the input. */
+  again(why: FailureReason): void;
   /** Gives up asking. */
   close(): void;
 }
@@ -48,6 +48,8 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
   const [first, , another] = element.querySelectorAll('button');
   let asking = false;
   let input: NameInput | null = null;
+  /** Where that is said while the name is typed. */
+  let answer: HTMLElement | null = null;
 
   async function askName(): Promise<void> {
     if (asking) return;
@@ -79,6 +81,9 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
       warning.textContent = say('saveAsLinks');
       where.append(warning);
     }
+    answer = document.createElement('div');
+    answer.className = 'warning';
+    where.append(answer);
     const place = document.createElement('div');
     element.replaceChildren(where, place);
     input = openNameInput(place, {
@@ -98,6 +103,7 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
       },
       closed: (focused) => {
         input = null;
+        answer = null;
         asking = false;
         element.replaceChildren(...before);
         if (focused) another!.focus();
@@ -111,9 +117,11 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
     element,
     get asking() { return asking; },
     focus: () => { if (!asking) first!.focus(); },
-    again: () => {
+    again: (why) => {
       const time = new Date().toLocaleTimeString(document.documentElement.lang);
-      text.textContent = `${say('notSaved', { why: say(REASONS[reason]) })} — ${say('savedNotAgain', { time })}`;
+      const said = `${say('notSaved', { why: say(REASONS[why]) })} — ${say('savedNotAgain', { time })}`;
+      text.textContent = said;
+      if (answer) answer.textContent = said;
     },
     close: () => input?.close(),
   };
