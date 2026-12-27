@@ -17,6 +17,7 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const { changingView } = require('./changingView.cjs');
 const { failedSave } = require('./failedSave.cjs');
 const { latePicture } = require('./latePicture.cjs');
 const { daily } = require('./daily.cjs');
@@ -3359,7 +3360,7 @@ const steps = {
   ],
   outside: [outside],
   images: [images, imagesBlocked, emptyParagraphs],
-  view: [view],
+  view: [view, changingView({ answers, check, expectSoon, kept, menuItem, noteTools, until })],
   daily: [...windowChecks({ check, click, dialog, expectSoon, kept, menuItem, press, shot, sleep, until, windowGone }), daily({ answers, check, click, expectSoon, language: { edit: '編集', find: '検索' }, menuItem, noteTools, press, shot, sleep, typingTools, until })],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };

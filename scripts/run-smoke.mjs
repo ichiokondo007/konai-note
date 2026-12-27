@@ -189,6 +189,11 @@ const STEPS = {
       'find.md': `# API\n\nthe api, **A**PI and\\\napi\n\n| api | b |\n| --- | --- |\n| x | Api |\n\n\`\`\`ts\n${lines(300, (i) => `api(${i});`).join('\n')}\n\`\`\`\n`,
       'large.md': `# 大きいノート\n\n${lines(8000, (i) => `${i} 番目の段落です。少し長く書く。`).join('\n\n')}\n`,
       'huge.md': `# とても大きいノート\n\n${lines(24000, (i) => `${i} 番目の段落です。少し長く書く。`).join('\n\n')}\n`,
+    })], [project('changing', {
+      'failing.md': '# F\n\none\n',
+      'front.md': '---\ntitle: a\n---\n# F\n\none\n',
+      // Opens in the source view, whatever was chosen before.
+      'large.md': `# 大きいノート\n\n${lines(8000, (i) => `${i} 番目の段落です。少し長く書く。`).join('\n\n')}\n`,
     })]];
   },
   daily: () => {

@@ -45,16 +45,19 @@ export function createViewChoice({ content, message, settings, showViews }: Fram
       // The next note opens in it, unless that is large.
       if (view !== settings.now.view) settings.change({ view });
     } catch (cause) {
-      message.tell('viewFailed', cause);
+      // Not over the next note.
+      if (opened() === note) message.tell('viewFailed', cause);
+      else console.error(cause);
     } finally {
       if (coming === view) coming = null;
     }
   }
 
   async function showFrontMatter(): Promise<void> {
-    await choose('source');
     const note = opened();
-    if (!note || !('goTo' in note.pane)) return;
+    await choose('source');
+    // The cursor of the next note stays where it is.
+    if (!note || opened() !== note || !('goTo' in note.pane)) return;
     note.pane.goTo(0);
     note.focus();
   }
