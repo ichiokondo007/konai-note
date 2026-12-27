@@ -1,5 +1,5 @@
 # The parts of check-installer.mjs that need Windows itself. `-Do <what>`; what goes in and out is JSON.
-param([string]$Do, [string]$File = '', [string]$Arguments = '', [string]$Key = 'Environment', [string]$Name = 'Path', [switch]$Machine)
+param([string]$Do, [string]$File = '', [string]$Arguments = '', [string]$Key = 'Environment', [string]$Name = 'Path', [switch]$Machine, [switch]$Tell)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
 
@@ -15,6 +15,12 @@ public static class Reg {
   [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegQueryValueExW(IntPtr key, string name, IntPtr reserved, out int type, byte[] data, ref int size);
   [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegSetValueExW(IntPtr key, string name, int reserved, int type, byte[] data, int size);
   [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegDeleteValueW(IntPtr key, string name);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr window, int message, IntPtr wParam, string lParam, int flags, int ms, out IntPtr result);
+  /// WM_SETTINGCHANGE to all windows.
+  public static void Tell() {
+    IntPtr result;
+    SendMessageTimeoutW(new IntPtr(0xFFFF), 0x1A, IntPtr.Zero, "Environment", 2, 5000, out result);
+  }
   static IntPtr Open(bool machine, string key, int access) {
     IntPtr handle;
     int error = RegOpenKeyExW(new IntPtr(machine ? unchecked((int)0x80000002) : unchecked((int)0x80000001)), key, 0, access | 0x100, out handle);
@@ -50,6 +56,20 @@ switch ($Do) {
     $value = [Console]::In.ReadToEnd() | ConvertFrom-Json
     Get-Native
     if ($null -eq $value) { [Reg]::Set($Key, $Name, -1, $null) } else { [Reg]::Set($Key, $Name, $value.type, [Convert]::FromBase64String($value.data)) }
+    if ($Tell) { [Reg]::Tell() }
+  }
+  # The names of the installations of konai-note, for this person and for all, as Windows Settings lists them.
+  'installed' {
+    $keys = foreach ($root in 'HKCU:\Software', 'HKLM:\Software', 'HKLM:\Software\WOW6432Node') { "$root\Microsoft\Windows\CurrentVersion\Uninstall\*" }
+    $names = @(Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Where-Object { "$($_.DisplayName)" -like 'konai-note*' } | ForEach-Object { $_.PSPath })
+    [Console]::Out.Write($names -join "`n")
+  }
+  # What an installer that has added the folder -File for this person leaves in the registry.
+  'remember' {
+    $null = New-Item -Path "HKCU:\$Key" -Force
+    $null = New-ItemProperty -Path "HKCU:\$Key" -Name AddToPath -Value 1 -PropertyType DWord
+    $null = New-ItemProperty -Path "HKCU:\$Key" -Name Mode -Value CurrentUser
+    $null = New-ItemProperty -Path "HKCU:\$Key" -Name PathEntry -Value $File
   }
   # Runs a program until it and all that it has started have ended: an uninstaller goes on in a copy of itself.
   'run' {

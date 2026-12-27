@@ -12,7 +12,8 @@
 #
 # /ADDTOPATH=1 and /ADDTOPATH=0 choose without the page. A silent install without it keeps the earlier choice, or
 # changes nothing. Exit codes of a silent install that is done, but could not change the PATH: 3 it could not be read or
-# written, 4 it would be too long, 5 the folder's name cannot be in a PATH.
+# written, 4 it would be too long, 5 the folder's name cannot be in a PATH. A silent uninstall says 3, too; as it goes on
+# in a copy of itself, only with _?=<folder> does whoever started it get that.
 
 !include LogicLib.nsh
 !include FileFunc.nsh
@@ -441,8 +442,12 @@ FunctionEnd
         ${EndIf}
       ${EndIf}
       System::Store L
-      ${If} $konaiResult != ""
-      ${AndIfNot} ${Silent}
+      ${If} $konaiResult == ""
+        # Done, or nothing to do.
+      ${ElseIf} ${Silent}
+        # An update never comes here: its installer would take this for a failed uninstall.
+        SetErrorLevel 3
+      ${Else}
         !insertmacro konaiTell "PATH を読めないか書けないので、変えていません。次のフォルダが残っていたら、手で取り除いてください。$\r$\n$INSTDIR" "The PATH could not be read or written and is unchanged. If this folder is still in it, take it out by hand:$\r$\n$INSTDIR"
       ${EndIf}
     ${EndIf}

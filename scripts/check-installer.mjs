@@ -1,9 +1,10 @@
 // Checks on Windows what the installer in dist/ does to the person's PATH (build/installer.nsh): it really installs,
 // updates and uninstalls, silently, with many kinds of PATH, and compares the value in the registry byte for byte.
 // It also types `konai-note .` in cmd and PowerShell. It changes the registry of whoever runs it, and puts it back at
-// the end: only for CI, or with --change-my-path. A page of the installer is not seen here: docs/e2e.md.
+// the end, but not when it is interrupted: so it runs in GitHub Actions only. The installer's page is not seen here:
+// docs/e2e.md.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -14,8 +15,8 @@ if (process.platform !== 'win32') {
   console.error('check-installer: only on Windows');
   process.exit(1);
 }
-if (process.env.CI !== 'true' && !process.argv.includes('--change-my-path')) {
-  console.error('check-installer: this installs and uninstalls konai-note and changes your PATH on the way. If you want that: --change-my-path');
+if (process.env.GITHUB_ACTIONS !== 'true') {
+  console.error('check-installer: only in GitHub Actions: it changes the PATH of whoever runs it, and interrupted, it would not put it back');
   process.exit(1);
 }
 
@@ -134,15 +135,18 @@ async function typeIn(shell, program, args, input, project, env) {
   }
 }
 
+const BEFORE = '%USERPROFILE%\\bin;"C:\\Program Files\\a b";;C:\\日本語 é;%NO_SUCH_THING%\\z;c:\\X\\;;';
+
 /** Everything that happens to one installation, over a PATH with all that may be in one. */
 async function life() {
-  const BEFORE = '%USERPROFILE%\\bin;"C:\\Program Files\\a b";;C:\\日本語 é;%NO_SUCH_THING%\\z;c:\\X\\;;';
   const before = value(BEFORE);
   const one = join(temp, 'one 1', 'konai-note');
   const two = join(temp, 'ノート', 'konai-note');
   setPath(before);
   checkInstalled(one, install(one));
   checkPath('a silent install that says nothing leaves the PATH', before);
+  check('an installation is seen by what refuses to run over one', windows('installed') !== '', 'nothing found');
+  copyFileSync(join(one, 'Uninstall konai-note.exe'), UNINSTALLER);
 
   const listener = spawn('powershell.exe', [...POWERSHELL, 'listen'], { stdio: ['ignore', 'pipe', 'inherit'] });
   let heard = '';
@@ -178,71 +182,89 @@ async function life() {
     return ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
   }, () => '', project, env);
 
-  checkInstalled(one, install(one));
-  checkPath('an update keeps the choice, with one entry', added);
   const LATER = `${BEFORE};${one};C:\\later`;
   setPath(value(LATER));
-  checkInstalled(one, install(one, '--updated'));
-  checkPath('an update leaves an entry that someone has added after it', value(LATER));
-  checkInstalled(two, install(two));
+  checkInstalled(one, install(one));
+  checkPath('an update keeps the choice, with one entry, where it was', value(LATER));
+  checkInstalled(two, install(two, '--updated'));
   checkPath('another folder takes the place of the old one', value(`${BEFORE};C:\\later;${two}`));
   checkInstalled(two, install(two, '/ADDTOPATH=0'));
   checkPath('/ADDTOPATH=0 takes it out', value(`${BEFORE};C:\\later`));
-  checkInstalled(two, install(two));
-  checkPath('an update keeps that choice, too', value(`${BEFORE};C:\\later`));
-  setPath(before);
-  checkInstalled(two, install(two, '/ADDTOPATH=1'));
-  uninstall(two);
-  checkPath('after uninstalling, the PATH is what it was', before);
-  check('nothing of ours is left in the registry', own('AddToPath') === null && own('PathEntry') === null, 'the key is still there');
+  checkInstalled(two, install(two, '/ADDTOPATH=yes'));
+  checkPath('/ADDTOPATH=yes counts for nothing, and an update keeps the choice not to add', value(`${BEFORE};C:\\later`));
 }
 
 /** Installs over `before`, looks at the PATH, uninstalls, and looks again: it is to be `before`. */
-function over(name, folder, before, wanted, exit = 0, options = '') {
+function over(name, folder, before, wanted, options = '') {
   setPath(before);
-  checkInstalled(folder, install(folder, `/ADDTOPATH=1 ${options}`), exit);
+  checkInstalled(folder, install(folder, `/ADDTOPATH=1 ${options}`));
   checkPath(`${name}: installed`, wanted);
   uninstall(folder, options || undefined);
   checkPath(`${name}: uninstalled`, before);
+  check(`${name}: nothing of ours is left in the registry`, own('AddToPath') === null && own('PathEntry') === null, 'the key is still there');
 }
 
+/** The installer puts the app there, leaves the PATH, and says why. */
+function refused(name, folder, before, exit) {
+  setPath(before);
+  checkInstalled(folder, install(folder, '/ADDTOPATH=1'), exit);
+  checkPath(`${name}: refused`, before);
+  check(`${name}: no entry is remembered`, own('PathEntry') === null, show(own('PathEntry')));
+}
+
+/** The uninstaller alone, when nothing is installed: over a PATH in which something has happened to our entry, folder. */
+function uninstallOver(name, folder, before, wanted, exit = 0) {
+  setPath(before);
+  windows('remember', ['-File', folder, '-Key', OWN_KEY]);
+  // With _?= it does not go on in a copy, and its exit status is seen.
+  const status = Number(windows('run', ['-File', UNINSTALLER, '-Arguments', `/S /currentuser _?=${folder}`]));
+  check(`${name}: exit ${exit}`, status === exit, `exit ${status}`);
+  checkPath(name, wanted);
+}
+
+const there = windows('installed');
+if (there !== '' || own('AddToPath') !== null) {
+  console.error(`check-installer: konai-note is installed here already. ${there}`);
+  process.exit(1);
+}
 const temp = mkdtempSync(join(realpathSync.native(tmpdir()), 'konai-note-installer-'));
+/** The uninstaller, kept for uninstallOver. */
+const UNINSTALLER = join(temp, 'uninstaller.exe');
 const original = userPath();
 const machine = machinePath();
 console.log(`the PATH before: ${show(original)}`);
 try {
-  if (own('AddToPath') !== null) throw new Error('konai-note is installed here already');
   await life();
 
   const folder = join(temp, 'x', 'konai-note');
   const after = (text, type) => value(`${text};${folder}`, type);
-  over('REG_SZ stays REG_SZ', folder, value('C:\\a;C:\\%b', REG_SZ), after('C:\\a;C:\\%b', REG_SZ));
-  const long = Array.from({ length: 400 }, (_, i) => `C:\\a long PATH\\folder ${i}`).join(';');
-  over(`a PATH of ${long.length} characters`, folder, value(long), after(long));
+  const long = [BEFORE, ...Array.from({ length: 400 }, (_, i) => `C:\\a long PATH\\folder ${i}`), ';'].join(';');
+  over(`all that may be in a PATH, ${long.length} characters`, folder, value(long), after(long));
   over('no PATH at all', folder, null, value(folder));
-  over('an empty PATH', folder, value(''), value(folder));
+  // All in one: each of them alone would do for a second entry.
+  const written = `"%USERPROFILE%\\${relative(realpathSync.native(homedir()), folder).toUpperCase()}\\"`;
+  const before = value(`C:\\a;${written};C:\\b`);
+  over('there before, with a %VARIABLE%, in capitals, in quotes, with a \\', folder, before, before);
 
-  const byVariable = `%USERPROFILE%\\${relative(realpathSync.native(homedir()), folder)}`;
-  for (const [how, entry] of [['the same', folder], ['in capitals, with a \\', `${folder.toUpperCase()}\\`], ['in quotes', `"${folder}"`], ['with a %VARIABLE%', byVariable]]) {
-    const there = value(`C:\\a;${entry};C:\\b`);
-    over(`there before, ${how}`, folder, there, there);
-  }
+  uninstallOver('our entry, moved to the front, is taken out', folder, value(`${folder};C:\\a;;C:\\b`), value('C:\\a;;C:\\b'));
+  uninstallOver('our entry, edited by the person, stays', folder, value(`C:\\a;${folder}\\;C:\\b`), value(`C:\\a;${folder}\\;C:\\b`));
+  uninstallOver('an empty PATH that was there is empty again', folder, value(folder), value(''));
+  const binary = { type: REG_BINARY, data: Buffer.from('C:\\a\0', 'utf16le').toString('base64') };
+  uninstallOver('a PATH of another type stays', folder, binary, binary, 3);
+  windows('set', ['-Key', OWN_KEY, '-Name', 'PathEntry'], 'null');
 
   const full = 'C:\\0123456789;'.repeat(2500).slice(0, 32700);
-  over('too long for one more: refused', folder, value(full), value(full), 4);
-  const binary = { type: REG_BINARY, data: Buffer.from('C:\\a\0', 'utf16le').toString('base64') };
-  over('of another type: refused', folder, binary, binary, 3);
-  const cut = value('C:\\a\0C:\\b');
-  over('a NUL inside: refused', folder, cut, cut, 3);
-  const strange = join(temp, 'a;b', 'konai-note');
-  over('a folder with a ;: refused', strange, value('C:\\a'), value('C:\\a'), 5);
+  refused('too long for one more', folder, value(full), 4);
+  refused('a NUL inside', folder, value('C:\\a\0C:\\b'), 3);
+  refused('a folder with a ;', join(temp, 'a;b', 'konai-note'), value('C:\\a'), 5);
 
-  over('for all users', folder, value('C:\\a'), after('C:\\a'), 0, '/allusers');
+  // Over the one that is there for this person only.
+  over('for all users, and REG_SZ stays REG_SZ', folder, value('C:\\a;C:\\%b', REG_SZ), after('C:\\a;C:\\%b', REG_SZ), '/allusers');
   check('the PATH of the machine is what it was', same(machinePath(), machine), show(machinePath()));
 } catch (error) {
   check('all checks have run', false, error.stack);
 } finally {
-  setPath(original);
+  windows('set', ['-Tell'], JSON.stringify(original));
   checkPath('the PATH is put back', original);
   rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
