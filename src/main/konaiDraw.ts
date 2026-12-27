@@ -21,8 +21,8 @@ export type Found = { kind: 'ready' | 'old' | 'noAnswer'; program: Program; slow
 export interface KonaiDraw {
   /**
    * The first that is ready, else the first old one, else the first without an answer. What a program is, no answer
-   * included, is remembered as long as its file has the same time and size; again: all are asked anew. That it is not in
-   * the opened folder is looked at each time. An installer is passed over.
+   * included, is remembered as long as its file has the same time and size; again: all are asked anew (see render, too).
+   * That it is not in the opened folder is looked at each time. An installer is passed over.
    */
   find(o?: { again?: boolean }): Promise<Exclude<Found, { kind: 'installer' }>>;
   /**
@@ -35,8 +35,12 @@ export interface KonaiDraw {
    * signal was aborted before the start, and there will be none. After the start it changes nothing.
    */
   open(file: string, signal?: AbortSignal): Promise<'opened' | 'none' | 'old' | 'noAnswer' | 'failed' | 'stopped'>;
-  /** The bytes of the PNG; an old one draws, too. failed: also when konai-draw gives no answer. signal ends it at once, and it has failed then. */
-  render(file: string, signal: AbortSignal): Promise<Uint8Array | 'none' | 'failed'>;
+  /**
+   * The bytes of the PNG; an old one draws, too. noAnswer: konai-draw did not say what it is, now or before, and was not
+   * given the drawing. signal ends it at once, and it has failed then. isAnew: one that gave no answer before this is asked
+   * again, if there is no other that can draw.
+   */
+  render(file: string, signal: AbortSignal, isAnew?: boolean): Promise<Uint8Array | 'none' | 'noAnswer' | 'failed'>;
   /**
    * For the end of konai-note: stops what is asked or drawn, and resolves when all of that has ended and its files are
    * gone. Nothing is started any more after it. The windows of konai-draw stay.
@@ -254,13 +258,16 @@ function readAbout(bytes: Uint8Array | null): 'ready' | 'old' | null {
 /** What was asked of a program. */
 interface Answer { kind: 'ready' | 'old' | 'noAnswer' | 'none'; slow: boolean }
 
+/** That a program was asked. stamp: of its file at that time. is: what came of it; null: it could not be started. */
+interface Asked { stamp: string; answer: Promise<Answer | null>; is: Answer['kind'] | 'open' | null }
+
 /**
  * places: the files that may be konai-draw, the preferred first (drawPlaces). root: the opened folder. fixed: the only one
  * there is, for a check.
  */
 export function createKonaiDraw(o: { places(): string[]; root(): string | null; fixed?: Program; aboutMs?: number; renderMs?: number }): KonaiDraw {
   /** What each program is, by its file and arguments. Who asks while it is still open waits for the same answer. */
-  const asked = new Map<string, { stamp: string; answer: Promise<Answer | null>; open: boolean }>();
+  const asked = new Map<string, Asked>();
 
   /** Aborted by end. */
   const over = new AbortController();
@@ -322,41 +329,48 @@ export function createKonaiDraw(o: { places(): string[]; root(): string | null; 
 
   const keyOf = ({ command, args }: Program): string => [command, ...args].join('\n');
 
-  /** What a program that may be run is: as it is remembered, unless anew. */
-  function answerOf(program: Program, stamp: string, anew: boolean): Promise<Answer | null> {
+  /** What a program that may be run is: as it is remembered, unless isPast says that this is to be asked anew. */
+  function answerOf(program: Program, stamp: string, isPast: (before: Asked) => boolean): Promise<Answer | null> {
     const key = keyOf(program);
     const before = asked.get(key);
-    if (before?.stamp === stamp && (before.open || !anew)) return before.answer;
-    const now = { stamp, answer: ask(program).catch(() => null), open: true };
+    if (before?.stamp === stamp && (before.is === 'open' || !isPast(before))) return before.answer;
+    const now: Asked = { stamp, answer: ask(program).catch(() => null), is: 'open' };
     asked.set(key, now);
     void now.answer.then((answer) => {
-      now.open = false;
+      now.is = answer && answer.kind;
       if (answer === null && asked.get(key) === now) asked.delete(key);
     });
     return now.answer;
   }
 
   /** See find. After signal is aborted, none is asked any more. */
-  async function best(programs: Program[], anew: boolean, signal: AbortSignal): ReturnType<KonaiDraw['find']> {
+  async function best(programs: Program[], isPast: (before: Asked) => boolean, signal: AbortSignal): ReturnType<KonaiDraw['find']> {
     let found: Awaited<ReturnType<KonaiDraw['find']>> = { kind: 'none' };
     for (const { command, ...rest } of programs) {
       const there = await runnable(command);
       if (signal.aborted) return { kind: 'none' };
       if (there === null || there === 'installer') continue;
       const program = { ...rest, command: there.file };
-      const { kind, slow } = await answerOf(program, there.stamp, anew) ?? { kind: 'none', slow: false };
+      const { kind, slow } = await answerOf(program, there.stamp, isPast) ?? { kind: 'none', slow: false };
       if (kind === 'ready') return { kind, program, slow };
       if ((kind === 'old' && found.kind !== 'old') || (kind === 'noAnswer' && found.kind === 'none')) found = { kind, program, slow };
     }
     return found;
   }
 
-  const find = (anew: boolean, signal: AbortSignal): ReturnType<KonaiDraw['find']> => (
-    best(o.fixed ? [o.fixed] : o.places().map((command) => ({ command, args: [] })), anew, signal));
+  const find = (isPast: (before: Asked) => boolean, signal: AbortSignal): ReturnType<KonaiDraw['find']> => (
+    best(o.fixed ? [o.fixed] : o.places().map((command) => ({ command, args: [] })), isPast, signal));
+
+  /** For render with isAnew. An answer that comes after the start of this is a new one, whoever has asked for it. */
+  async function findAnew(signal: AbortSignal): ReturnType<KonaiDraw['find']> {
+    const past = new Set([...asked.values()].filter(({ is }) => is === 'noAnswer'));
+    const found = await find(() => false, signal);
+    return found.kind === 'noAnswer' ? find((before) => past.has(before), signal) : found;
+  }
 
   async function lookAt(file: string, signal: AbortSignal): Promise<Found> {
     if (await runnable(file) === 'installer') return { kind: 'installer' };
-    return best([{ command: file, args: [] }], true, signal);
+    return best([{ command: file, args: [] }], () => true, signal);
   }
 
   /** Aborted by the person or by end. */
@@ -369,7 +383,7 @@ export function createKonaiDraw(o: { places(): string[]; root(): string | null; 
   }
 
   return {
-    find: ({ again = false } = {}) => find(again, over.signal),
+    find: ({ again = false } = {}) => find(() => again, over.signal),
     look: async (file, signal) => {
       const stop = either(signal);
       const found = stop.aborted ? null : await orAborted(lookAt(file, stop), stop);
@@ -378,7 +392,7 @@ export function createKonaiDraw(o: { places(): string[]; root(): string | null; 
     open: async (file, signal) => {
       const stop = either(signal);
       const stopped = (): 'stopped' | 'failed' => (signal?.aborted ? 'stopped' : 'failed');
-      const found = stop.aborted ? null : await orAborted(find(false, stop), stop);
+      const found = stop.aborted ? null : await orAborted(find(() => false, stop), stop);
       if (found === null) return stopped();
       if (found.kind !== 'ready') return found.kind;
       const { command, args, env } = found.program;
@@ -398,10 +412,11 @@ export function createKonaiDraw(o: { places(): string[]; root(): string | null; 
       });
       return started ? 'opened' : forget(found.program);
     },
-    render: async (file, signal) => {
+    render: async (file, signal, isAnew = false) => {
       const stop = either(signal);
-      const found = stop.aborted ? null : await orAborted(find(false, stop), stop);
-      if (found === null || found.kind === 'noAnswer') return 'failed';
+      const found = stop.aborted ? null : await orAborted(isAnew ? findAnew(stop) : find(() => false, stop), stop);
+      if (found === null) return 'failed';
+      if (found.kind === 'noAnswer') return found.kind;
       if (found.kind === 'none' || !await mayRun(found.program.command)) return 'none';
       const { program } = found;
       return work(async (dir) => {

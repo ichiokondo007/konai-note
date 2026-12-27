@@ -74,6 +74,9 @@ interface Pair {
   writable: boolean;
 }
 
+/** Someone who waits for a picture, and since when. */
+interface Asker { answer(how: Redrawn): void; at: number }
+
 /** When the next try is, and how long that was waited for. */
 interface Again { wait: number; until: number }
 
@@ -99,8 +102,8 @@ interface Known {
    */
   at: number;
   /**
-   * The last failure, with what it was of (sameAs). again: null when there was no konai-draw, see absent. null: none, or it
-   * was made since, or needs no picture any more.
+   * The last failure, with what it was of (sameAs), and as it is told: no answer of konai-draw is failed. again: null when
+   * konai-draw is what is missing, see noDraw. null: none, or it was made since, or needs no picture any more.
    */
   failed: { why: 'none' | 'failed'; hash: string; of: string; again: Again | null } | null;
 }
@@ -117,19 +120,27 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
   const over = new AbortController();
   const known = new Map<string, Known>();
   let told: Drawing[] = [];
-  /** There was no konai-draw at the last try: the same for all drawings. null: not so, or one was made since. */
-  let absent: Again | null = null;
+  /**
+   * There was no konai-draw at the last try, or it gave no answer: one time for all drawings that wait for it, and it goes on
+   * when the one becomes the other. null: not so, or no drawing waits for it.
+   */
+  let noDraw: Again | null = null;
   /** What onDrawFailed was given since the last picture was made. */
   const toldWhy = new Set<string>();
   /** Someone was told of a failure, here or as the answer to redraw, and not yet that it is over. */
   let isFailureTold = false;
 
-  /** Those whose picture is to be made, each with who has asked for it: no one when it is by itself. */
-  const waiting = new Map<string, ((how: Redrawn) => void)[]>();
+  /** Those whose picture is to be made, each with who has asked for it, and when: no one when it is by itself. */
+  const waiting = new Map<string, Asker[]>();
   /** The one that is being made, and of what. */
   let current: string | null = null;
   let making: Pair | null = null;
   let atWork: Promise<void> | null = null;
+  /**
+   * When konai-draw was asked and gave no answer the last time. It takes 30 s to get none: a person who was waiting by then
+   * takes that answer.
+   */
+  let noAnswerAt = -Infinity;
 
   /** Since when something has changed that was not looked at in quiet yet, and more may come; null: there is nothing. */
   let stirred: number | null = null;
@@ -207,8 +218,15 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
     return 'same';
   }
 
+  /**
+   * Whether a konai-draw that gave no answer is asked again: for a person, and when it is time to try again, whichever
+   * drawing is the first then; not for a save.
+   */
+  const isAnew = (askers: Asker[]): boolean => askers.some(({ at }) => at >= noAnswerAt) || (noDraw !== null && now() >= noDraw.until);
+
   /** null: the drawing is gone. */
-  async function make(drawing: string, isAsked: boolean): Promise<Redrawn | null> {
+  async function make(drawing: string, askers: Asker[]): Promise<Redrawn | 'noAnswer' | null> {
+    const isAsked = askers.length > 0;
     for (;;) {
       // Before each read, too: that may wait for a file that is held.
       if (over.signal.aborted) return 'failed';
@@ -230,9 +248,14 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
       if (!pair.writable) return 'failed';
       if (!isAsked && !isOld(one, pair)) return leave();
 
-      const png = await render(pair.file, over.signal);
+      const mayAsk = isAnew(askers);
+      const png = await render(pair.file, over.signal, mayAsk);
       if (over.signal.aborted) return 'failed';
-      if (png === 'none') return png;
+      // Else it is the one that is remembered, and no one has waited for it.
+      if (png === 'noAnswer' && (mayAsk || noDraw === null)) noAnswerAt = now();
+      if (png === 'none' || png === 'noAnswer') return png;
+      // It is there, whatever has become of this one: the others are tried at once.
+      noDraw = null;
       const isStill = async (): Promise<boolean> => !over.signal.aborted && isDeepStrictEqual(await readPair(drawing), pair) && !over.signal.aborted;
       if (png === 'failed') {
         // It may have been given half a file.
@@ -253,7 +276,6 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
         continue;
       }
       toldWhy.clear();
-      absent = null;
       // These belong together, whatever comes: no look is needed to know that.
       Object.assign(known.get(drawing) ?? {}, { png: sha256(marked), since: pair.hash, at: -Infinity });
       return put === 'written' ? 'made' : 'same';
@@ -273,22 +295,23 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
       waiting.delete(drawing);
       making = null;
       tell();
-      const how = await make(drawing, askers.length > 0).catch((cause: unknown) => {
+      if (![...known.values()].some(({ failed }) => failed && !failed.again)) noDraw = null;
+      const how = await make(drawing, askers).catch((cause: unknown) => {
         console.error(cause);
         return 'failed' as const;
       });
       if (!over.signal.aborted) noteFailure(drawing, how, askers.length > 0);
-      if (how === 'none') leaveAbsent();
-      for (const answer of askers) answer(how ?? 'failed');
+      if (how === 'none' || how === 'noAnswer') leaveOthers();
+      for (const { answer } of askers) answer(how === null || how === 'noAnswer' ? 'failed' : how);
     }
     atWork = null;
     tell();
     planAgain();
   }
 
-  /** There is no konai-draw: those that have failed for that before are not tried one by one, unless they are asked for. */
-  function leaveAbsent(): void {
-    for (const [drawing, askers] of waiting) if (askers.length === 0 && known.get(drawing)?.failed?.why === 'none') waiting.delete(drawing);
+  /** konai-draw is missing: those that wait for it are not tried one by one, unless they are asked for. */
+  function leaveOthers(): void {
+    for (const [drawing, askers] of waiting) if (askers.length === 0 && known.get(drawing)?.failed?.again === null) waiting.delete(drawing);
   }
 
   /** A try before its time changes nothing about the next one. */
@@ -303,14 +326,14 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
     cancelAgain();
     cancelAgain = () => {};
     if (over.signal.aborted || atWork !== null || stirred !== null) return;
-    const untils = [...known.values()].flatMap(({ failed }) => (failed ? [(failed.again ?? absent)?.until ?? now()] : []));
+    const untils = [...known.values()].flatMap(({ failed }) => (failed ? [(failed.again ?? noDraw)?.until ?? now()] : []));
     if (untils.length > 0) cancelAgain = later(() => void lookSoon(), Math.max(Math.max(Math.min(...untils), unreadUntil) - now(), 0));
   }
 
-  function noteFailure(drawing: string, how: Redrawn | null, isAsked: boolean): void {
+  function noteFailure(drawing: string, how: Redrawn | 'noAnswer' | null, isAsked: boolean): void {
     const one = known.get(drawing);
     if (!one) return;
-    if (how !== 'none' && how !== 'failed') {
+    if (how !== 'none' && how !== 'noAnswer' && how !== 'failed') {
       one.failed = null;
       return;
     }
@@ -318,14 +341,15 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
     const before = one.failed;
     const { hash } = making;
     const of = sameAs(making);
-    if (how === 'none') absent = after(absent);
-    one.failed = { why: how, hash, of, again: how === 'none' ? null : after(before?.of === of ? before.again : null) };
+    const why = how === 'none' ? how : 'failed';
+    if (how !== 'failed') noDraw = after(noDraw);
+    one.failed = { why, hash, of, again: how === 'failed' ? after(before?.of === of ? before.again : null) : null };
     if (isAsked) isFailureTold = true;
     // One that fails each time is not told again for each other one that is made between.
-    if (isAsked || (before?.why === how && before.hash === hash) || toldWhy.has(how)) return;
-    toldWhy.add(how);
+    if (isAsked || (before?.why === why && before.hash === hash) || toldWhy.has(why)) return;
+    toldWhy.add(why);
     isFailureTold = true;
-    onDrawFailed(how);
+    onDrawFailed(why);
   }
 
   function work(): void {
@@ -343,7 +367,7 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
   /** Whether a look has the picture made. isEager: what has failed is not left alone, nor what may be about to fail. */
   function isTurn(drawing: string, one: Known, pair: Pair, isEager: boolean): boolean {
     if (waiting.has(drawing) || (!isEager && drawing === current && making && sameAs(making) === sameAs(pair))) return false;
-    // No program is started where there is none: that may be tried each time.
+    // Where konai-draw is what is missing, no program is started before its time: that may be tried each time.
     if (!isEager && one.failed?.again && one.failed.of === sameAs(pair) && now() < one.failed.again.until) return false;
     return isNeeded(one, pair) && (pair.state === 'unreadable' || !pair.writable || isSettled(one));
   }
@@ -422,8 +446,8 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
       // A new one; or none, or another name for one: only the names on the disk are taken.
       if (!known.has(drawing)) await lookSoon();
       if (over.signal.aborted || !known.has(drawing)) return 'failed';
-      return new Promise((resolve) => {
-        waiting.set(drawing, [...waiting.get(drawing) ?? [], resolve]);
+      return new Promise((answer) => {
+        waiting.set(drawing, [...waiting.get(drawing) ?? [], { answer, at: now() }]);
         work();
       });
     },
@@ -431,7 +455,7 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
       over.abort();
       cancel();
       cancelAgain();
-      for (const answer of [...waiting.values()].flat()) answer('failed');
+      for (const { answer } of [...waiting.values()].flat()) answer('failed');
       waiting.clear();
       await atWork;
     },

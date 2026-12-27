@@ -133,7 +133,8 @@ export interface KonaiNoteApi<OsFile> {
   onDrawings(cb: (all: Drawing[]) => void): void;
   /**
    * Makes the picture of a drawing anew, whatever is there, also in place of one that a person has made. It may take a
-   * minute, and longer when another one is being made. How it went is only told here, not by onDrawFailed.
+   * minute; half a minute more when konai-draw has to be asked first what it is, also again after it gave no answer; and
+   * longer when another one is being made. How it went is only told here, not by onDrawFailed.
    */
   redraw(drawing: string): Promise<Redrawn>;
   /**

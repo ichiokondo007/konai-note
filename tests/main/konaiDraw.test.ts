@@ -218,7 +218,7 @@ test('find: one that never answers is ended with all it has started', async (t) 
     const draw = drawWith({ places: () => [file], root: () => null, aboutMs });
     assert.deepEqual(await draw.find(), { kind: 'noAnswer', program: { command: file, args: [] }, slow: true });
     assert.equal(await draw.open(b.drawing), 'noAnswer');
-    assert.equal(await draw.render(b.drawing, new AbortController().signal), 'failed');
+    assert.equal(await draw.render(b.drawing, new AbortController().signal), 'noAnswer');
   });
   assert.equal(b.starts('open').length, 0);
   assert.ok(b.starts().every(({ child }) => child !== undefined));
@@ -291,7 +291,7 @@ test('what a program is, is remembered whatever it is, until its file is another
     const { length } = b.starts();
     assert.equal((await draw.find()).kind, kind);
     if (before === 'hang') {
-      assert.equal(await draw.render(b.drawing, new AbortController().signal), 'failed');
+      assert.equal(await draw.render(b.drawing, new AbortController().signal), 'noAnswer');
       assert.equal(b.starts().length, length);
       continue;
     }
@@ -323,6 +323,85 @@ test('one that gave no answer is asked anew by look and by find again', async (t
       kind = (await anew(draw, file)).kind;
     }
   }
+});
+
+test('render: one that gave no answer is asked anew when that is wanted, once for all at the same time', async (t) => {
+  const b = await bench(t);
+  const time = new Date(1_700_000_000_000);
+  const { signal } = new AbortController();
+  for (let ms = 1000; ; ms *= 2) {
+    assert.ok(ms <= LONGEST_MS, 'it gives no answer');
+    const file = await b.fake(name, 'hang', '', time);
+    let asks = 0;
+    // Read at each question.
+    const draw = createKonaiDraw({ places: () => [file], root: () => null, renderMs: LONGEST_MS, get aboutMs() { asks++; return ms; } });
+    // Nothing is known yet: one question is enough.
+    assert.equal(await draw.render(b.drawing, signal, true), 'noAnswer');
+    assert.equal(asks, 1);
+    assert.equal(await draw.render(b.drawing, signal), 'noAnswer');
+    assert.equal(asks, 1);
+    // No answer again: that is taken by who asks for it meanwhile, and remembered.
+    const both = [draw.render(b.drawing, signal, true), draw.render(b.drawing, signal, true)];
+    await until('the question', () => asks === 2);
+    assert.equal((await draw.find()).kind, 'noAnswer');
+    assert.deepEqual(await Promise.all(both), ['noAnswer', 'noAnswer']);
+    assert.equal(await draw.render(b.drawing, signal), 'noAnswer');
+    assert.equal(asks, 2);
+    // Of the same time and size.
+    await b.fake(name, 'new', '', time);
+    assert.equal(await draw.render(b.drawing, signal), 'noAnswer');
+    assert.equal(asks, 2);
+    const picture = await draw.render(b.drawing, signal, true);
+    assert.equal(asks, 3);
+    // With too little time there is still no answer.
+    if (picture === 'noAnswer') continue;
+    assert.ok(picture instanceof Uint8Array);
+    assert.equal((await draw.find()).kind, 'ready');
+    assert.equal(asks, 3);
+    break;
+  }
+  await nothingLeft(b);
+});
+
+test('render: where another one can draw, one that gave no answer is not asked anew', async (t) => {
+  const b = await bench(t);
+  const [hang, old] = [await b.fake(path.join('a', name), 'hang'), await b.fake(path.join('b', name), 'old')];
+  let asks = 0;
+  const draw = createKonaiDraw({ places: () => [hang, old], root: () => null, renderMs: LONGEST_MS, get aboutMs() { return ++asks === 1 ? 300 : LONGEST_MS; } });
+  assert.equal((await draw.find()).kind, 'old');
+  assert.ok(await draw.render(b.drawing, new AbortController().signal, true) instanceof Uint8Array);
+  assert.equal(asks, 2);
+  await nothingLeft(b);
+});
+
+test('render: only the one that gave no answer is asked anew, and not another that is no konai-draw', async (t) => {
+  const b = await bench(t);
+  const [silent, hang] = [await b.fake(otherName, 'silent'), await b.fake(name, 'hang')];
+  let asks = 0;
+  const draw = createKonaiDraw({ places: () => [silent, hang], root: () => null, get aboutMs() { return ++asks === 1 ? LONGEST_MS : 300; } });
+  assert.equal((await draw.find()).kind, 'noAnswer');
+  assert.equal(await draw.render(b.drawing, new AbortController().signal, true), 'noAnswer');
+  assert.equal(asks, 3);
+  await nothingLeft(b);
+});
+
+test('render: stopped before there is no answer, it is not asked anew', async (t) => {
+  const b = await bench(t);
+  const file = await b.fake(name, 'hang');
+  let asks = 0;
+  const draw = createKonaiDraw({ places: () => [file], root: () => null, get aboutMs() { asks++; return 300; } });
+  await draw.find();
+  const stop = new AbortController();
+  const render = draw.render(b.drawing, stop.signal, true);
+  stop.abort();
+  assert.equal(await render, 'failed');
+  // Asked by someone else, it would share a question that is open.
+  await draw.find();
+  await sleep(100);
+  assert.equal(asks, 1);
+  await draw.end();
+  assert.equal(await draw.render(b.drawing, new AbortController().signal, true), 'failed');
+  assert.equal(asks, 1);
 });
 
 test('an installer is never started', async (t) => {

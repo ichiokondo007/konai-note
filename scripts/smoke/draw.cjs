@@ -399,6 +399,8 @@ exports.drawWithout = (tools) => async (debug, js, wc) => {
   const { shown, instead, redraw } = pictureTools(tools, js, wc);
   const NONE = 'konai-draw が見つからないので、図の絵を作れません';
   await debug('open', 'README.md');
+  // The start before this one may have left another view, when it was cut off.
+  await debug('setView', 'preview');
   await js('window.__told = []; window.konaiNote.onDrawings((all) => window.__told.push(all)); 0');
   put('asset/konai/a.konai', drawing(1));
   await expectSoon('draw:without', async () => [await message(), await shown()], [NONE, [instead('図', '絵がまだありません')]], TRIES);
