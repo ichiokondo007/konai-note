@@ -1,4 +1,5 @@
-// The menu of the right button on a text: which items it has. The list of files has one of its own (editor/tree.ts).
+// The menu of the right button on a text: which items it has. The list of files has one of its own (editor/tree.ts), and
+// so has a drawing (editor/images.ts).
 import type { Key } from './i18n.ts';
 
 /** Of what Chromium says of the click (Electron's ContextMenuParams), all that counts here. */

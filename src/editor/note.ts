@@ -43,6 +43,8 @@ export interface Note {
   flush(): Promise<void>;
   /** The file, or a folder it is in, may have been changed by something else. */
   checkFile(): Promise<void>;
+  /** See Images.changed. */
+  picturesChanged(paths: string[]): void;
   /** What the buttons of the bar do: the save of keep and save is that of Ctrl+S. */
   answer(action: BarAction): Promise<void>;
   undo(): void;
@@ -92,6 +94,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   const root = document.createElement('div');
   const images = createImages(root, file, {
     say: on.say,
+    drawings: on.drawings,
     // Not over the next note.
     onRefused: (why, more) => { if (!saving.closed) on.onRefused(why, more); },
   });
@@ -107,6 +110,9 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
       making = value;
       showView();
     },
+  }).catch((cause: unknown) => {
+    images.destroy();
+    throw cause;
   });
 
   const bar = createNoteBar(host, {
@@ -198,6 +204,7 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
     pause: saving.pause,
     flush: saving.flush,
     checkFile: outside.check,
+    picturesChanged: images.changed,
     answer: (action) => (action === 'reload' ? outside.reload() : saving.save()),
     undo: () => views.pane.undo(),
     redo: () => views.pane.redo(),

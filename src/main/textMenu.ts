@@ -3,7 +3,7 @@ import { Menu, type BrowserWindow } from 'electron';
 import { textMenu } from '../core/contextMenu.ts';
 import type { Key } from '../core/i18n.ts';
 
-/** Where the page has its own menu (the list of files) it keeps the event to itself, and nothing comes here. */
+/** Where the page has its own menu (the list of files, a drawing) it keeps the event to itself, and nothing comes here. */
 export function showTextMenu(win: BrowserWindow, say: (key: Key) => string): void {
   win.webContents.on('context-menu', (_e, params) => {
     const items = textMenu(params);

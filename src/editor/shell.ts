@@ -1,8 +1,8 @@
 // The page: puts its parts together (the frame, what is open on the right, the folder and its changes), and hands them
 // what comes from the keys, the menu bar and the main process.
 import type { MenuAction } from '../core/api.ts';
-import { isWithin } from '../core/paths.ts';
 import { dropFiles, findIn, installDebug, pasteFile, selectedIn, typeAtEnd } from './debug.ts';
+import { createDrawings } from './drawings.ts';
 import { createEntryChanges } from './entryChanges.ts';
 import { createFrame } from './frame.ts';
 import { createGoOn } from './goOn.ts';
@@ -29,7 +29,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
   const turns = createTurns(frame.message);
   const goOn = createGoOn();
   const os = createOsRequests(frame.message);
-  const right = createRightSide(frame, say, { turns, goOn, os }, {
+  const drawings = createDrawings(frame.message, () => right.note);
+  const right = createRightSide(frame, say, { turns, goOn, os, drawings }, {
     onShown: (path, keyboard) => folder.tree?.select(path, keyboard),
     onNewNote: () => void changes.newNote(),
   });
@@ -86,8 +87,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   window.addEventListener('blur', () => void right.note?.pause());
 
   api.onChanged((paths) => {
-    const { note } = right;
-    if (note && paths.some((path) => isWithin(note.path, path))) void note.checkFile();
+    right.changed(paths);
     void folder.tree?.refreshAround(paths);
   });
 

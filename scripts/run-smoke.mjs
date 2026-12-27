@@ -223,7 +223,17 @@ const STEPS = {
   draw: () => {
     const dir = project('draw', { 'README.md': '# D\n', 'asset/konai/there.konai': drawing(0) });
     project('draw-other', { 'other.md': '', 'asset/konai/o.konai': drawing(1) });
-    return [[dir]];
+    // Linked in several ways, in a block and in a line.
+    const note = project('draw-note', {
+      'docs/plan.md': '# 計画\n\n![構成](../asset/%E5%9B%B3%201.png)\n\none two three\n\n文 ![構成](/asset/図%201.png) と ![構成](../asset/./図%201.png)\n\n![写真](../pics/photo.png)\n',
+      'long.md': `![写真](pics/photo.png)\n\n${Array.from({ length: 80 }, (_, i) => `${i + 1} 行目`).join('\n\n')}\n`,
+      'states.md': '![空](asset/empty.png)\n\n![壊](asset/broken.png)\n\n![無](asset/none.png)\n\n![新](asset/late.png)\n',
+      'slow.md': '![遅](asset/slow.png)\n',
+      'pics/photo.png': PIXEL,
+      'asset/konai/図 1.konai': drawing(1), 'asset/konai/empty.konai': drawing(0), 'asset/konai/broken.konai': '{}',
+    });
+    const without = project('draw-without', { 'README.md': '![図](asset/a.png)\n', 'other.md': '# O\n', 'asset/konai/there.konai': drawing(0) });
+    return [[dir], [note], [without]];
   },
   settings: () => {
     // Nothing in Japanese: in English, no Japanese is left on the page.
@@ -231,6 +241,9 @@ const STEPS = {
       'README.md': '# Plan\n\nSome **words** and a [link](docs/api.md).\n\n- one\n- two\n\n| a | b |\n| - | - |\n| x | y |\n\n![out](https://example.com/e.png)\n\n![gone](none.png)\n\n```ts\nconst x = 1;\n```\n',
       'docs/api.md': 'API\n===\n\n\nWritten\\-so\n* * *\n',
       'docs/superpowers/specs/2026-12-26-konai-note-design.md': '# Design\n',
+      'drawings.md': '![empty](asset/empty.png)\n\n![broken](asset/broken.png)\n\n![late](asset/late.png)\n',
+      'asset/konai/empty.konai': drawing(0),
+      'asset/konai/broken.konai': '{}',
       'bin.dat': Buffer.from([1, 0, 2]),
       'code.ts': 'const x = 1;\n',
       'large.md': `# Large\n\n${Array.from({ length: 12000 }, (_, i) => `Paragraph ${i}, with some words.`).join('\n\n')}\n`,

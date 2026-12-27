@@ -2,8 +2,9 @@
 // that cannot be saved stays there, with what was typed.
 import type { Flushed } from '../core/api.ts';
 import { crepeLabels, type Key } from '../core/i18n.ts';
-import { basename } from '../core/paths.ts';
+import { basename, isWithin } from '../core/paths.ts';
 import { element } from './dom.ts';
+import type { Drawings } from './drawings.ts';
 import { showFile, type FileView } from './fileView.ts';
 import type { Frame } from './frame.ts';
 import type { GoOn } from './goOn.ts';
@@ -37,6 +38,8 @@ export interface RightSide {
    * that did not become a picture: that is still to be seen. Rejects when the note cannot be saved.
    */
   saveLast(): Promise<Flushed>;
+  /** These files, or what is in these folders, may have been changed ('', or none: all): the note and its pictures follow. */
+  changed(paths: string[]): void;
   /** Opens the search in what is there. */
   find(): void;
   /** There is a note in the list, or none: then the empty side says how to make one. */
@@ -69,7 +72,8 @@ const NOTHING: Shown = { file: null, kind: 'none', note: null };
 const NOTE_MESSAGES: Key[] = ['notSavable', 'noteNotClosed', 'chooseAbove', 'answerFirst', 'textCopied', 'copyFailed', 'outsideFailed', ...VIEW_MESSAGES];
 
 export function createRightSide(
-  frame: Frame, say: (key: Key, vars?: Record<string, string>) => string, { turns, goOn, os }: { turns: Turns; goOn: GoOn; os: OsRequests }, on: RightSideHost,
+  frame: Frame, say: (key: Key, vars?: Record<string, string>) => string, { turns, goOn, os, drawings }: { turns: Turns; goOn: GoOn; os: OsRequests; drawings: Drawings },
+  on: RightSideHost,
 ): RightSide {
   const { content, message, settings } = frame;
   const { inTurn } = turns;
@@ -87,6 +91,8 @@ export function createRightSide(
   let trying = 0;
   /** Goes up each time the person is told of files that did not become pictures. */
   let refusals = 0;
+  /** What was changed while a file is being opened: its pictures may be older. null: none is. */
+  let missed: string[] | null = null;
   function open(path: string): Promise<void> {
     wanted = path;
     goOn.forget();
@@ -148,15 +154,27 @@ export function createRightSide(
     const host = element('div', 'host');
     // Also in the place of the hint.
     content.replaceChildren(host);
+    missed = [];
     try {
       shown = { file: path, ...await showFile(host, path, { say, message, os, openNote: (text) => openShownNote(host, path, text) }) };
       // A notice that came while it was being opened found no note to tell.
       void shown.note?.checkFile();
+      shown.note?.picturesChanged(missed);
     } catch (cause) {
       console.error(cause);
       host.replaceChildren(noticeView(say('failed')));
       shown = { file: path, kind: 'failed', note: null };
+    } finally {
+      missed = null;
     }
+  }
+
+  function changed(paths: string[]): void {
+    const all = paths.length > 0 ? paths : [''];
+    const { note } = shown;
+    if (!note) return void missed?.push(...all);
+    if (all.some((path) => isWithin(note.path, path))) void note.checkFile();
+    note.picturesChanged(all);
   }
 
   /** Shows path anew, in the place of what is there of it. */
@@ -170,6 +188,7 @@ export function createRightSide(
     let forgetRefusal = (): void => {};
     const note = await openNote(host, path, text, settings.now.view, {
       say,
+      drawings,
       labels: () => crepeLabels(settings.now.lang),
       onState: (state) => {
         frame.showSaveState(state);
@@ -254,6 +273,7 @@ export function createRightSide(
       await shown.note?.flush();
       return refusals === before ? 'saved' : 'told';
     },
+    changed,
     find: () => (shown.note ?? shown.text)?.find(),
     listed: (sees) => {
       if (sees === seesNote) return;

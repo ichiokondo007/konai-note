@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DRAWINGS, drawingContent, drawingName, drawingOf, EMPTY_DRAWING, mustMake, pictureOf } from '../../src/core/drawings.ts';
+import type { Drawing } from '../../src/core/api.ts';
+import { DRAWINGS, drawingContent, drawingName, drawingOf, EMPTY_DRAWING, mustMake, pictureOf, saidInstead } from '../../src/core/drawings.ts';
 
 test('pictures and drawings belong together only right in asset/', () => {
   assert.equal(DRAWINGS, 'asset/konai');
@@ -50,4 +51,13 @@ test('a drawing nested too deep to be written again is none', () => {
 test('a backslash, which leads elsewhere on Windows, pairs nothing', () => {
   assert.equal(drawingOf('asset/..\\..\\x.png'), null);
   assert.equal(pictureOf('asset/konai/..\\..\\x.konai'), null);
+});
+
+test('what is said in the place of a picture', () => {
+  const of = (state: Drawing['state'], making = false): Drawing => ({ drawing: 'asset/konai/a.konai', picture: 'asset/a.png', state, making });
+  assert.deepEqual([of('empty'), of('notDrawing'), of('drawn'), of('drawn', true), undefined].map((drawing) => saidInstead(drawing, false)),
+    ['imageNotDrawn', 'imageNotDrawing', 'imageNotYet', 'imageMaking', 'imageNotFound']);
+  // The picture that is there is shown, but not that of a drawing that is empty now.
+  assert.deepEqual([of('empty'), of('notDrawing'), of('drawn'), of('drawn', true), undefined].map((drawing) => saidInstead(drawing, true)),
+    ['imageNotDrawn', null, null, null, null]);
 });
