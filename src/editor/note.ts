@@ -295,8 +295,9 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
   }
 
   function putBar(): void {
+    if (closed) return;
     // Not while a name is typed in it: this is called again after that.
-    if (closed || failedBar?.asking) return;
+    if (failedBar?.asking) return failedBar.meanwhile(bar);
     const hadFocus = barElement?.contains(document.activeElement) ?? false;
     barElement?.remove();
     asked = bar;
@@ -517,7 +518,8 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     find: views.find,
     text,
     save: () => {
-      const seen = bar;
+      // Not bar: while a name is typed, that may be a question the person has not been asked yet.
+      const seen = asked;
       return inTurn(() => saveFor({ cause: 'key', seen }));
     },
     pause: () => inTurn(() => saveFor({ cause: 'pause', seen: null })),

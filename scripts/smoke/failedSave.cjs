@@ -318,6 +318,35 @@ exports.failedSave = ({ answers, check, click, dialog, expectSoon, menuItem, not
   await failLogged('save:stuck:typed-since');
   unlock();
 
+  // --- What becomes of the note while a name is typed is said beside that, and Ctrl+S answers no question that is not seen ---
+  answers.write = async (e, rel, ...rest) => (rel === 'docs/b.md' ? 'diskFull' : real.write(e, rel, ...rest));
+  await type('名');
+  await until(bar, Boolean);
+  await js(`document.querySelectorAll('.bar button')[2].click()`);
+  await until(input, Boolean);
+  /** What is said beside the input, and whether that is still there with the keyboard in it. */
+  const beside = async () => [await js(`document.querySelector('.bar [role="status"]')?.textContent`), !!await input()];
+  press(wc, 'S', ['control']);
+  await expectSoon('save:stuck:naming:fails', async () => { const [text, there] = await beside(); return [/保存できませんでした（\d+:\d+:\d+）$/.test(text), there]; }, [true, true]);
+  answers.write = real.write;
+  press(wc, 'S', ['control']);
+  await expectSoon('save:stuck:naming:saved', async () => [await beside(), await status(), disk('docs/b.md') === await text()], [['', true], '保存済み', true]);
+  await type('外');
+  put('docs/b.md', '# 外\n');
+  press(wc, 'S', ['control']);
+  const CHANGED = 'このノートは外で変更されました。Esc でやめると、読み直すか、自分の内容を残すかを選べます';
+  await expectSoon('save:stuck:naming:changed', beside, [CHANGED, true]);
+  await shot(wc, 'bar-name-changed');
+  press(wc, 'S', ['control']);
+  await sleep(500);
+  check('save:stuck:naming:changed:not-overwritten', disk('docs/b.md') === '# 外\n' && JSON.stringify(await beside()) === JSON.stringify([CHANGED, true]), JSON.stringify([disk('docs/b.md'), await beside()]));
+  await keys('Escape');
+  await expectSoon('save:stuck:naming:changed:asked', async () => [await bar(), await buttons(), (await text()).includes('外')], ['changed', ['読み直す', '自分の内容を残す'], true]);
+  put('docs/b.md', b);
+  await debug('barAction', 'reload');
+  await expectSoon('save:stuck:naming:over', async () => [await bar(), await text(), await status()], [null, b, '保存済み']);
+  await failLogged('save:stuck:naming');
+
   // --- Changed outside while it cannot be saved: that question comes first, and its answer may fail as well ---
   unlock = lock('docs');
   await type('私');
