@@ -13,7 +13,7 @@ const END_MS = 20000;
 
 /**
  * What the page shows. file: the path in the bar; tree: the visible rows of the list; content: null until what was
- * opened on the right is there, then `note` when it can be typed in.
+ * opened on the right is there, then `note` when it can be typed in; unprotected: the line that says there is no sandbox.
  */
 const SHOWN = `(() => {
   const seen = (selector) => document.querySelector('.content .host ' + selector);
@@ -22,6 +22,7 @@ const SHOWN = `(() => {
     file: document.querySelector('.status .path')?.textContent || null,
     tree: [...document.querySelectorAll('.tree [data-path]')].map((row) => row.dataset.path),
     content: note ? 'note' : seen('.notice, pre, img') ? 'other' : null,
+    unprotected: (document.querySelector('.status .unprotected')?.getClientRects().length ?? 0) > 0,
   };
 })()`;
 

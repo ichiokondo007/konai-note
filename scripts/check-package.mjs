@@ -3,7 +3,7 @@
 // throwaway profile; what it shows is looked at from outside (outside.mjs). Then it writes in a note there (writing.mjs).
 // `npm run check-package -- <program>` starts another build of it (the AppImage).
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +17,7 @@ const windows = process.platform === 'win32';
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const unpacked = join(dist, windows ? 'win-unpacked' : 'linux-unpacked');
-const program = process.argv[2] ? resolve(process.argv[2]) : join(unpacked, windows ? 'konai-note.exe' : 'konai-note');
+const given = process.argv[2] && resolve(process.argv[2]);
 /** What people get. */
 const ARTIFACTS = windows ? [`konai-note Setup ${version}.exe`, `konai-note ${version}.exe`] : [`konai-note-${version}.AppImage`];
 const TIMEOUT_MS = 60000;
@@ -65,6 +65,12 @@ const fuses = Object.fromEntries(Object.entries(states).map(([at, state]) => [Fu
 check('the fuses', JSON.stringify(fuses) === JSON.stringify(FUSES), `${JSON.stringify(fuses)}, expected ${JSON.stringify(FUSES)}`);
 
 const temp = mkdtempSync(join(tmpdir(), 'konai-note-package-'));
+const program = given ? join(temp, 'bin', 'konai-note') : join(unpacked, windows ? 'konai-note.exe' : 'konai-note');
+if (given) {
+  // As the README says to install the AppImage.
+  mkdirSync(dirname(program));
+  symlinkSync(given, program);
+}
 
 if (!windows) {
   // Neither what a desktop starts nor the launcher in the AppImage may leave the sandbox out for no reason.
@@ -88,14 +94,14 @@ function whoWasAsked(profile, netLog) {
 }
 
 /** Starts exe in cwd as `konai-note <arg>`, and gives what it opened and showed, once `wanted` takes that. */
-async function start(name, cwd, arg, wanted, exe = program, ms = TIMEOUT_MS) {
+async function start(name, cwd, arg, wanted, { exe = program, ms = TIMEOUT_MS, env = {} } = {}) {
   const report = join(temp, `${name}.txt`);
   const profile = join(temp, `profile-${name}`);
   const netLog = join(temp, `${name}.json`);
   const app = startOutside(exe, [`--log-net-log=${netLog}`, arg], {
     cwd, profile, ms,
     // OWD: as in a terminal that was itself started from an AppImage. The others did something in earlier versions.
-    env: { ...process.env, OWD: temp, KONAI_NOTE_CHECK: '1', KONAI_NOTE_TIMING: '1', KONAI_NOTE_REPORT: report, KONAI_NOTE_CONFIRM: 'yes' },
+    env: { ...process.env, OWD: temp, KONAI_NOTE_CHECK: '1', KONAI_NOTE_TIMING: '1', KONAI_NOTE_REPORT: report, KONAI_NOTE_CONFIRM: 'yes', ...env },
   });
   let shown = null;
   let opened = {};
@@ -133,13 +139,21 @@ try {
     // With the real network, and pictures and links to the web in the note: nothing is asked for by itself.
     check(`konai-note ${arg}: asks no one on the network for anything`, asked.length === 0, asked.join(', '));
   }
+  if (given) {
+    // A PC where a program may not make a user namespace, as Ubuntu 24.04 is at first: the launcher asks this command.
+    const none = join(temp, 'no-namespace');
+    mkdirSync(none);
+    writeFileSync(join(none, 'unshare'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const { shown, opened, status, why } = await start('unprotected', project, 'docs/x.md', ({ content, unprotected }) => content === 'note' && unprotected, { env: { PATH: `${none}:${process.env.PATH}` } });
+    check('without user namespaces it opens all the same, and says that it runs without the sandbox', shown !== null && status === 0 && opened.sandboxed === false, `${JSON.stringify({ shown, opened })} ${why}`);
+  }
   const dir = join(temp, 'writing');
   await checkWriting({ check, dir, start: (file) => startOutside(program, [file], { cwd: dir, profile: join(temp, 'profile-writing'), ms: TIMEOUT_MS }) });
 
   // The portable app itself, which unpacks itself at each start, and does not know where the command was typed.
   if (windows) {
     const portable = join(dist, ARTIFACTS[1]);
-    const { shown, opened, status, why } = await start('portable', project, '.', ({ tree, content }) => tree.length === 0 && content === null, portable, PORTABLE_MS);
+    const { shown, opened, status, why } = await start('portable', project, '.', ({ tree, content }) => tree.length === 0 && content === null, { exe: portable, ms: PORTABLE_MS });
     check('the portable app . : opens no folder, and says that it needs the whole path', shown !== null && status === 0 && opened.root === null && opened.fullPathNeeded === true, `${JSON.stringify(opened)} ${why}`);
     const own = join(temp, 'writing-portable');
     await checkWriting({ check: (name, ...rest) => check(`the portable app, ${name}`, ...rest), dir: own, start: (file) => startOutside(portable, [join(own, file)], { cwd: temp, profile: join(temp, 'profile-portable'), ms: PORTABLE_MS }) });
