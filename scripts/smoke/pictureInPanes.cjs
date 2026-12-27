@@ -63,7 +63,7 @@ exports.pictureInPanes = ({ answers, check, expectSoon, noteTools, until }) => a
     Object.assign(answers, real);
   }
 
-  // --- The file is another one by now, and the note cannot stay in its view: the person is asked, as after typing ---
+  // --- The file is another one by now, and the note cannot stay as it is: the person is asked, as after typing ---
   /** shown is what is there when the file is shown as it is by then. */
   async function changed(name, made, content, shown) {
     const id = `view:late-picture:${name}`;
@@ -102,4 +102,6 @@ exports.pictureInPanes = ({ answers, check, expectSoon, noteTools, until }) => a
   // Too large for the preview.
   const large = `# L\n\n${'a line of a note that has grown\n'.repeat(40000)}`;
   for (const made of [true, false]) await changed(`large-${made ? 'made' : 'failed'}`, made, large, ['markdown', 'source', large.length]);
+  // No text any more.
+  for (const made of [true, false]) await changed(`binary-${made ? 'made' : 'failed'}`, made, Buffer.from([0, 1, 2, 0, 255]), ['binary', 'preview', null]);
 };

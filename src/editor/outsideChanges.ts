@@ -69,7 +69,8 @@ export function createOutsideChanges(
   /** Shows the file as it is now. What was typed goes only when the person said so (discarding). */
   async function reload(discarding: boolean): Promise<void> {
     const now = await file.readAnew();
-    if (!discarding && (composition.isOn || saving.dirty)) return checkFile();
+    // Also when a picture was pasted meanwhile: it is waited for there.
+    if (!discarding && (composition.isOn || images.busy || saving.dirty)) return checkFile();
     if (now.kind === 'missing') return saving.tell({ kind: 'missing' });
     if (now.kind !== 'text') {
       // Nothing more can be typed that would go with it.
