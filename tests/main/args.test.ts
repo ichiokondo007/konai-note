@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { target } from '../../src/main/args.ts';
+import { needsFullPath, target, typedIn } from '../../src/main/args.ts';
 
 // target works in the OS's own paths: on Windows path.resolve gives these a drive and backslashes.
 const at = (p: string) => path.resolve(p);
@@ -36,4 +36,23 @@ test('only the first argument counts', () => {
 test('where the command was typed is not known: only an absolute path', () => {
   for (const arg of ['.', 'docs', '']) assert.equal(target([arg], null, () => 'dir'), null);
   assert.deepEqual(target([at('/w/proj')], null, stat), { root: at('/w/proj'), file: null });
+});
+test('typedIn: the current folder, whatever is inherited', () => {
+  const same = (p: string) => p;
+  const [own, exe, cwd] = [at('/apps/konai-note'), at('/apps/konai-note/konai-note.exe'), at('/w/proj')];
+  assert.equal(typedIn({}, exe, cwd, same), cwd);
+  // The app itself, typed in its own folder.
+  assert.equal(typedIn({}, exe, own, same), own);
+  // An AppImage, and any program started from another one.
+  assert.equal(typedIn({ APPIMAGE: '/x.AppImage', APPDIR: '/apps/konai-note', OWD: '/other' }, exe, cwd, same), cwd);
+  // An installed app, started from the terminal in some portable one, konai-note's own included.
+  assert.equal(typedIn({ PORTABLE_EXECUTABLE_FILE: 'C:\\p\\konai-note.exe', PORTABLE_EXECUTABLE_APP_FILENAME: 'konai-note' }, exe, cwd, same), cwd);
+});
+test('typedIn: not known in the portable app, which stands where it has unpacked itself', () => {
+  assert.equal(typedIn({ PORTABLE_EXECUTABLE_FILE: 'C:\\p\\konai-note.exe' }, at('/tmp/2abc/konai-note.exe'), at('/tmp/2abc'), (p) => p), null);
+  // The two in different forms.
+  assert.equal(typedIn({ PORTABLE_EXECUTABLE_FILE: 'C:\\p\\konai-note.exe' }, at('/tmp/LONG~1/konai-note.exe'), at('/tmp/longer'), (p) => p.replace('LONG~1', 'longer')), null);
+});
+test('needsFullPath: only for a relative path that is typed no one knows where', () => {
+  assert.deepEqual([needsFullPath(['.'], null), needsFullPath([at('/w')], null), needsFullPath([], null), needsFullPath(['.'], at('/w'))], [true, false, false, false]);
 });

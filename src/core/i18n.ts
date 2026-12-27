@@ -114,6 +114,8 @@ const ja = {
   textNormal: '文字を元の大きさに',
   watchLost: '外での変更を追えなくなりました',
   watchAgain: 'もう一度',
+  unprotected: '保護（サンドボックス）なしで動いています。README の「sandbox」を見てください',
+  fullPathNeeded: '持ち運び版（portable）は、打たれた場所が分かりません。フォルダやファイルは、フルパスで渡してください。',
 } as const;
 
 export type Key = keyof typeof ja;
@@ -232,6 +234,8 @@ const en: Record<Key, string> = {
   textNormal: 'Normal Text Size',
   watchLost: 'Changes made outside are no longer followed',
   watchAgain: 'Try Again',
+  unprotected: 'Running without protection (the sandbox). See “sandbox” in the README',
+  fullPathNeeded: 'The portable app cannot tell where it was called from. Give the full path of the folder or file.',
 };
 
 /** For the tests; the app asks t. */

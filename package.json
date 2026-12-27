@@ -35,6 +35,7 @@
     "codemirror": "6.0.2"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "@types/node": "^22.20.8",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
@@ -57,7 +58,11 @@
       "target": [
         "AppImage"
       ],
-      "category": "Office"
+      "category": "Office",
+      "executableArgs": []
+    },
+    "toolsets": {
+      "appimage": "1.0.3"
     },
     "win": {
       "target": [

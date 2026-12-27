@@ -9,6 +9,7 @@ import { dropFiles, findIn, installDebug, pasteFile, typeAtEnd } from './debug.t
 import { keepingFocus } from './keepFocus.ts';
 import { listenToKeys } from './keys.ts';
 import { createLanguage } from './language.ts';
+import { createLastingLine } from './lastingLine.ts';
 import { createMessageLine } from './messageLine.ts';
 import { openNote, type Note, type ViewState } from './note.ts';
 import { osActions } from './osActions.ts';
@@ -16,7 +17,6 @@ import { createSettingsBar } from './settingsBar.ts';
 import { createTree, type Tree } from './tree.ts';
 import { createViewButtons, whyNot } from './viewButtons.ts';
 import { noticeView, pictureView, textView } from './viewers.ts';
-import { createWatchLine } from './watchLine.ts';
 
 /** What is on the right. kind is a FileKind, a FileContent's kind when that cannot be shown, `failed`, or `none`. */
 interface Shown { file: string | null; kind: string; note: Note | null }
@@ -74,16 +74,21 @@ export async function startShell(app: HTMLElement): Promise<void> {
   /** Of the note that is open. */
   let saveState: SaveState | null = null;
   const stateText = element('span', 'save-state');
-  label(showSaveState);
+  label(() => {
+    showSaveState();
+    // The width it always has: see style.css.
+    stateText.dataset.texts = Object.values(STATE_TEXTS).map((key) => say(key)).join('\n');
+  });
   const pathText = element('span', 'path');
   const message = createMessageLine(language);
-  const watchLine = createWatchLine(language, () => void followAgain());
+  const watchLine = createLastingLine(language, 'watch-lost', 'watchLost', { key: 'watchAgain', run: () => void followAgain() });
+  const unprotectedLine = createLastingLine(language, 'unprotected', 'unprotected');
   const settings = createSettingsBar(first, language, {
     onLanguage: () => void relabel(),
     onFailed: (cause) => message.tell('settingsFailed', cause),
     onSaved: () => message.clear(['settingsFailed']),
   });
-  const status = element('footer', 'status', stateText, pathText, message.element, watchLine.element, settings.element);
+  const status = element('footer', 'status', stateText, pathText, message.element, unprotectedLine.element, watchLine.element, settings.element);
   const panes = element('div', 'panes', side, main);
   const frame = element('div', 'frame', status);
   app.replaceChildren(frame);
@@ -379,8 +384,10 @@ export async function startShell(app: HTMLElement): Promise<void> {
     });
   }
 
+  /** What the welcome says. */
+  let welcome: Key = 'welcome';
   function showWelcome(): void {
-    frame.replaceChildren(noticeView(say('welcome'), { label: say('openFolder'), run: () => { void pickFolder(); } }), status);
+    frame.replaceChildren(noticeView(say(welcome), { label: say('openFolder'), run: () => { void pickFolder(); } }), status);
   }
 
   /** The right side must be empty by now. */
@@ -388,6 +395,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
     // Files of the old folder that are still waiting are not opened.
     wanted = null;
     watchLine.show(!opened.followed);
+    unprotectedLine.show(!opened.sandboxed);
+    welcome = opened.fullPathNeeded ? 'fullPathNeeded' : 'welcome';
     if (opened.root === null) return showWelcome();
     project.textContent = opened.rootName;
     project.title = opened.root;

@@ -144,6 +144,8 @@
 | Windows：入れたフォルダを PATH に足し、新しい端末（cmd と PowerShell）で `konai-note .` と `konai-note docs\x.md` | Linux と同じ |
 | Windows：入れた版で、打つ、表で Tab、スクリーンショットの貼り付け、メモ帳での変更、ごみ箱（上の表） | 上の表のとおり |
 | Windows：もう一度インストーラーを実行する。アンインストールする | 上書きできる。消したあとも、開いていたフォルダのファイルは残っている |
-| Windows：portable を、`README.md` の `konai-note.cmd` で起動する（`konai-note .`、`konai-note docs\x.md`、引数なし） | 打った場所のフォルダとファイルが開く。引数なしは前回のフォルダ |
-| Windows：portable の exe に `.` を直に渡す | 「フォルダを開く」の画面が出る（exe が一時フォルダに展開される作りのため、打った場所が分からない） |
+| Windows：portable の exe に、端末から `.` を渡す | 「打たれた場所が分かりません…フルパスで渡してください」と、［フォルダを開く］が出る |
+| Windows：portable の exe に、フォルダのフルパスを渡す。引数なしでも開く | そのフォルダが開く。引数なしは前回のフォルダ |
+| Ubuntu 24.04：設定を変えずに AppImage を開く | 下の帯に、赤い字で「保護（サンドボックス）なしで動いています…」と、ずっと出る |
+| Ubuntu 24.04：`README.md` の「sandbox」の 1 行を打って、開き直す | 赤い字が出ない |
 | Windows：PowerShell で `$env:KONAI_NOTE_TIMING = '1'; $env:KONAI_NOTE_REPORT = "$env:TEMP\startup.txt"` としてから、5 回開いて閉じる | `startup.txt` に `startup <ミリ秒>` が 5 行。`docs/startup.md` の Windows の行に書く |

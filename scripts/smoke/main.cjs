@@ -70,6 +70,11 @@ app.whenReady().then(() => {
   watchWith((_details, answer) => answer({}));
   webRequest.onBeforeRequest = (_filter, guard) => watchWith(guard);
 });
+if (step === 'open' && process.env.KONAI_NOTE_RUN === '4') {
+  // As the portable Windows app is started: in the folder of its program, wherever the command was typed.
+  process.env.PORTABLE_EXECUTABLE_FILE = process.execPath;
+  process.chdir(path.dirname(process.execPath));
+}
 require('../../out/main.cjs');
 
 const root = path.join(__dirname, '..', '..');
@@ -246,6 +251,8 @@ function menuItem(wc, menu, label) {
 }
 
 const TOP = ['asset', 'docs', 'node_modules', 'src', 'v1.zip', '.env', 'big.md', 'bin.dat', 'mixed.md', 'paper.pdf', 'plan.konai', 'run.sh', 'sjis.md', 'tool'];
+/** The line that says the app runs without the sandbox, or null. */
+const UNPROTECTED = `(() => { const e = document.querySelector('.unprotected'); return e.checkVisibility() ? e.textContent : null; })()`;
 /** What the right side says (a message), or null. */
 const NOTICE = `document.querySelector('.content .notice p')?.textContent ?? null`;
 
@@ -257,6 +264,7 @@ async function openFolder(debug, js, wc, logged) {
   check('open:list:folders-first', (await tree()).slice(0, 5).sort().join() === TOP.slice(0, 5).join(), String(await tree()));
   await expectSoon('open:project-name', () => js(`document.querySelector('.project').textContent`), 'open');
   await expectSoon('open:faint', () => js(`[...document.querySelectorAll('.tree .faint')].map((row) => row.dataset.path).sort()`), ['.env', 'node_modules']);
+  await expectSoon('open:protected', () => js(UNPROTECTED), null);
   await expectSoon('open:nothing-yet', shown, { file: null, kind: 'none', ...nothing });
 
   await debug('open', 'docs/api.md');
@@ -2493,6 +2501,30 @@ async function settingsStay(debug, js, wc) {
   await expectSoon('settings:again:size', () => js(`getComputedStyle(document.querySelector('.content .ProseMirror p')).fontSize`), '18px');
 }
 
+/** Started without Chromium's sandbox: that is said, for as long as the app runs. */
+async function openUnprotected(debug, js, wc) {
+  await expectSoon('open:unprotected:list', async () => (await debug('state')).tree.includes('docs'), true);
+  await expectSoon('open:unprotected', () => js(UNPROTECTED), '保護（サンドボックス）なしで動いています。README の「sandbox」を見てください');
+  await debug('open', 'docs/api.md');
+  await expectSoon('open:unprotected:stays', async () => [(await debug('state')).file, await js(UNPROTECTED) !== null], ['docs/api.md', true]);
+  await shot(wc, 'unprotected');
+  await click(wc, OTHER_LANGUAGE);
+  await expectSoon('open:unprotected:english', () => js(UNPROTECTED), 'Running without protection (the sandbox). See “sandbox” in the README');
+  await click(wc, OTHER_LANGUAGE);
+  await expectSoon('open:unprotected:japanese', () => js(`document.documentElement.lang`), 'ja');
+}
+
+/** The portable app is given `.`: it cannot know what that is, does not open its own folder, and says so. */
+async function openPortable(debug, js, wc) {
+  const said = () => js(`document.querySelector('.notice p')?.textContent`);
+  await expectSoon('open:portable', async () => [await said(), await js('window.konaiNote.opened()')],
+    ['持ち運び版（portable）は、打たれた場所が分かりません。フォルダやファイルは、フルパスで渡してください。', { root: null, rootName: '', file: null, followed: true, fullPathNeeded: true, sandboxed: true }]);
+  await click(wc, OTHER_LANGUAGE);
+  await expectSoon('open:portable:english', said, 'The portable app cannot tell where it was called from. Give the full path of the folder or file.');
+  await click(wc, OTHER_LANGUAGE);
+  await expectSoon('open:portable:japanese', () => js(`document.documentElement.lang`), 'ja');
+}
+
 /** The file of the settings is broken, and there is no argument. */
 async function settingsBroken(debug, js, wc) {
   const button = () => js(`document.querySelector('.notice button')?.textContent`);
@@ -2728,8 +2760,10 @@ async function writing(debug, js, wc) {
   await click(wc, OTHER_LANGUAGE);
   await expectSoon('writing:watch:english', line, ['Changes made outside are no longer followed', 'Try Again']);
   await barHeight(debug, js, wc, disk);
+  await stateWidth(js, 'en', ['Saved', 'Saving…', 'Not saved yet', 'Cannot be saved']);
   await click(wc, OTHER_LANGUAGE);
   await expectSoon('writing:watch:japanese', line, LOST);
+  await stateWidth(js, 'ja', ['保存済み', '保存中…', '未保存', '保存できません']);
   // Again in vain, then not: what was changed meanwhile is there.
   const { watch } = fs;
   fs.watch = () => { throw new Error('still none'); };
@@ -2768,21 +2802,27 @@ async function barHeight(debug, js, wc, disk) {
   await expectSoon('writing:bar:saved', async () => [disk('undo.md').endsWith('bar\n'), (await js('window.__bar')).at(-1)[0]], [true, 'Saved']);
   const seen = await js('window.__barWatch.disconnect(); window.__bar');
   check('writing:bar:height', ['Not saved yet', 'Saving…', 'Saved'].every((text) => seen.some(([said]) => said === text)) && new Set(seen.map(([, height]) => height)).size === 1, JSON.stringify(seen));
-  // Whatever it says, in both languages: also with the fonts of another OS.
+  win.setContentSize(...size);
+  await until(() => js('innerWidth'), (width) => width === size[0]);
+}
+
+/** Whatever the save state says, it is as wide, and none of it is cut: with any font. */
+async function stateWidth(js, lang, texts) {
   const widths = await js(`(() => {
     const copy = document.querySelector('.save-state').cloneNode();
     document.querySelector('.status').append(copy);
-    const got = ['保存済み', '保存中…', '未保存', '保存できません', 'Saved', 'Saving…', 'Not saved yet', 'Cannot be saved'].map((text) => {
+    const got = ${JSON.stringify(texts)}.map((text, i) => {
       copy.textContent = text;
-      copy.classList.toggle('failed', text === '保存できません' || text === 'Cannot be saved');
-      return copy.getBoundingClientRect().width;
+      copy.classList.toggle('failed', i === 3);
+      const range = document.createRange();
+      range.selectNodeContents(copy);
+      const { width } = copy.getBoundingClientRect();
+      return [width, range.getBoundingClientRect().width <= width + 0.1];
     });
     copy.remove();
     return got;
   })()`);
-  check('writing:bar:state-width', new Set(widths).size === 1, String(widths));
-  win.setContentSize(...size);
-  await until(() => js('innerWidth'), (width) => width === size[0]);
+  check(`writing:bar:state-width:${lang}`, new Set(widths.map(([width]) => width)).size === 1 && widths.every(([, whole]) => whole), JSON.stringify(widths));
 }
 
 /** What the buttons of Crepe's tables do: rows and columns in, out and moved, and the three alignments. */
@@ -2915,7 +2955,7 @@ async function looks(debug, js, wc) {
 /** What each start of a step checks. */
 const steps = {
   roundtrip: [roundtrip],
-  open: [openFolder, openFile, openNothing],
+  open: [openFolder, openFile, openNothing, openUnprotected, openPortable],
   files: [files],
   save: [
     saving,

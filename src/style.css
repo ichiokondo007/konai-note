@@ -18,16 +18,20 @@ html, body {
 .path { flex: 1 1 0; min-width: 0; max-width: max-content; color: var(--muted); }
 .path:empty { display: none; }
 .message { flex: 0 1 auto; min-width: 0; }
-/* As wide as its longest text ("Cannot be saved": 8.2em) whatever it says, so that the bar does not wrap and unwrap while one types. */
-.save-state { flex: none; min-width: 8.5em; color: var(--muted); }
+/* As wide as the longest of all it may say (data-texts, one in a line), so that the bar does not wrap and unwrap while
+   one types. The copies have no height and are no text of the page: they cannot be read, found or copied. */
+.save-state { flex: none; color: var(--muted); }
 .save-state:empty { display: none; }
+.save-state::before, .save-state::after { content: attr(data-texts) / ""; display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre; font-weight: 400; }
+/* A failure is said in bold. */
+.save-state::after { font-weight: 600; }
 .save-state.failed { color: var(--error); font-weight: 600; }
-.watch-lost { flex: 0 1 auto; min-width: 0; height: 25px; display: flex; align-items: center; gap: 6px; color: var(--error); }
-.watch-lost[hidden] { display: none; }
-.watch-lost span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lasting { flex: 0 1 auto; min-width: 0; height: 25px; display: flex; align-items: center; gap: 6px; color: var(--error); }
+.lasting[hidden] { display: none; }
+.lasting span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .settings-bar { flex: none; margin-left: auto; display: flex; align-items: center; height: 25px; }
 .frame .status button { flex: none; height: 22px; padding: 0 7px; line-height: 20px; }
-.status .watch-lost button { border: 1px solid var(--line); }
+.status .lasting button { border: 1px solid var(--line); }
 .status .settings-bar button { color: var(--muted); }
 .settings-bar button:disabled { opacity: 0.45; cursor: default; }
 .frame .status .text-size { min-width: 46px; padding: 0 2px; font-variant-numeric: tabular-nums; }
@@ -114,7 +118,7 @@ html, body {
 .bar button:hover { background: var(--hover); }
 .bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.project, .toggle-side, .views button, .find-bar button, .menu button, .notice button, .watch-lost button, .settings-bar button {
+.project, .toggle-side, .views button, .find-bar button, .menu button, .notice button, .lasting button, .settings-bar button {
   font: inherit;
   color: inherit;
   background: transparent;
@@ -122,8 +126,8 @@ html, body {
   border-radius: 6px;
   cursor: pointer;
 }
-:is(.project, .toggle-side, .views button:enabled, .find-bar button, .menu button, .notice button, .watch-lost button, .settings-bar button:enabled):hover { background: var(--hover); }
-:is(.project, .toggle-side, .views button, .find-bar button, .menu button, .notice button, .watch-lost button, .settings-bar button, .tree):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:is(.project, .toggle-side, .views button:enabled, .find-bar button, .menu button, .notice button, .lasting button, .settings-bar button:enabled):hover { background: var(--hover); }
+:is(.project, .toggle-side, .views button, .find-bar button, .menu button, .notice button, .lasting button, .settings-bar button, .tree):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .project { max-width: 100%; height: 26px; padding: 0 8px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project::after { content: ' ▾'; color: var(--muted); }

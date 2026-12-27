@@ -1,7 +1,7 @@
 // Checks the package that `npm run dist` made for this OS in dist/: what is in it, and that it opens what it is
 // given on the command line, a folder and a file, from where the command was typed. The app runs headless, with a
 // throwaway profile. `npm run check-package -- <program>` starts another build of it (the AppImage).
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -37,6 +37,21 @@ check(`in the package: ${files.join(', ')}`, files.join() === WANTED.join(), `ex
 
 const temp = mkdtempSync(join(tmpdir(), 'konai-note-package-'));
 
+if (!windows) {
+  // Neither what a desktop starts nor the launcher in the AppImage may leave the sandbox out for no reason.
+  const appImage = join(dist, ARTIFACTS[0]);
+  const extracted = (name) => {
+    spawnSync(appImage, ['--appimage-extract', name], { cwd: temp });
+    const file = join(temp, 'squashfs-root', name);
+    return existsSync(file) ? readFileSync(file, 'utf8') : '';
+  };
+  const exec = extracted('konai-note.desktop').split('\n').filter((line) => line.startsWith('Exec='));
+  check(`the desktop entry: ${exec}`, exec.length > 0 && !exec.some((line) => line.includes('--no-sandbox')), 'it must start the app in the sandbox');
+  // The one case left is that of a PC where a program may not make a user namespace. The app then says so (main/protection.ts).
+  const adds = extracted('AppRun').split('\n').map((line, i, all) => (/^\s*[^#\s].*\(--no-sandbox\)/.test(line) ? all[i - 1] : null)).filter((line) => line !== null);
+  check('the launcher leaves the sandbox out only without user namespaces', adds.length === 1 && adds[0].includes('! unshare -Ur true'), JSON.stringify(adds));
+}
+
 /** Starts the app in cwd as `konai-note <arg>`, and gives the lines it says. */
 function start(name, cwd, arg) {
   const report = join(temp, `${name}.txt`);
@@ -44,19 +59,20 @@ function start(name, cwd, arg) {
   return new Promise((done) => {
     const app = spawn(program, ['--ozone-platform=headless', `--user-data-dir=${profile}`, arg], {
       cwd,
-      env: { ...process.env, KONAI_NOTE_CHECK: '1', KONAI_NOTE_REPORT: report },
+      // OWD: as in a terminal that was itself started from an AppImage.
+      env: { ...process.env, OWD: temp, KONAI_NOTE_CHECK: '1', KONAI_NOTE_REPORT: report },
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     let err = '';
     app.stderr.setEncoding('utf8').on('data', (text) => { err += text; });
     const timer = setTimeout(() => app.kill('SIGKILL'), TIMEOUT_MS);
-    const ended = (why) => {
+    const ended = (why, status = null) => {
       clearTimeout(timer);
       const lines = existsSync(report) ? readFileSync(report, 'utf8').trimEnd().split('\n') : [];
-      done({ lines, profiled: existsSync(join(profile, 'settings.json')), why: `${why} ${err.trim().slice(-500)}` });
+      done({ lines, status, profiled: existsSync(join(profile, 'settings.json')), why: `${why} ${err.trim().slice(-500)}` });
     };
     app.on('error', (error) => ended(error.message));
-    app.on('close', (status, signal) => ended(signal ?? `exit ${status}`));
+    app.on('close', (status, signal) => ended(signal ?? `exit ${status}`, status));
   });
 }
 
@@ -72,11 +88,12 @@ try {
     ['folder', '.', { file: null, kind: 'none' }],
     ['file', 'docs/x.md', { file: 'docs/x.md', kind: 'markdown' }],
   ]) {
-    const { lines, profiled, why } = await start(name, project, arg);
+    const { lines, status, profiled, why } = await start(name, project, arg);
     for (const line of lines) console.log(`  ${line}`);
-    check(`konai-note ${arg}: starts`, lines.at(-1) === 'ok packaged', `${lines.at(-1) ?? 'it said nothing'} (${why})`);
+    check(`konai-note ${arg}: starts`, lines.at(-1) === 'ok packaged' && status === 0, `${lines.at(-1) ?? 'it said nothing'} (${why})`);
     const opened = JSON.parse(lines.find((line) => line.startsWith('opened '))?.slice('opened '.length) ?? '{}');
     check(`konai-note ${arg}: opens it from where it was typed`, opened.root && realpathSync.native(opened.root) === root && opened.file === wanted.file && opened.kind === wanted.kind, JSON.stringify(opened));
+    check(`konai-note ${arg}: runs in the sandbox`, opened.sandboxed === true, 'it was started with --no-sandbox');
     check(`konai-note ${arg}: keeps to its own profile`, profiled, 'no settings in the profile it was given');
   }
 } finally {

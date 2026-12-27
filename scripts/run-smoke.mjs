@@ -117,11 +117,11 @@ const STEPS = {
       '.git/HEAD': 'ref: refs/heads/main\n',
     });
     project('.', { 'outside.png': PIXEL });
-    // The last start is as the very first one: no folder has been opened yet.
+    // The third start is as the very first one: no folder has been opened yet. What the last one is: scripts/smoke/main.cjs.
     return [[dir], [join(dir, 'docs', 'api.md')], () => {
       rmSync(settingsOf('open'));
       return [];
-    }];
+    }, ['--no-sandbox', dir], ['.']];
   },
   files: () => [[project('files', { 'docs/api.md': '# API\n', 'deep/inner/old.md': '', 'slow/a.md': '', 'top.md': NOTE })]],
   save: () => {

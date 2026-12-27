@@ -4,9 +4,12 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const RUNS = 5;
 const TIMEOUT_MS = 60000;
+/** Before each start: one right after another, a laptop gets hot and slow, and no one starts it like that. */
+const REST_MS = 10000;
 const [program, opened, ...flags] = process.argv.slice(2);
 if (!opened) {
   console.error('npm run measure-startup -- <program> <folder or note>');
@@ -44,7 +47,10 @@ const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.l
 try {
   console.log(`${os.cpus()[0].model}, ${os.type()} ${os.release()}, load ${os.loadavg()[0].toFixed(1)}, headless: ${program} ${opened}`);
   const all = [];
-  for (let i = 0; i < RUNS; i++) all.push(await run());
+  for (let i = 0; i < RUNS; i++) {
+    await sleep(REST_MS);
+    all.push(await run());
+  }
   for (const [name, what] of [['app', 'from the start of its process'], ['all', 'from the command']]) {
     const values = all.map((times) => times[name]);
     console.log(`${what}: ${values.join(', ')} ms; median ${median(values)} ms`);

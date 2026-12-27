@@ -1,7 +1,7 @@
 // The main process: the window, and what the page may ask for (window.konaiNote, see core/api.ts).
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, session, shell } from 'electron';
 import type { IpcMainEvent, MenuItemConstructorOptions, MessageBoxOptions, OpenDialogOptions, WebContents } from 'electron';
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -9,11 +9,12 @@ import type { KonaiNoteApi, MenuAction, Opened } from '../core/api.ts';
 import { langOf, t, type Key, type Lang } from '../core/i18n.ts';
 import { mayFetch } from '../core/outsideImage.ts';
 import { checkSettings, DEFAULTS } from '../core/settings.ts';
-import { target } from './args.ts';
+import { needsFullPath, target, typedIn } from './args.ts';
 import type { Target } from './args.ts';
 import { ask } from './ask.ts';
 import { fetchImage } from './fetchImage.ts';
 import * as projectFs from './projectFs.ts';
+import { isSandboxed } from './protection.ts';
 import { openSettings, type SettingsFile } from './settingsFile.ts';
 import { reportStart } from './startReport.ts';
 import { watch } from './watch.ts';
@@ -31,19 +32,12 @@ const ANSWER_AGAIN_MS = 5000;
 let settings: SettingsFile;
 const say = (key: Key, vars?: Record<string, string>): string => t(settings.now.lang, key, vars);
 
+const typedAt = typedIn(process.env, process.execPath, process.cwd(), realPath);
 /**
  * The opened folder, and the file named on the command line. Only the command line, the folder dialog and what these
  * have opened the last time set it.
  */
-let current: Target | null = target(launchArgs(), typedIn(), statKind);
-
-/**
- * The folder the command was typed in; an AppImage gives it in OWD. The portable Windows app does not tell it: that is
- * started in the folder it has unpacked itself to, which is deleted when the app ends.
- */
-function typedIn(): string | null {
-  return process.env.PORTABLE_EXECUTABLE_FILE ? null : process.env.OWD ?? process.cwd();
-}
+let current: Target | null = target(launchArgs(), typedAt, statKind);
 
 /** The folder chosen in the dialog, until the page has closed what it has open and asks for it (openPicked). */
 let picked: string | null = null;
@@ -51,6 +45,15 @@ let picked: string | null = null;
 /** The command line without the program, its flags and (when started as `electron <app>`) the app. */
 function launchArgs(): string[] {
   return process.argv.slice(1).filter((arg) => !arg.startsWith('-')).slice(process.defaultApp ? 1 : 0);
+}
+
+/** Windows has short names (`RUNNER~1`) for the same folder as well. */
+function realPath(p: string): string {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
 }
 
 function statKind(p: string): 'dir' | 'file' | null {
@@ -63,9 +66,10 @@ function statKind(p: string): 'dir' | 'file' | null {
 }
 
 function openedNow(): Opened {
-  if (!current) return { root: null, rootName: '', file: null, followed: true };
+  const sandboxed = isSandboxed((name) => app.commandLine.hasSwitch(name));
+  if (!current) return { root: null, rootName: '', file: null, followed: true, fullPathNeeded: needsFullPath(launchArgs(), typedAt), sandboxed };
   // The root of a drive has no name of its own.
-  return { root: current.root, rootName: path.basename(current.root) || current.root, file: current.file, followed };
+  return { root: current.root, rootName: path.basename(current.root) || current.root, file: current.file, followed, fullPathNeeded: false, sandboxed };
 }
 
 function openRoot(): string {
@@ -391,6 +395,7 @@ app.whenReady().then(() => {
     onReady: (then) => { ipcMain.once('ready', () => { then().catch((cause: unknown) => console.error(cause)); }); },
     startedAt: () => process.getCreationTime(),
     root: () => current?.root ?? null,
+    sandboxed: () => openedNow().sandboxed,
     shown: async () => BrowserWindow.getAllWindows()[0]!.webContents.executeJavaScript('window.__konaiNoteDebug.state()'),
     end: async (status) => {
       await settings.settled();

@@ -27,9 +27,10 @@ export interface FetchedImage { bytes: Uint8Array; type: string }
 
 /**
  * root is the folder's absolute path in the OS's form, only to be shown; null when no folder is open. followed says
- * whether the changes in it are told (onChanged).
+ * whether the changes in it are told (onChanged). fullPathNeeded: the command line named something that cannot be
+ * found, because it is not known where that was typed. sandboxed is of the app, not of the folder.
  */
-export interface Opened { root: string | null; rootName: string; file: string | null; followed: boolean }
+export interface Opened { root: string | null; rootName: string; file: string | null; followed: boolean; fullPathNeeded: boolean; sandboxed: boolean }
 
 /**
  * A failure rejects. Its message is for the developer only (Electron puts its own words before it, and it may hold

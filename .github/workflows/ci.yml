@@ -51,8 +51,15 @@ jobs:
         id: packaged
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: npm run check-package
+      # The file that people download. Unpacked by itself instead of mounted: that needs no FUSE.
+      - name: the AppImage itself
+        id: appimage
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.package.outcome == 'success' }}
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: npm run check-package -- dist/*.AppImage
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.packaged.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.packaged.outcome == 'success' && steps.appimage.outcome != 'failure' }}
         with:
           name: konai-note-${{ runner.os }}
           path: |

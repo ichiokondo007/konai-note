@@ -18,6 +18,7 @@ export interface StartParts {
   startedAt(): number | null;
   /** The opened folder. */
   root(): string | null;
+  sandboxed(): boolean;
   /** What the page shows: state() of window.__konaiNoteDebug. */
   shown(): Promise<unknown>;
   /** Ends the app. */
@@ -25,12 +26,12 @@ export interface StartParts {
 }
 
 /** What to say of what the page shows, the verdict last. */
-export function checkedLines(root: string | null, shown: unknown): { ok: boolean; lines: string[] } {
+export function checkedLines(root: string | null, sandboxed: boolean, shown: unknown): { ok: boolean; lines: string[] } {
   const { file = null, kind = null, tree } = (typeof shown === 'object' && shown !== null ? shown : {}) as { file?: unknown; kind?: unknown; tree?: unknown };
   const ok = Array.isArray(tree) && tree.includes(CHECKED);
   return {
     ok,
-    lines: [`opened ${JSON.stringify({ root, file, kind })}`, ok ? 'ok packaged' : `FAIL packaged — ${CHECKED} is not in the list: ${JSON.stringify(tree)}`],
+    lines: [`opened ${JSON.stringify({ root, file, kind, sandboxed })}`, ok ? 'ok packaged' : `FAIL packaged — ${CHECKED} is not in the list: ${JSON.stringify(tree)}`],
   };
 }
 
@@ -46,10 +47,16 @@ export function reportStart(env: NodeJS.ProcessEnv, parts: StartParts): void {
   parts.onReady(async () => {
     const now = Date.now();
     const startedAt = parts.startedAt();
-    if (timing) await say(startedAt === null ? 'startup unknown' : `startup ${Math.round(now - startedAt)}`);
-    if (!check) return;
-    const { ok, lines } = await parts.shown().then((shown) => checkedLines(parts.root(), shown), (cause: unknown) => ({ ok: false, lines: [`FAIL packaged — ${String(cause)}`] }));
-    for (const line of lines) await say(line);
-    await parts.end(ok ? 0 : 1);
+    let status = 1;
+    try {
+      if (timing) await say(startedAt === null ? 'startup unknown' : `startup ${Math.round(now - startedAt)}`);
+      if (!check) return;
+      const { ok, lines } = await parts.shown().then((shown) => checkedLines(parts.root(), parts.sandboxed(), shown), (cause: unknown) => ({ ok: false, lines: [`FAIL packaged — ${String(cause)}`] }));
+      for (const line of lines) await say(line);
+      if (ok) status = 0;
+    } finally {
+      // Also when the report cannot be written: whoever checks is waiting for the end.
+      if (check) await parts.end(status);
+    }
   });
 }

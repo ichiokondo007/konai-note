@@ -22,10 +22,27 @@ GitHub の [Actions の `ci`](https://github.com/ichiokondo007/konai-note/action
 mkdir -p ~/Applications ~/.local/bin
 mv konai-note-0.1.0.AppImage ~/Applications/
 chmod +x ~/Applications/konai-note-0.1.0.AppImage
-ln -s ~/Applications/konai-note-0.1.0.AppImage ~/.local/bin/konai-note
+ln -sf ~/Applications/konai-note-0.1.0.AppImage ~/.local/bin/konai-note
 ```
 
-`konai-note: command not found` と出たら、`~/.local/bin` が PATH に入っていない。AppImage の実行には FUSE が要る。
+`konai-note: command not found` と出たら、`~/.local/bin` が PATH に入っていない。
+
+「Cannot mount AppImage」と出たら、FUSE が無い。`fuse3` を入れる（Ubuntu は `sudo apt install fuse3`。`libfuse2` は要らない）。
+入れられないときは、`konai-note --appimage-extract-and-run .` で動く。起動のたびに展開するので遅くなり、展開したもの（約 300 MB）が `/tmp` に残ることがある。
+
+#### sandbox
+
+ノートを表示する部分は、OS に触れないように閉じ込めて（サンドボックス）動かしている。ところが Ubuntu 24.04 以降のように、
+ふつうのプログラムに「ユーザー名前空間」を作らせない OS では、AppImage はそれなしで起動する。そのときは、下の帯に赤い字で
+**「保護（サンドボックス）なしで動いています」** と、ずっと出る。編集はできるが、他人の書いたノートは開かないほうがよい。
+
+保護ありで動かすには、次を 1 回打って、konai-note を開き直す。赤い字が消える。
+
+```sh
+echo 'kernel.apparmor_restrict_unprivileged_userns=0' | sudo tee /etc/sysctl.d/60-userns.conf && sudo sysctl --system
+```
+
+これは PC 全体の設定で、Ubuntu がほかのプログラムにもかけている制限が外れる。戻すには、そのファイルを消して PC を再起動する。
 
 ### Windows
 
@@ -34,15 +51,8 @@ ln -s ~/Applications/konai-note-0.1.0.AppImage ~/.local/bin/konai-note
 - **インストーラー**（`konai-note Setup 0.1.0.exe`）：端末から使うなら、こちら。入れたあと、入れた先のフォルダ
   （変えなければ `%LOCALAPPDATA%\Programs\konai-note`）を、環境変数の PATH に足す。新しく開いた端末から `konai-note .` が使える。
 - **portable**（`konai-note 0.1.0.exe`）：インストールは要らない。好きなフォルダに置いて、ダブルクリックする。起動のたびに
-  自分を展開するので、少し待つ。
-
-portable の exe は、端末のどのフォルダで打たれたかを知ることができない。そのままでは `konai-note .` で開けないので、
-PATH の通ったフォルダに、次の中身の `konai-note.cmd` を置く（1 行目のパスは、exe を置いた場所に直す）。
-
-```bat
-@set "app=C:\Tools\konai-note 0.1.0.exe"
-@if "%~1"=="" (start "" "%app%") else (start "" "%app%" "%~f1")
-```
+  自分を展開するので、少し待つ。端末のどこで打たれたかを知ることができないので、`konai-note .` には使えない
+  （フォルダやファイルをフルパスで渡せば開く）。
 
 ## 使い方
 
