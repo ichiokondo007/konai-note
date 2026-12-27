@@ -3271,7 +3271,7 @@ async function tableButtons(debug, js, wc, { disk, pressCell }) {
   await start();
   await chosen('col', 1, 0, '列を消す');
   await saved('delete-column', /^\| b \|\n\| -+ \|\n\| y \|\n\| w \|\n$/);
-  // Moved by its handle. The real mouse cannot drag here, so the page is told what a drag tells it.
+  // Moved by its handle: here the page is told what a drag tells it. The real mouse does it in drags.cjs.
   for (const [role, [row, column], [toRow, toColumn], pattern] of [
     ['col', [1, 0], [1, 1], /^\| b \| a \|\n\| -+ \| -+ \|\n\| y \| x \|\n\| w \| v \|\n$/],
     ['row', [1, 0], [2, 0], /^\| a \| b \|\n\| -+ \| -+ \|\n\| v \| w \|\n\| x \| y \|\n$/],
