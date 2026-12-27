@@ -11,7 +11,7 @@ Linux と Windows で動く。まだ開発の途中（0.1.0）で、配布のペ
 ## 入れ方
 
 GitHub の [Actions の `ci`](https://github.com/ichiokondo007/konai-note/actions/workflows/ci.yml) で、成功した実行を開き、
-下の Artifacts からダウンロードして展開する（GitHub へのログインが要る）。自分で作るなら `npm ci` のあとに `npm run dist`。`dist/` にできる。
+下の Artifacts からダウンロードして展開する（GitHub へのログインが要る。14 日で消える）。自分で作るなら `npm ci` のあとに `npm run dist`。`dist/` にできる。
 
 ### Linux
 
