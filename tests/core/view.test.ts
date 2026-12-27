@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { View } from '../../src/core/api.ts';
-import { canShow, followWait, nextView, PREVIEW_UP_TO_BYTES, SOURCE_ABOVE_BYTES, viewFor } from '../../src/core/view.ts';
+import { canShow, renewWait, nextView, PREVIEW_UP_TO_BYTES, SOURCE_ABOVE_BYTES, viewFor } from '../../src/core/view.ts';
 
 const VIEWS: View[] = ['preview', 'source', 'split'];
 
@@ -27,6 +27,6 @@ test('nextView goes round the views that can be shown', () => {
   assert.deepEqual(VIEWS.map((view) => nextView(view, PREVIEW_UP_TO_BYTES + 1)), ['source', 'source', 'source']);
 });
 
-test('followWait: longer when the last preview took long to make', () => {
-  assert.deepEqual([0, 300, 301, 5000].map(followWait), [200, 200, 1000, 1000]);
+test('renewWait: longer when the last preview took long to make', () => {
+  assert.deepEqual([0, 300, 301, 5000].map(renewWait), [200, 200, 1000, 1000]);
 });

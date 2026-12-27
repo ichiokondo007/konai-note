@@ -31,6 +31,6 @@ export function slowPreview(letters: number): boolean {
 }
 
 /** From the last change on the left to the new preview on the right (ms), when making the last one took lastMs. */
-export function followWait(lastMs: number): number {
+export function renewWait(lastMs: number): number {
   return lastMs > 300 ? 1000 : 200;
 }

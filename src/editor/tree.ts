@@ -12,7 +12,7 @@ export interface Tree {
   /** Reads dir and the open folders under it again (the whole list without dir). */
   refresh(dir?: string): Promise<void>;
   /** Reads the open folders that these paths are in again; for '', all of them. */
-  follow(paths: string[]): Promise<void>;
+  refreshAround(paths: string[]): Promise<void>;
   /** Marks the row of the opened file, opening the folders it is in. The keyboard goes there too, or stays. */
   select(path: string, keyboard: 'follows' | 'stays'): void;
   /** The language is another one. */
@@ -89,7 +89,7 @@ export function createTree(host: HTMLElement, say: (key: Key) => string, on: Tre
     render();
   }
 
-  async function follow(paths: string[]): Promise<void> {
+  async function refreshAround(paths: string[]): Promise<void> {
     const dirs = new Set(paths.map(dirname).filter((dir) => dir === '' || open.has(dir)));
     // One inside another is read with it, if it is still there.
     const tops = [...dirs].filter((dir) => ![...dirs].some((other) => other !== dir && isWithin(dir, other)));
@@ -398,7 +398,7 @@ export function createTree(host: HTMLElement, say: (key: Key) => string, on: Tre
 
   return {
     refresh,
-    follow,
+    refreshAround,
     select: (path, keyboard) => {
       selected = path;
       if (keyboard === 'follows') cursor = path;

@@ -5,7 +5,7 @@ import type { View } from '../core/api.ts';
 import type { Key } from '../core/i18n.ts';
 import type { CrepeLabels } from '../core/labels.ts';
 import { splitFrontMatter } from '../core/text.ts';
-import { followWait, slowPreview } from '../core/view.ts';
+import { renewWait, slowPreview } from '../core/view.ts';
 import { isFromPreview } from './files.ts';
 import { createFindBar } from './findBar.ts';
 import { createFrontMatterLine } from './frontMatterLine.ts';
@@ -175,9 +175,9 @@ export async function createViews(
     preview = null;
   }
 
-  // --- Side by side: the right follows the left ---
+  // --- Side by side: the right is made anew from the left ---
   let timer = 0;
-  let following = false;
+  let renewing = false;
   /** What is on the right has another language. */
   let outdated = false;
   /** Over the right side: it could not be made, and what is under it, if anything, is an older one. */
@@ -191,18 +191,18 @@ export async function createViews(
     if (failure) scroller.prepend(failure);
   }
 
-  function followSoon(): void {
+  function renewSoon(): void {
     clearTimeout(timer);
-    timer = window.setTimeout(() => void follow(), followWait(took));
+    timer = window.setTimeout(() => void renewRight(), renewWait(took));
   }
 
-  async function follow(): Promise<void> {
+  async function renewRight(): Promise<void> {
     // One at a time: when it is there, it is seen whether there is something newer.
-    if (following || view !== 'split') return;
+    if (renewing || view !== 'split') return;
     // What is being converted is not the text yet, and must not wait for the preview.
-    if (on.composing()) return followSoon();
+    if (on.composing()) return renewSoon();
     const shown = content();
-    following = true;
+    renewing = true;
     outdated = false;
     try {
       const start = performance.now();
@@ -216,14 +216,14 @@ export async function createViews(
       showFailure(false);
       place(next);
       scroller.scrollTop = scrollTop;
-      followScroll();
+      scrollAlong();
     } catch (cause) {
       console.error(cause);
       if (!gone && view === 'split') showFailure(true);
     } finally {
-      following = false;
+      renewing = false;
     }
-    if (!gone && view === 'split' && (outdated || content() !== shown)) followSoon();
+    if (!gone && view === 'split' && (outdated || content() !== shown)) renewSoon();
   }
 
   // Side by side, the right side takes no files; it says so. Without the first, there would be no drop at all.
@@ -234,7 +234,7 @@ export async function createViews(
     if (!isFromPreview(e.dataTransfer)) on.onDropBeside();
   });
 
-  function followScroll(): void {
+  function scrollAlong(): void {
     const ratio = source && scrollRatio(source.scroller);
     if (view === 'split' && ratio !== null) scrollTo(scroller, ratio);
   }
@@ -246,9 +246,9 @@ export async function createViews(
     root.prepend(pane.root);
     pane.onChange(() => {
       changed();
-      if (view === 'split') followSoon();
+      if (view === 'split') renewSoon();
     });
-    pane.onScroll(followScroll);
+    pane.onScroll(scrollAlong);
     return pane;
   }
 
@@ -299,7 +299,7 @@ export async function createViews(
       if (ratio) source.goTo(ratio);
     }
     made = text;
-    if (next === 'split') void follow();
+    if (next === 'split') void renewRight();
     return true;
   }
 
@@ -318,7 +318,7 @@ export async function createViews(
     source!.relabel();
     if (view === 'split') {
       outdated = true;
-      void follow();
+      void renewRight();
     }
     return true;
   }

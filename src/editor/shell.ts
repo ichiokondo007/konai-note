@@ -89,7 +89,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   });
   const pathText = element('span', 'path');
   const message = createMessageLine(language);
-  const watchLine = createLastingLine(language, 'watch-lost', 'watchLost', { key: 'watchAgain', run: () => void follow() });
+  const watchLine = createLastingLine(language, 'watch-lost', 'watchLost', { key: 'watchAgain', run: () => void followFolder() });
   const unprotectedLine = createLastingLine(language, 'unprotected', 'unprotected');
   const settings = createSettingsBar(first, language, {
     onLanguage: () => void relabel(),
@@ -289,7 +289,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     try {
       shown = { file: path, ...await fill(host, path) };
       // A notice that came while it was being opened found no note to tell.
-      void shown.note?.follow();
+      void shown.note?.checkFile();
     } catch (cause) {
       console.error(cause);
       host.replaceChildren(noticeView(say('failed')));
@@ -540,22 +540,22 @@ export async function startShell(app: HTMLElement): Promise<void> {
   }
 
   /** Follows the changes in the folder from now on. What was changed before that is looked for: no one tells of it. */
-  async function follow(): Promise<void> {
+  async function followFolder(): Promise<void> {
     const from = tree;
     const now = await api.follow();
     if (!from || tree !== from) return;
     watchLine.show(!now);
     if (!now) return;
-    void shown.note?.follow();
+    void shown.note?.checkFile();
     // What is in the project's folder, and in all that are open.
-    void tree.follow(['']);
+    void tree.refreshAround(['']);
   }
 
-  /** follow, when what the folder was opened with can be seen: the main process may be busy with it for a second. */
+  /** followFolder, when what the folder was opened with can be seen: the main process may be busy with it for a second. */
   async function followSoon(): Promise<void> {
     if (!tree) return;
     await painted();
-    await follow();
+    await followFolder();
   }
 
   // --- Keys and the menu bar ---
@@ -593,8 +593,8 @@ export async function startShell(app: HTMLElement): Promise<void> {
 
   api.onChanged((paths) => {
     const { note } = shown;
-    if (note && paths.some((path) => isWithin(note.path, path))) void note.follow();
-    void tree?.follow(paths);
+    if (note && paths.some((path) => isWithin(note.path, path))) void note.checkFile();
+    void tree?.refreshAround(paths);
   });
 
   api.onFollowLost(() => watchLine.show(true));

@@ -50,7 +50,7 @@ export interface Note {
    */
   flush(): Promise<void>;
   /** The file, or a folder it is in, may have been changed by something else. */
-  follow(): Promise<void>;
+  checkFile(): Promise<void>;
   /** What the buttons of the bar do: the save of keep and save is that of Ctrl+S. */
   answer(action: BarAction): Promise<void>;
   undo(): void;
@@ -146,7 +146,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
   let edits = 0;
   let composing = false;
   /** What is to be done when the conversion is over. */
-  let afterComposition: { save: SaveRequest | null; follow: boolean } = { save: null, follow: false };
+  let afterComposition: { save: SaveRequest | null; check: boolean } = { save: null, check: false };
   let timer = 0;
   let closed = false;
   let bytes = byteLength(fileText);
@@ -197,7 +197,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
   /** For what no one waits for: a failed save has been said in the state by then. */
   const inTurn = (work: () => Promise<void>): Promise<void> => enqueue(work).catch((cause: unknown) => console.error(cause));
 
-  const followInTurn = (): Promise<void> => enqueue(follow).catch(on.onOutsideFailed);
+  const checkInTurn = (): Promise<void> => enqueue(checkFile).catch(on.onOutsideFailed);
 
   /** Says whether all is saved. A note whose file is gone is not, whatever was typed. */
   function showState(): void {
@@ -352,12 +352,12 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     return null;
   }
 
-  async function follow(): Promise<void> {
+  async function checkFile(): Promise<void> {
     // Nor before a picture that is being saved is in it.
     await images.settled();
     // The editor must not be replaced under a conversion.
     if (composing) {
-      afterComposition.follow = true;
+      afterComposition.check = true;
       return;
     }
     const now = await readFile(text());
@@ -387,7 +387,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
   async function reload(discarding: boolean): Promise<void> {
     // Read as any file that is opened: too large is too large.
     const now = await api.read(path);
-    if (!discarding && (composing || isDirty())) return follow();
+    if (!discarding && (composing || isDirty())) return checkFile();
     if (now.kind === 'missing') return showBar({ kind: 'missing' });
     if (now.kind !== 'text') {
       // Nothing more can be typed that would go with it.
@@ -399,7 +399,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
     const view = canShow(byteLength(now.text), views.view) ? views.view : 'source';
     const moved = view !== views.view;
     const typedIn = views.pane;
-    if (!await views.show(view, next.content, () => discarding || !(composing || images.busy || isDirty()))) return follow();
+    if (!await views.show(view, next.content, () => discarding || !(composing || images.busy || isDirty()))) return checkFile();
     if (views.pane !== typedIn) conversionGone();
     forced ||= moved;
     wrapped = next.wrapped;
@@ -471,9 +471,9 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
   function compositionOver(): void {
     clearTimeout(settling);
     composing = false;
-    const { save, follow: toFollow } = afterComposition;
-    afterComposition = { save: null, follow: false };
-    if (toFollow) void followInTurn();
+    const { save, check: toCheck } = afterComposition;
+    afterComposition = { save: null, check: false };
+    if (toCheck) void checkInTurn();
     if (save) void inTurn(() => saveFor(save));
   }
   /** The pane that was typed in is gone, and a conversion in it as well; it may not have told its end. */
@@ -536,7 +536,7 @@ export async function openNote(host: HTMLElement, file: string, fileText: string
         throw cause;
       }
     },
-    follow: followInTurn,
+    checkFile: checkInTurn,
     answer: async (action) => {
       if (action !== 'reload') return note.save();
       const seen = bar;
