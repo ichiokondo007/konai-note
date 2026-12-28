@@ -15,9 +15,9 @@ export interface ProjectFolder {
   openFirst(): Promise<void>;
   /** Has the person choose another one. */
   pick(): Promise<void>;
-  /** Follows the changes in the folder from now on. What was changed before that is looked for: no one tells of it. */
+  /** Follows the changes in the folder. What was changed before all are followed is looked for: no one may tell of it. */
   follow(): Promise<void>;
-  /** follow, when what the folder was opened with can be seen: the main process may be busy with it for a second. */
+  /** follow, when what the folder was opened with can be seen: the main process has much to do for it in a large one. */
   followSoon(): Promise<void>;
   /** The language is another one. */
   relabel(): void;

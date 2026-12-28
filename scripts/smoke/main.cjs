@@ -74,18 +74,20 @@ const given = { opened: [], shown: [] };
 shell.openPath = async (file) => { given.opened.push(file); return ''; };
 shell.showItemInFolder = (file) => { given.shown.push(file); };
 // Only the steps about it hear of changed files: in the others a notice could come at any moment, or not at all.
-/** The stand-ins for the watchers, the last one last. */
+/** The stand-ins for the watchers of the opened folders, the last one last. */
 const watchers = [];
 /** What there was when the last watcher started, and what is done right then: no notice comes of that. */
 let atWatch = null;
 let whileWatchStarts = () => {};
 const wasSaid = { lists: 0 };
 if (step !== 'outside' && step !== 'draw') {
-  fs.watch = (_root, _options, listener) => {
+  fs.watch = (_dir, ...rest) => {
+    // On Linux there is one for each folder in it, too, as long as its own is there: no notice comes of those.
+    if (watchers.length > 0 && !watchers.at(-1).closed) return Object.assign(new EventEmitter(), { close: () => {} });
     atWatch = { windows: BrowserWindow.getAllWindows().length, time: Date.now(), ...wasSaid };
     whileWatchStarts();
-    const watcher = Object.assign(new EventEmitter(), { close: () => {} });
-    watcher.on('change', listener);
+    const watcher = Object.assign(new EventEmitter(), { closed: false, close: () => { watcher.closed = true; } });
+    watcher.on('change', rest.at(-1));
     watchers.push(watcher);
     return watcher;
   };
@@ -1557,6 +1559,8 @@ async function outside(debug, js, wc, logged) {
   await sleep(700);
   check('outside:list:kept', await js(`!!document.querySelector('#row-kept')`), 'the rows were made anew');
 
+  await swaps(debug, js, wc);
+
   // --- Another folder is followed instead ---
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path.join(dir, 'texts')] });
   menuItem(wc, 'ファイル', 'フォルダを開く…');
@@ -1577,6 +1581,97 @@ async function outside(debug, js, wc, logged) {
   put('texts/more.md', '戻った\n');
   put('texts/last.md', '');
   await expectSoon('outside:folder:again:followed', async () => [await text(), await tree()], ['戻った\n', ['api.md', 'last.md', 'more.md']]);
+}
+
+/**
+ * A folder is gone, and at once something else has its name: Node's own watcher for all folders ends the app at that on
+ * Linux, or is deaf to them from then on. For the step outside.
+ */
+async function swaps(debug, js, wc) {
+  const { dir, put, bar, text } = noteTools('outside', debug, js);
+  const at = (rel) => path.join(dir, rel);
+  const tree = async () => (await debug('state')).tree;
+  /** The note is followed, and so is the list, there and at the top. */
+  const goesOn = async (name, folder) => {
+    await debug('open', `${folder}/n.md`);
+    put(`${folder}/n.md`, `${name}\n`);
+    await expectSoon(`outside:swap:${name}:note`, async () => [await text(), await bar()], [`${name}\n`, null]);
+    for (const rel of [`${folder}/later.md`, 'texts/later.md', 'later.md']) {
+      await debug('open', rel.startsWith('texts/') ? 'texts/api.md' : `${folder}/n.md`);
+      put(rel, '');
+      await expectSoon(`outside:swap:${name}:list:${rel}`, async () => (await tree()).includes(rel), true);
+      await persist(() => fs.rmSync(at(rel)));
+      await expectSoon(`outside:swap:${name}:list:${rel}:gone`, async () => (await tree()).includes(rel), false);
+    }
+  };
+  /**
+   * On Windows a file that is being read holds its folder, for a moment. Not rmSync's own maxRetries: nothing goes on here
+   * while that waits, and it may be this app that reads. When it works at once, nothing else runs in between.
+   */
+  const persist = async (run) => {
+    for (let left = 20; ; left--) {
+      try {
+        return run();
+      } catch (cause) {
+        if (left === 0) throw cause;
+      }
+      await sleep(50);
+    }
+  };
+  const git = (...args) => {
+    const done = spawnSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=none', '-c', 'core.autocrlf=false', ...args], { cwd: dir, encoding: 'utf8' });
+    if (done.status !== 0) throw new Error(`git ${args[0]}: ${done.error?.message ?? done.stderr}`);
+  };
+
+  put('texts/api.md', '# API\n');
+  fs.mkdirSync(at('one/in'), { recursive: true });
+  put('one/in/n.md', 'n\n');
+  await expectSoon('outside:swap:new', async () => (await tree()).includes('one'), true);
+  await goesOn('new', 'one/in');
+  await persist(() => fs.renameSync(at('one'), at('two')));
+  put('one', 'a file\n');
+  await expectSoon('outside:swap:renamed:list', async () => (await tree()).filter((p) => /^(one|two)$/.test(p)).sort(), ['one', 'two']);
+  await expectSoon('outside:swap:renamed:missing', bar, 'missing');
+  await goesOn('renamed', 'two/in');
+
+  await persist(() => fs.rmSync(at('two'), { recursive: true, force: true }));
+  await persist(() => fs.mkdirSync(at('two/in'), { recursive: true }));
+  put('two/in/n.md', 'made again\n');
+  await expectSoon('outside:swap:made-again', async () => [await text(), await bar()], ['made again\n', null]);
+  await goesOn('made-again', 'two/in');
+
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-q', '-m', 'a folder');
+  git('branch', 'folder');
+  git('rm', '-q', '-r', 'two');
+  put('two', 'a file\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'a file');
+  // The note that was open is gone meanwhile, or is seen again before that is noticed.
+  git('checkout', '-q', 'folder');
+  await expectSoon('outside:swap:git', async () => [await text(), await bar()], ['made-again\n', null]);
+  await goesOn('git', 'two/in');
+
+  // --- More folders than there are watchers: said, and tried again when it is asked for ---
+  if (process.platform !== 'linux') return;
+  const lost = () => js(`document.querySelector('.watch-lost').checkVisibility()`);
+  const { watch } = fs;
+  let left = 2;
+  fs.watch = (...args) => {
+    if (left-- > 0) return watch(...args);
+    throw Object.assign(new Error('ENOSPC on purpose'), { code: 'ENOSPC' });
+  };
+  check('outside:swap:limit:not-yet', !await lost(), 'is lost');
+  for (const name of ['m1', 'm2', 'm3']) fs.mkdirSync(at(name));
+  await expectSoon('outside:swap:limit', lost, true);
+  await click(wc, '.watch-lost button');
+  await sleep(300);
+  await expectSoon('outside:swap:limit:in-vain', lost, true);
+  fs.watch = watch;
+  await click(wc, '.watch-lost button');
+  await expectSoon('outside:swap:limit:again', lost, false);
+  await goesOn('limit', 'two/in');
 }
 
 async function view(debug, js, wc, logged) {

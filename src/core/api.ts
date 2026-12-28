@@ -128,14 +128,14 @@ export interface KonaiNoteApi<OsFile> {
   relativePath(absolute: string): Promise<string | null>;
   /** The absolute path of a file that was dropped or pasted; '' when it is not on the disk (a screenshot). */
   pathOf(file: OsFile): string;
-  /** The paths that were changed, by this app or anything else, from follow on. */
+  /** The paths that were changed, by this app or anything else, from follow on; '': any may have been. */
   onChanged(cb: (paths: string[]) => void): void;
   /** The changes in the opened folder cannot be followed any more: the folder is gone, or the OS does not go on. */
   onFollowLost(cb: () => void): void;
   /**
    * Starts to tell the changes in the opened folder (onChanged), also again after they were lost; false when that does
-   * not work. In a folder of many thousands others it holds the main process up for a while: only to be called when all
-   * is shown. What was changed until then is not told: it has to be looked for.
+   * not work. In a folder of many thousands others it takes a while until all are followed, and this resolves: only to be
+   * called when all is shown. What was changed until then may not be told: it has to be looked for.
    */
   follow(): Promise<boolean>;
   /** All that there are, by their names. Empty after a folder was opened, until it was looked at: that comes with follow. */
