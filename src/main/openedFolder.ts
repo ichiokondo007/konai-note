@@ -21,10 +21,10 @@ export interface OpenedFolder {
   /** Opens another one. */
   open(root: string): void;
   /**
-   * Tells the changes in it from now on; false when that does not work. Only when the page asks for it, which
-   * it does when all is shown: on Linux it goes through all the folders, and nothing else is done here meanwhile.
+   * Tells the changes in it. Resolves when all of it is followed, or when that is not wanted any more; with false when it
+   * does not work. Only when the page asks for it, which it does when all is shown: on Linux it goes through all the folders.
    */
-  follow(): boolean;
+  follow(): Promise<boolean>;
 }
 
 export interface OpenedFolderHost {
@@ -84,14 +84,23 @@ export function createOpenedFolder(on: OpenedFolderHost): OpenedFolder {
   }
 
   let stopWatching = (): void => {};
-  function follow(): boolean {
+  async function follow(): Promise<boolean> {
     stopWatching();
-    let followed = true;
-    stopWatching = watch(root(), (paths) => on.onChanged(paths), () => {
-      followed = false;
-      on.onFollowLost();
+    const dir = root();
+    return new Promise((resolve) => {
+      const stop = watch(dir, {
+        changed: (paths) => on.onChanged(paths),
+        lost: () => {
+          resolve(false);
+          on.onFollowLost();
+        },
+        standing: () => resolve(true),
+      });
+      stopWatching = () => {
+        stop();
+        resolve(true);
+      };
     });
-    return followed;
   }
 
   /** No more is told of the folder before. */

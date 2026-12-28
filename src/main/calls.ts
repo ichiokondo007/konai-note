@@ -92,9 +92,10 @@ export function answerPage({ ipc, folder, pictures, dialogs, ask, say, settings,
       return folder.now();
     },
     follow: async () => {
-      const followed = folder.follow();
+      const those = pictures();
+      const followed = await folder.follow();
       // What has changed until now is not told; and when it does not work, this is all that will be known of the drawings.
-      void pictures()?.lookAtAll();
+      void those?.lookAtAll();
       return followed;
     },
     drawings: async () => pictures()?.all ?? [],
