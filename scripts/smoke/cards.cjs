@@ -324,7 +324,7 @@ exports.cardsFollow = (tools) => async (debug, js, wc, logged) => {
   // --- Of many, only those near what is seen are loaded ---
   await pressFolder('many');
   await until(names, (all) => all.length === 200);
-  const seen = () => js(`(() => { const box = document.querySelector('.pictures').getBoundingClientRect(); return [...document.querySelectorAll('.card')].filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > box.top && r.top < box.bottom; }).map((e) => [e.querySelector('.card-name').textContent, e.querySelector('img')?.naturalWidth ?? null]); })()`);
+  const seen = () => js(`(() => { const box = document.querySelector('.pictures')?.getBoundingClientRect(); if (!box) return null; return [...document.querySelectorAll('.card')].filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > box.top && r.top < box.bottom; }).map((e) => [e.querySelector('.card-name').textContent, e.querySelector('img')?.naturalWidth ?? null]); })()`);
   const loaded = () => js(`document.querySelectorAll('.card img').length`);
   await expectSoon('cards:many:seen', async () => (await seen()).every(([, width]) => width === 1), true);
   // As Windows may tell it, late: those near are loaded once more, and no others.
