@@ -2,12 +2,13 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import nodeFs, { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { watch, type WatchHost } from '../../src/main/watch.ts';
+import { fsEvents, watch, type WatchHost } from '../../src/main/watch.ts';
 
 const unheard: WatchHost = { changed: () => {}, lost: () => {}, standing: () => {} };
 
@@ -71,6 +72,19 @@ test('watch: that anything may have changed is told as it is', () => {
   w.event('');
   w.timeUp();
   assert.deepEqual(w.told, [['']]);
+});
+
+test('watch: Windows tells no name when there was more than it could keep: any may have changed', (t: TestContext) => {
+  let say = (_event: string, _name: string | null): void => {};
+  t.mock.method(nodeFs, 'watch', (_root: string, _options: object, listener: typeof say) => {
+    say = listener;
+    return Object.assign(new EventEmitter(), { close: () => {} });
+  });
+  const names: string[] = [];
+  fsEvents('/proj', (name) => names.push(name), () => assert.fail('lost'), () => {});
+  say('rename', 'a.md');
+  say('change', null);
+  assert.deepEqual(names, ['a.md', '']);
 });
 
 test('watch: paths are told with /, whatever the OS separates them with', () => {
@@ -188,20 +202,32 @@ function git(dir: string, ...args: string[]): void {
   execFileSync('git', [...Object.entries(settings).flatMap(([key, value]) => ['-c', `${key}=${value}`]), ...args], { cwd: dir, stdio: 'pipe' });
 }
 
+/** On Windows another program (a virus scanner) may hold what is new for a moment. When it works at once, nothing else runs in between. */
+async function persist(run: () => void): Promise<void> {
+  for (let left = 20; ; left--) {
+    try {
+      return run();
+    } catch (cause) {
+      if (left === 0) throw cause;
+    }
+    await sleep(50);
+  }
+}
+
 // Node's own watcher on Linux throws at the first one of these where no one can catch it, and is deaf to the folder after
 // the others. In the app: the step `outside` of the smoke test.
-for (const [what, { before = () => {}, act, places }] of Object.entries<{ before?: (root: string) => void; act: (root: string) => void; places: string[] }>({
+for (const [what, { before = () => {}, act, places }] of Object.entries<{ before?: (root: string) => void; act: (root: string) => void | Promise<void>; places: string[] }>({
   'a folder is renamed, and a file takes its name at once': {
-    act: (root) => {
-      renameSync(path.join(root, 'a'), path.join(root, 'c'));
+    act: async (root) => {
+      await persist(() => renameSync(path.join(root, 'a'), path.join(root, 'c')));
       writeFileSync(path.join(root, 'a'), 'x');
     },
     places: ['c', 'c/b', 'other', ''],
   },
   'a folder is deleted, and made again at once': {
-    act: (root) => {
-      rmSync(path.join(root, 'a'), { recursive: true });
-      mkdirSync(path.join(root, 'a', 'b'), { recursive: true });
+    act: async (root) => {
+      rmSync(path.join(root, 'a'), { recursive: true, maxRetries: 10, retryDelay: 100 });
+      await persist(() => mkdirSync(path.join(root, 'a', 'b'), { recursive: true }));
       writeFileSync(path.join(root, 'a', '1.md'), 'new');
     },
     places: ['a', 'a/b', 'other', ''],
@@ -236,9 +262,10 @@ for (const [what, { before = () => {}, act, places }] of Object.entries<{ before
     for (const file of ['a/1.md', 'a/b/2.md', 'other/3.md']) await fs.writeFile(path.join(root, file), 'x');
     before(root);
     const told = new Set<string>();
-    stop = watch(root, { ...unheard, changed: (paths) => paths.forEach((p) => told.add(p)), lost: () => assert.fail('lost') });
-    await sleep(200);
-    act(root);
+    await new Promise<void>((standing) => {
+      stop = watch(root, { changed: (paths) => paths.forEach((p) => told.add(p)), lost: () => assert.fail('lost'), standing });
+    });
+    await act(root);
     await sleep(500);
     for (const place of places) {
       const file = path.posix.join(place, 'later.md');

@@ -1600,8 +1600,22 @@ async function swaps(debug, js, wc) {
       await debug('open', rel.startsWith('texts/') ? 'texts/api.md' : `${folder}/n.md`);
       put(rel, '');
       await expectSoon(`outside:swap:${name}:list:${rel}`, async () => (await tree()).includes(rel), true);
-      fs.rmSync(at(rel));
+      await persist(() => fs.rmSync(at(rel)));
       await expectSoon(`outside:swap:${name}:list:${rel}:gone`, async () => (await tree()).includes(rel), false);
+    }
+  };
+  /**
+   * On Windows a file that is being read holds its folder, for a moment. Not rmSync's own maxRetries: nothing goes on here
+   * while that waits, and it may be this app that reads. When it works at once, nothing else runs in between.
+   */
+  const persist = async (run) => {
+    for (let left = 20; ; left--) {
+      try {
+        return run();
+      } catch (cause) {
+        if (left === 0) throw cause;
+      }
+      await sleep(50);
     }
   };
   const git = (...args) => {
@@ -1614,14 +1628,14 @@ async function swaps(debug, js, wc) {
   put('one/in/n.md', 'n\n');
   await expectSoon('outside:swap:new', async () => (await tree()).includes('one'), true);
   await goesOn('new', 'one/in');
-  fs.renameSync(at('one'), at('two'));
+  await persist(() => fs.renameSync(at('one'), at('two')));
   put('one', 'a file\n');
   await expectSoon('outside:swap:renamed:list', async () => (await tree()).filter((p) => /^(one|two)$/.test(p)).sort(), ['one', 'two']);
   await expectSoon('outside:swap:renamed:missing', bar, 'missing');
   await goesOn('renamed', 'two/in');
 
-  fs.rmSync(at('two'), { recursive: true });
-  fs.mkdirSync(at('two/in'), { recursive: true });
+  await persist(() => fs.rmSync(at('two'), { recursive: true, force: true }));
+  await persist(() => fs.mkdirSync(at('two/in'), { recursive: true }));
   put('two/in/n.md', 'made again\n');
   await expectSoon('outside:swap:made-again', async () => [await text(), await bar()], ['made again\n', null]);
   await goesOn('made-again', 'two/in');

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { setImmediate as nextTurn } from 'node:timers/promises';
+import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promises';
 import { watchFolders } from '../../src/main/watchFolders.ts';
 
 const test = (name: string, run: (t: TestContext) => Promise<void>, skip = false) => testOf(`watchFolders: ${name}`, { skip: skip || process.platform !== 'linux' }, run);
@@ -193,9 +193,119 @@ test('more has changed at once than the OS keeps notices of: that anything may b
   assert.deepEqual(watchers(), ['', 'a', 'a/b', 'new'].map((dir) => path.join(root, dir)));
   assert.deepEqual(await w.write('new/n.md'), ['new/n.md']);
   assert.deepEqual(await w.write('a/b/n.md'), ['a/b/n.md']);
+  // Before the files are removed: those notices would be in the way of the next test's.
+  w.stop();
 }, KEPT > 20000);
 
-for (const code of ['ENOSPC', 'EMFILE']) {
+test('the same after a folder was moved: what is written in it then counts, too', async (t) => {
+  const root = project(t, 'a');
+  const w = follow(t, root);
+  fs.renameSync(path.join(root, 'a'), path.join(root, 'b'));
+  for (let i = 0; i < KEPT / 2 + 100; i++) fs.writeFileSync(path.join(root, 'b', String(i)), 'x');
+  fs.mkdirSync(path.join(root, 'c'));
+  await heard();
+  assert.deepEqual([w.told.has('c'), w.told.has(''), w.lost()], [false, true, 0]);
+  assert.deepEqual(await w.write('c/n.md'), ['c/n.md']);
+  assert.deepEqual(await w.write('b/n.md'), ['b/n.md']);
+  // Before the files are removed: those notices would be in the way of the next test's.
+  w.stop();
+}, KEPT > 20000);
+
+test('what a link leads to is replaced: the link is told, also when that changes later', async (t) => {
+  const root = project(t, 'real', '../out/dir');
+  const out = path.join(root, '..', 'out');
+  const file = path.join(out, 'n.md');
+  fs.writeFileSync(file, 'x');
+  fs.symlinkSync(file, path.join(root, 'link.md'));
+  fs.symlinkSync(path.join(out, 'dir'), path.join(root, 'link'));
+  const watchers = countWatchers(t);
+  const w = follow(t, root);
+  const all = watchers();
+  /** What is told of what is done. */
+  const toldOf = async (run: () => void): Promise<string[]> => {
+    w.told.clear();
+    run();
+    await heard();
+    return [...w.told];
+  };
+  for (let i = 0; i < 3; i++) {
+    // As a save does.
+    assert.deepEqual(await toldOf(() => {
+      fs.writeFileSync(`${file}.tmp`, 'new');
+      fs.renameSync(`${file}.tmp`, file);
+    }), ['link.md']);
+    assert.deepEqual(await toldOf(() => fs.writeFileSync(file, 'later')), ['link.md']);
+    assert.deepEqual(await toldOf(() => {
+      fs.rmSync(path.join(out, 'dir'), { recursive: true });
+      fs.mkdirSync(path.join(out, 'dir'));
+    }), ['link']);
+    assert.deepEqual(await toldOf(() => fs.writeFileSync(path.join(out, 'dir', `${i}.md`), 'x')), ['link']);
+  }
+  assert.deepEqual(watchers(), all);
+});
+
+test('what a link leads to is gone: it is not tried for ever, and told when it is there again', async (t) => {
+  const root = project(t, 'real', '../out');
+  const inside = path.join(root, 'real', 'n.md');
+  const outside = path.join(root, '..', 'out', 'o.md');
+  for (const file of [inside, outside]) fs.writeFileSync(file, 'x');
+  fs.symlinkSync('real/n.md', path.join(root, 'in.md'));
+  fs.symlinkSync(outside, path.join(root, 'out.md'));
+  let tries = 0;
+  countWatchers(t, () => { tries++; });
+  const w = follow(t, root);
+  fs.rmSync(inside);
+  fs.rmSync(outside);
+  await heard();
+  assert.deepEqual([...w.told].sort(), ['in.md', 'out.md', 'real/n.md']);
+  tries = 0;
+  // Out of the project no one tells that it is there again, so it is looked for once more, a moment later.
+  fs.writeFileSync(outside, 'again');
+  w.told.clear();
+  await sleep(400);
+  assert.deepEqual([...w.told], ['out.md']);
+  assert.ok(tries > 0 && tries <= 4, `${tries} tries`);
+  tries = 0;
+  await sleep(600);
+  assert.equal(tries, 0);
+  // In it, whenever that is.
+  assert.deepEqual((await w.write('real/n.md')).sort(), ['in.md', 'real/n.md']);
+  assert.deepEqual((await w.write('real/n.md')).sort(), ['in.md', 'real/n.md']);
+  assert.equal(w.lost(), 0);
+});
+
+test('a link that is looked for again for two reasons at once gets one watcher', async (t) => {
+  const root = project(t, 'real');
+  fs.symlinkSync('real/n.md', path.join(root, 'in.md'));
+  const watchers = countWatchers(t);
+  const w = follow(t, root);
+  // Its time has come, and there is a notice.
+  const end = performance.now() + 300;
+  while (performance.now() < end);
+  fs.writeFileSync(path.join(root, 'real', 'n.md'), 'x');
+  await heard();
+  assert.deepEqual(watchers(), ['', 'in.md', 'real'].map((at) => path.join(root, at)));
+  w.stop();
+  assert.deepEqual(watchers(), []);
+});
+
+for (const code of ['ENAMETOOLONG', 'EIO', 'ENOTCONN', 'ESTALE']) {
+  test(`${code}: one folder that cannot be watched is left out, and the rest is followed; not when it is the opened one`, async (t) => {
+    const root = project(t, 'a/odd/in', 'b');
+    let odd = path.join(root, 'a', 'odd');
+    const watchers = countWatchers(t, (dir) => { if (path.resolve(dir) === odd) throw failure(code); });
+    const w = follow(t, root);
+    assert.deepEqual([w.standing(), w.lost()], [1, 0]);
+    assert.deepEqual(watchers(), ['', 'a', 'b'].map((dir) => path.join(root, dir)));
+    for (const file of ['n.md', 'a/n.md', 'b/n.md']) assert.deepEqual(await w.write(file), [file]);
+    w.stop();
+    odd = root;
+    const again = follow(t, root);
+    assert.deepEqual([again.standing(), again.lost()], [0, 1]);
+  });
+}
+
+for (const code of ['ENOSPC', 'EMFILE', 'ENFILE', 'ENOMEM']) {
   test(`${code}: there are no more watchers, at the start or later: that is told once, and none is left`, async (t) => {
     const root = project(t, 'a', 'b', 'c');
     const watchers = countWatchers(t, (_dir, before) => { if (before >= 5) throw failure(code); });

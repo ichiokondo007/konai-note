@@ -38,11 +38,10 @@ function ignored(parts: string[]): boolean {
 }
 
 /** Windows and macOS follow all that is in a folder by themselves. */
-function fsEvents(root: string, onName: (name: string) => void, onLost: () => void, onStanding: () => void): () => void {
+export function fsEvents(root: string, onName: (name: string) => void, onLost: () => void, onStanding: () => void): () => void {
   try {
-    const watcher = fs.watch(root, { recursive: true }, (_event, name) => {
-      if (name !== null) onName(name);
-    });
+    // Windows tells no name when more has changed at once than it could keep (libuv: src/win/fs-event.c).
+    const watcher = fs.watch(root, { recursive: true }, (_event, name) => onName(name ?? ''));
     // The folder is gone, or the OS does not go on.
     watcher.on('error', () => {
       watcher.close();
