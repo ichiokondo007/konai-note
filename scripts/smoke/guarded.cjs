@@ -105,7 +105,7 @@ exports.guarded = ({ check, dialog, expectSoon, message, press }) => async (debu
       createFile: [['new.md', 'x'], ['new.md'], [null, one]], writableDir: [[], [1]], copyText: [[], [1]], create: [['new.md'], ['new.md', 1], ['new.md', 'yes'], [1, true]],
       rename: [['a.md'], ['a.md', 1], [1, 'b.md']], trash: [[], [1], [['a.md']]], confirm: [[], ['x'], ['x', 1]],
       openWithOs: [[], [1]], revealInFolder: [[], [1]], fetchImage: [[], [1]], showing: [[], [1], [{}]], relativePath: [[], [1]],
-      redraw: [[], [1], [['asset/konai/a.konai']]],
+      redraw: [[], [1], [['asset/konai/a.konai']]], copyPicture: [[], [1], [['asset/a.png']]], copiedPicture: [[], [1], [null], [['<img>']]],
     };
     const answered = [];
     for (const [name, all] of Object.entries(calls)) for (const args of all) {

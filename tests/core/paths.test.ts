@@ -71,6 +71,14 @@ test('relativeLink の結果は resolveLink で元のパスに戻る', () => {
     }
   }
 });
+test('relativeLink: what looks like an entity of HTML, and a line break, are written %xx; any other & is left', () => {
+  const links = { '&copy;x.png': '%26copy;x.png', 'a&#65;.png': 'a%26%2365;.png', 'a&#x1F;.png': 'a%26%23x1F;.png', '&amp;&lt;.png': '%26amp;%26lt;.png', 'a\nb.png': 'a%0Ab.png', 'a\r\nb.png': 'a%0D%0Ab.png',
+    '1&2.png': '1&2.png', 'a & b;.png': 'a%20&%20b;.png', '&;.png': '&;.png', 'a&b.png': 'a&b.png' };
+  for (const [name, link] of Object.entries(links)) {
+    assert.equal(relativeLink('docs/a.md', `asset/${name}`), `../asset/${link}`);
+    assert.equal(resolveLink('docs/a.md', `../asset/${link}`), `asset/${name}`);
+  }
+});
 test('プロジェクトの先頭を指すリンクは空文字', () => assert.equal(resolveLink('docs/a.md', '..'), ''));
 test('validName は制御文字を許さない', () => {
   for (const n of ['a\0', 'a\nb', 'a\tb', '\x1fa']) assert.equal(validName(n), false);

@@ -4,6 +4,8 @@ import type { Language } from './language.ts';
 
 export interface MessageLine {
   readonly element: HTMLElement;
+  /** It says nothing now. */
+  readonly isEmpty: boolean;
   /** Gives what takes it away again, if it is still there by then. vars is asked again when the language changes. */
   show(key: Key, vars?: () => Record<string, string>): () => void;
   /** show, with the cause in the console. */
@@ -26,6 +28,7 @@ export function createMessageLine({ say, label }: Language): MessageLine {
   label(put);
   const line: MessageLine = {
     element,
+    get isEmpty() { return shown === null; },
     show: (key, vars) => {
       const mine = { key, vars };
       shown = mine;

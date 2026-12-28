@@ -14,6 +14,11 @@ export function pictureType(name: string): string | null {
   return PICTURE_TYPES.get(/\.([^.]+)$/.exec(name)?.[1]!.toLowerCase() ?? '') ?? null;
 }
 
+/** The usual ending of a picture of this type; null when it is not one of these. */
+export function pictureEnding(type: string): string | null {
+  return [...PICTURE_TYPES].find(([, its]) => its === type)?.[0] ?? null;
+}
+
 export function fileKind(name: string): FileKind {
   if (/\.(md|markdown)$/i.test(name)) return 'markdown';
   if (pictureType(name) !== null) return 'image';
@@ -55,7 +60,8 @@ export function noteName(name: string): string {
 }
 
 /**
- * The link to toFile as seen from fromFile's folder. A space and any of %#?()<>` are written %xx, everything else as it is.
+ * The link to toFile as seen from fromFile's folder. A space, a line break, any of %#?()<>` and an & that begins an entity
+ * of HTML (`&copy;` would be read as ©) are written %xx, everything else as it is.
  * A name with `:` cannot be linked: resolveLink refuses it.
  */
 export function relativeLink(fromFile: string, toFile: string): string {
@@ -64,7 +70,7 @@ export function relativeLink(fromFile: string, toFile: string): string {
   let same = 0;
   while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
   const link = [...from.slice(same).map(() => '..'), ...to.slice(same)].join('/');
-  return link.replace(/[ %#?()<>`]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return link.replace(/[ \r\n%#?()<>`]|&(?=#?[a-z\d]+;)/gi, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`);
 }
 
 /** %xx back to characters; a run that is not valid UTF-8 (or a lone `%`) stays as it is. */

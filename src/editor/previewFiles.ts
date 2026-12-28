@@ -11,10 +11,10 @@ import type { EditorView } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
 import type { NoteImage } from '../core/imageName.ts';
 import { isUnwritten } from './emptyParagraphs.ts';
-import { filesOf } from './files.ts';
+import { pastedIn, type Pasted } from './files.ts';
 
-/** Gives the pictures to put in for files, once they are where they belong. */
-export type AddPictures = (files: Iterable<File>) => Promise<NoteImage[]>;
+/** Gives the pictures to put in for files, or for a copied picture, once they are where they belong. */
+export type AddPictures = (pasted: Iterable<Pasted>) => Promise<NoteImage[]>;
 
 /**
  * Where the files that are being saved will go: in the place of what is from there to there. It moves with the text
@@ -138,7 +138,7 @@ function dropPlace(view: EditorView, { clientX, clientY }: DragEvent): number {
 
 /** Before crepe.create(). */
 export function addPicturesWith(crepe: Crepe, addPictures: AddPictures): void {
-  async function putFiles(view: EditorView, files: File[], place: Omit<Place, 'id'>): Promise<void> {
+  async function putFiles(view: EditorView, files: Pasted[], place: Omit<Place, 'id'>): Promise<void> {
     const id = Symbol();
     const change = (what: Change): void => view.dispatch(view.state.tr.setMeta(filesKey, what));
     change({ add: { id, ...place } });
@@ -161,7 +161,7 @@ export function addPicturesWith(crepe: Crepe, addPictures: AddPictures): void {
     ctx.update(editorViewOptionsCtx, (options) => ({
       ...options,
       handlePaste: (view, event) => {
-        const files = filesOf(event.clipboardData);
+        const files = pastedIn(event.clipboardData);
         const { from, to, ranges } = view.state.selection;
         // Of several cells, none is emptied.
         const place = from < to && ranges.length === 1 ? { from, to, caret: from } : placeAt(view, from, from);

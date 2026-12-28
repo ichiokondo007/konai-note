@@ -3,6 +3,8 @@
   // and has no Node.js types.
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    // The base64 of Uint8Array is newer than the rest: the page runs in the Chromium of Electron only.
+    "lib": ["ES2023", "ES2026.TypedArrays", "DOM"],
     "module": "Preserve",
     "moduleResolution": "Bundler",
     "types": []

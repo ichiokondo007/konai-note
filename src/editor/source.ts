@@ -8,7 +8,7 @@ import { minimalSetup } from 'codemirror';
 import type { Key } from '../core/i18n.ts';
 import { imageMarkdown, type NoteImage } from '../core/imageName.ts';
 import { codeTheme } from './codeTheme.ts';
-import { filesOf, isFromPreview } from './files.ts';
+import { isFromPreview, pastedIn, type Pasted } from './files.ts';
 
 export interface SourcePane {
   getText(): string;
@@ -59,8 +59,8 @@ const loaded = Annotation.define<true>();
 
 export interface SourceOptions {
   say(key: Key): string;
-  /** Files were pasted or dropped: gives the pictures to write for them. */
-  addPictures(files: Iterable<File>): Promise<NoteImage[]>;
+  /** Files, or a copied picture, were pasted or dropped: gives the pictures to write for them. */
+  addPictures(pasted: Iterable<Pasted>): Promise<NoteImage[]>;
 }
 
 /** text is the file's without its byte order mark, and with LF; the front matter is in it, to be edited as well. */
@@ -78,7 +78,7 @@ export function createSource(host: HTMLElement, text: string, { say, addPictures
   const places = new Set<{ from: number; to: number }>();
   let gone = false;
 
-  async function putFiles(files: File[], from: number, to = from): Promise<void> {
+  async function putFiles(files: Pasted[], from: number, to = from): Promise<void> {
     const place = { from, to };
     places.add(place);
     const images = await addPictures(files);
@@ -107,7 +107,7 @@ export function createSource(host: HTMLElement, text: string, { say, addPictures
         EditorView.clipboardInputFilter.of((pasted) => pasted.replace(/\r\n?/g, '\n')),
         EditorView.domEventHandlers({
           paste: (event, { state }) => {
-            const files = filesOf(event.clipboardData);
+            const files = pastedIn(event.clipboardData);
             if (files.length === 0) return false;
             event.preventDefault();
             const { from, to } = state.selection.main;
