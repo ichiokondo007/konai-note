@@ -25,5 +25,7 @@ export function imageName(file: { name: string; type: string }, now: Date): stri
 
 /** link is one of relativeLink, which has no character that means something here. */
 export function imageMarkdown({ name, link }: NoteImage): string {
-  return `![${name.replace(/[\\[\]`<]/g, '\\$&')}](${link})`;
+  // An empty line would end it.
+  const text = name.replace(/[\r\n]+/g, ' ').replace(/[\\[\]`<]|&(?=#?[a-z\d]+;)/gi, '\\$&');
+  return `![${text}](${link})`;
 }

@@ -30,4 +30,7 @@ test('imageMarkdown', () => {
   assert.equal(imageMarkdown({ name: 'a.png', link: '../asset/a.png' }), '![a.png](../asset/a.png)');
   assert.equal(imageMarkdown({ name: 'a[1]\\.png', link: 'x' }), '![a\\[1\\]\\\\.png](x)');
   assert.equal(imageMarkdown({ name: 'a`b<i>.png', link: 'x' }), '![a\\`b\\<i>.png](x)');
+  // An empty line would end it, and an entity would be read as its letter.
+  assert.equal(imageMarkdown({ name: 'a\n\n# b\r\nc.png', link: 'x' }), '![a # b c.png](x)');
+  assert.equal(imageMarkdown({ name: '&copy;&#65; 1&2;.png', link: 'x' }), '![\\&copy;\\&#65; 1\\&2;.png](x)');
 });

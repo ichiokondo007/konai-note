@@ -76,6 +76,22 @@ exports.copying = ({ answers, check, click, dialog, expectSoon, menuItem, noteTo
     for (const one of files()) if (!before.includes(one)) remove(`asset/${one}`);
   }
 
+  // --- Names that mean something in Markdown: the picture is shown, wherever it was pasted ---
+  // Windows has no names with a line break.
+  const odd = ['&copy;x.png', ...(process.platform === 'win32' ? [] : ['a\nb.png', 'a\n\n# b.png'])];
+  for (const [i, name] of odd.entries()) {
+    put(`odd/${name}`, bytes('pics/shot.png'));
+    for (const view of ['preview', 'source']) {
+      const note = await open(view);
+      await pasteHtml(picture(`${folder}/odd/${name.replaceAll('&', '&amp;')}`));
+      await until(() => disk(note), (body) => body.includes(']('));
+      await debug('setView', 'split');
+      await expectSoon(`images:copied:${view}:odd-name:${i}`, async () => [await js(`[...document.querySelectorAll('.content .note-scroll .ProseMirror img:not(.ProseMirror-separator)')].map((img) => img.complete && [img.naturalWidth, img.getAttribute('src').split(':')[0]])`), await dirty(), files()], [[[64, 'konai-asset']], false, before]);
+      if (view === 'source') check(`images:copied:source:odd-name:${i}:written`, /^one!\[.+\]\(odd\/.+\) two\n\nnext\n$/.test(disk(note)), JSON.stringify(disk(note)));
+      await debug('setView', 'preview');
+    }
+  }
+
   // --- More than the picture, or no picture in it: pasted as ever, and no text is lost ---
   const mark = picture(`${folder}/pics/shot.png`);
   for (const [name, html, plain, words] of [

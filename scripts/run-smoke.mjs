@@ -80,7 +80,7 @@ function copyingFiles() {
   return project('copying', {
     'pics/shot.png': shot, 'pics/photo.jpg': FORMATS.jpg, 'pics/図 1&2.png': PIXEL, 'pics/plan.svg': SQUARE, 'pics/moving.gif': FORMATS.gif, 'pics/broken.png': 'not a picture',
     // Of the same name as one in pics, but another one.
-    'asset/shot.png': PIXEL, 'asset/x.sh': 'x', 'docs/x.md': '',
+    'asset/shot.png': PIXEL, 'asset/x.sh': 'x', 'docs/x.md': '', 'odd/&copy;x.png': shot,
   });
 }
 
