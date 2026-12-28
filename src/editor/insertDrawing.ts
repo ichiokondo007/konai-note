@@ -40,6 +40,8 @@ const LOOK_MS = 50;
 const PAUSE_MS = 1000;
 /** What tells that something is typed. */
 const TYPED = ['keydown', 'paste', 'compositionstart', 'compositionupdate', 'compositionend'];
+/** What is open in the note and closed by Esc: the menus of Crepe for `/` and `[^`, and the find bar. */
+const CLOSED_BY_ESC = '.milkdown-slash-menu[data-show="true"], .milkdown-footnote-menu[data-show="true"], .find-bar';
 
 /** The box lies over area. */
 export function createDrawingInsert(area: HTMLElement, on: DrawingInsertHost): DrawingInsert {
@@ -57,9 +59,6 @@ export function createDrawingInsert(area: HTMLElement, on: DrawingInsertHost): D
   const isKeyboardTaken = (since: number): boolean => on.composing() || document.activeElement instanceof HTMLInputElement
     || (typedAt > since && performance.now() - typedAt < PAUSE_MS);
 
-  /** Ends the wait for konai-draw, and that it begins anew by the button that is there when it was not ready. */
-  let asking = new AbortController();
-
   function drop(): void {
     const last = now;
     now = null;
@@ -67,23 +66,40 @@ export function createDrawingInsert(area: HTMLElement, on: DrawingInsertHost): D
     last?.box?.close();
   }
   function close(): void {
-    asking.abort();
+    // What they were told before stays: it goes on when they have helped konai-draw, in the pane that is there by then.
+    drawings.app.stopChecking();
     drop();
   }
+
+  /**
+   * An Esc in the text that is for nothing else. To be asked before the menus hear of it: one that is closed does not tell
+   * that it was open.
+   */
+  const isPlainEsc = (e: KeyboardEvent): boolean => e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && !on.composing()
+    && e.target instanceof HTMLElement && e.target.isContentEditable && area.contains(e.target) && !area.querySelector(CLOSED_BY_ESC);
 
   async function begin(): Promise<void> {
     const pane = on.pane();
     // A drawing that is being made is there in a moment, and must get its link.
     if (!pane || now?.isMaking) return;
     close();
-    asking = new AbortController();
     const since = performance.now();
     const mine: NonNullable<typeof now> = { held: pane.hold(), box: null, isMaking: false };
     now = mine;
-    const isReady = await drawings.app.ready(() => void begin(), asking.signal);
-    while (isReady && now === mine && isKeyboardTaken(since)) await new Promise((resolve) => { setTimeout(resolve, LOOK_MS); });
+    // Nothing tells that the box is about to come: with Esc they do not want it any more.
+    let isComing = false;
+    const keys = new AbortController();
+    window.addEventListener('keydown', (e) => {
+      if (!isComing || now !== mine || !isPlainEsc(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      drop();
+    }, { capture: true, signal: keys.signal });
+    isComing = await drawings.app.ready(() => void begin(), () => on.pane() !== null);
+    while (isComing && now === mine && isKeyboardTaken(since)) await new Promise((resolve) => { setTimeout(resolve, LOOK_MS); });
+    keys.abort();
     if (now !== mine) return;
-    if (!isReady) return drop();
+    if (!isComing) return drop();
 
     /** Writes the link to picture, of the drawing name. Gives whether it is in the note. */
     async function link(name: string, picture: string): Promise<boolean> {

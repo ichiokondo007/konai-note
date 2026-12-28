@@ -12,11 +12,13 @@ export interface DrawApp {
    * Whether konai-draw is there and opens drawings. When it is not, the person is told, and false: nothing is to be made or
    * written then. false as well, and nothing is told, when they have stopped the wait, left what is on the right, or wanted
    * something else of konai-draw since. While they choose a konai-draw, it is waited for which one that will be.
-   * goOn: they were told, and have then made it ready with the button that was there (another try, another konai-draw);
-   * they are still where they were. What they wanted is to begin anew.
-   * until: what they wanted it for is over then. That ends the wait, without a word, and what was told of it for that.
+   * goOn: they were told, and have then made it ready (another try, another konai-draw, by the button that was there or by
+   * the menu); they are still where they were. What they wanted is to begin anew.
+   * canGoOn: whether that would do anything now. Another try is not offered while it would not.
    */
-  ready(goOn?: () => void, until?: AbortSignal): Promise<boolean>;
+  ready(goOn?: () => void, canGoOn?: () => boolean): Promise<boolean>;
+  /** Ends the wait of ready, without a word. What was told before stays, and so does what goes on after it. */
+  stopChecking(): void;
   /**
    * Opens a drawing (its path, as in Drawing) in konai-draw. Gives whether that was started; else as ready, and goes on
    * by itself when the person has helped it. While it is waited for, the same drawing is not opened twice.
@@ -24,7 +26,8 @@ export interface DrawApp {
   open(drawing: string): Promise<boolean>;
   /**
    * Asks the person where konai-draw is. goOn: as in ready; not called when something else is waiting for konai-draw by
-   * then, which goes on instead. While a file is looked at they may choose another one, which then counts.
+   * then, which goes on instead. Without it, what goes on is what they are told of now, if anything. While a file is looked
+   * at they may choose another one, which then counts.
    */
   choose(goOn?: () => void): Promise<void>;
   /** What was on the right goes: what is waited for there is not wanted any more. A choice is of the whole app, and stays. */
@@ -59,8 +62,6 @@ interface Wish {
   isAsking: boolean;
   /** Has it look again whether it still has to wait. */
   wake(): void;
-  /** See ready. */
-  until: AbortSignal | undefined;
 }
 
 /** A konai-draw that the person chooses. */
@@ -78,8 +79,8 @@ export function createDrawApp({ message, waiting, say, showing }: DrawAppHost): 
   let looking: Choice | null = null;
   /** Says again why the file that was chosen last was not taken: that is more use than that there is no konai-draw. */
   let refusal: ((goOn: () => void) => void) | null = null;
-  /** For what it was told that konai-draw does not answer. */
-  let toldFor: AbortSignal | undefined;
+  /** What goes on when they help it, as long as one of MESSAGES is there. */
+  let toldFor: (() => void) | undefined;
   /** What the line says. */
   let waitingFor: Wish['what'] | null = null;
 
@@ -96,6 +97,7 @@ export function createDrawApp({ message, waiting, say, showing }: DrawAppHost): 
 
   function clear(): void {
     refusal = null;
+    toldFor = undefined;
     message.clear(MESSAGES);
   }
 
@@ -136,10 +138,10 @@ export function createDrawApp({ message, waiting, say, showing }: DrawAppHost): 
    * Gives what work gives; null when that is not wanted any more: the person has stopped it, gone on, or wanted something
    * else of konai-draw since. Then nothing is told of it. While they choose a konai-draw it waits, and is done with that one.
    */
-  async function wait<T>(what: Wish['what'], work: () => Promise<T | 'stopped'>, until?: AbortSignal): Promise<T | null> {
+  async function wait<T>(what: Wish['what'], work: () => Promise<T | 'stopped'>): Promise<T | null> {
     drop();
     clear();
-    const mine: Wish = { what, isAsking: false, wake: () => {}, until };
+    const mine: Wish = { what, isAsking: false, wake: () => {} };
     now = mine;
     sayWaiting();
     try {
@@ -172,23 +174,25 @@ export function createDrawApp({ message, waiting, say, showing }: DrawAppHost): 
   }
 
   /** What konai-draw is, or that it could not be started, with what can be done about it. */
-  function tell(how: Exclude<DrawKind, 'ready'> | 'failed', goOn: () => void, until?: AbortSignal): void {
-    toldFor = until;
+  function tell(how: Exclude<DrawKind, 'ready'> | 'failed', goOn: () => void, canGoOn?: () => boolean): void {
+    toldFor = goOn;
     if (how === 'none' && refusal) refusal(goOn);
     else if (how === 'none') message.show('drawNotFound', undefined, { key: 'chooseDraw', run: () => void choose(goOn) });
     else if (how === 'old') message.show('drawOld');
     // That it gave no answer is remembered: it has to be asked anew.
-    else if (how === 'noAnswer') message.show('drawNoAnswer', undefined, { key: 'drawAgain', run: () => void check(goOn, true, until).then((isReady) => { if (isReady) goOn(); }) });
+    else if (how === 'noAnswer') message.show('drawNoAnswer', undefined, {
+      key: 'drawAgain', isOfUse: canGoOn, run: () => void check(goOn, true, canGoOn).then((isReady) => { if (isReady) goOn(); }),
+    });
     else message.show('drawNotStarted', undefined, { key: 'drawAgain', run: goOn });
   }
 
-  async function check(goOn: () => void, isAnew: boolean, until?: AbortSignal): Promise<boolean> {
-    const kind = await wait<DrawKind>('checkingDraw', () => api.konaiDraw(isAnew), until).catch((cause: unknown) => {
+  async function check(goOn: () => void, isAnew: boolean, canGoOn?: () => boolean): Promise<boolean> {
+    const kind = await wait<DrawKind>('checkingDraw', () => api.konaiDraw(isAnew)).catch((cause: unknown) => {
       console.error(cause);
       return 'noAnswer' as const;
     });
     if (kind === null) return false;
-    if (kind !== 'ready') tell(kind, goOn, until);
+    if (kind !== 'ready') tell(kind, goOn, canGoOn);
     return kind === 'ready';
   }
 
@@ -215,7 +219,7 @@ export function createDrawApp({ message, waiting, say, showing }: DrawAppHost): 
   async function choose(goOn?: () => void): Promise<void> {
     // The dialog is there already.
     if (choosing) return;
-    const mine: Choice = { goOn };
+    const mine: Choice = { goOn: goOn ?? (message.says(MESSAGES) ? toldFor : undefined) };
     choosing = mine;
     // It would go on with a konai-draw that the person is about to replace. It begins again after the choice: see wait.
     if (now?.isAsking) {
@@ -245,6 +249,7 @@ export function createDrawApp({ message, waiting, say, showing }: DrawAppHost): 
   }
 
   function refuse(key: Key, goOn?: () => void): void {
+    toldFor = goOn;
     message.show(key, undefined, { key: 'chooseDraw', run: () => void choose(goOn) });
   }
 
@@ -257,6 +262,7 @@ export function createDrawApp({ message, waiting, say, showing }: DrawAppHost): 
     }
     // What was wanted since goes on by itself.
     if (kind === 'ready' && !now) goOn?.();
+    else if (kind === 'old') toldFor = goOn;
     // After it, as that takes away what was said.
     const isAbout: Key | null = kind === 'old' ? 'drawOld' : slow ? 'drawSlow' : null;
     if (isKept) message.clear(['settingsFailed']);
@@ -267,14 +273,8 @@ export function createDrawApp({ message, waiting, say, showing }: DrawAppHost): 
   }
 
   return {
-    ready: (goOn, until) => {
-      const anew = whileHere(goOn);
-      until?.addEventListener('abort', () => {
-        if (now?.until === until) drop();
-        if (toldFor === until) message.clear(['drawNoAnswer']);
-      });
-      return check(() => { if (!until?.aborted) anew(); }, false, until);
-    },
+    ready: (goOn, canGoOn) => check(whileHere(goOn), false, canGoOn),
+    stopChecking: () => { if (now?.what === 'checkingDraw') drop(); },
     open,
     choose: (goOn) => choose(goOn && whileHere(goOn)),
     left: () => {

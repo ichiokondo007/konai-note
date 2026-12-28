@@ -4,7 +4,12 @@ import { buttonBeside, element } from './dom.ts';
 import type { Language } from './language.ts';
 
 /** What the person can do about it: a button after the text. */
-export interface MessageAction { key: Key; run(): void }
+export interface MessageAction {
+  key: Key;
+  run(): void;
+  /** Whether it would do anything now; else the text stands without it. Asked again by renew. */
+  isOfUse?(): boolean;
+}
 
 export interface MessageLine {
   readonly element: HTMLElement;
@@ -16,6 +21,10 @@ export interface MessageLine {
   tell(failure: Key, cause: unknown): void;
   /** Takes the message away; only when it is one of these, if any are given. */
   clear(keys?: Key[]): void;
+  /** It says one of these now. */
+  says(keys: Key[]): boolean;
+  /** Something is another that a button may depend on. */
+  renew(): void;
 }
 
 /** focusBack: the keyboard was on the button of a message, which goes. */
@@ -23,10 +32,13 @@ export function createMessageLine({ say, label }: Language, focusBack: () => voi
   const line = element('span', 'message');
   line.setAttribute('role', 'status');
   let shown: { key: Key; vars?: () => Record<string, string>; action?: MessageAction } | null = null;
+  const actionNow = (): MessageAction | undefined => (shown?.action?.isOfUse?.() === false ? undefined : shown?.action);
+  /** The action whose button is there. */
+  let offered: MessageAction | undefined;
   function put(): void {
     const text = shown ? say(shown.key, shown.vars?.()) : '';
     const hadFocus = line.contains(document.activeElement);
-    const action = shown?.action;
+    const action = offered = actionNow();
     if (action) {
       const words = element('span', '');
       words.textContent = text;
@@ -52,10 +64,13 @@ export function createMessageLine({ say, label }: Language, focusBack: () => voi
       message.show(failure);
     },
     clear: (keys) => {
-      if (keys && !(shown && keys.includes(shown.key))) return;
+      if (keys && !message.says(keys)) return;
       shown = null;
       put();
     },
+    says: (keys) => shown !== null && keys.includes(shown.key),
+    // Else a button that stays would lose the keyboard.
+    renew: () => { if (actionNow() !== offered) put(); },
   };
   return message;
 }

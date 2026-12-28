@@ -1,5 +1,6 @@
 // The step draw, its start `naming`: what may come between while konai-draw is asked, while the box for the name of a drawing
-// stands, or while the drawing is made. insertingDraw.cjs has the ordinary ways. See main.cjs.
+// stands, or while the drawing is made. insertingDraw.cjs has the ordinary ways, helpedDraw.cjs what comes after konai-draw
+// was not ready. See main.cjs.
 const fs = require('node:fs');
 const path = require('node:path');
 const { drawing, png, TRIES } = require('./draw.cjs');
@@ -12,21 +13,30 @@ exports.askingNameFiles = () => ({
   'asset/konai/Hoge.konai': drawing(0),
 });
 
+/** Has the main process answer late. Used by the start `helped` as well. */
+function answeringTools({ answers, until }, js) {
+  const real = { ...answers };
+  const answering = [];
+  /** The main process does not answer this call before `answer`. */
+  const wait = (call) => { answers[call] = (...args) => new Promise((resolve) => { answering.push((given) => resolve(given ?? real[call](...args))); }); };
+  /** Resolves when it is asked. */
+  const asked = () => until(() => answering.length, Boolean, TRIES);
+  const answer = async (given) => {
+    await asked();
+    answering.shift()?.(given);
+  };
+  const line = () => js(`(() => { const e = document.querySelector('.waiting'); return e.checkVisibility() ? e.querySelector('span').textContent : null; })()`);
+  return { real, wait, asked, answer, line };
+}
+exports.answeringTools = answeringTools;
+
 /** What it uses of main.cjs is given, as that holds the state of the run. */
 exports.askingName = (tools) => async (debug, js, wc) => {
   const { answers, check, click, dialog, expectSoon, menuItem, noteTools, press, shot, sleep, typingTools, until } = tools;
   const { dir, disk, put, text, status } = noteTools('draw-name', debug, js);
   const { select, typeKeys } = typingTools(js, wc);
   const { convert, insert, enter, inNote, said, box, EMPTY, choose, atTheEnd, boxIn, name, pressed } = insertingTools(tools, dir, debug, js, wc);
-  const real = { ...answers };
-  const answering = [];
-  /** The main process does not answer this call before `answer`. */
-  const wait = (call) => { answers[call] = (...args) => new Promise((resolve) => { answering.push((given) => resolve(given ?? real[call](...args))); }); };
-  const answer = async (given) => {
-    await until(() => answering.length, Boolean, TRIES);
-    answering.shift()?.(given);
-  };
-  const line = () => js(`(() => { const e = document.querySelector('.waiting'); return e.checkVisibility() ? e.querySelector('span').textContent : null; })()`);
+  const { real, wait, asked, answer, line } = answeringTools(tools, js);
   const language = async () => {
     const before = await js(`document.documentElement.lang`);
     await js(`document.querySelector('.content .pane').id = 'before'; 0`);
@@ -84,7 +94,7 @@ exports.askingName = (tools) => async (debug, js, wc) => {
   ]) {
     await atTheEnd();
     await choose();
-    await until(() => answering.length, Boolean, TRIES);
+    await asked();
     await sleep(1100);
     await type();
     await answer();
@@ -142,7 +152,7 @@ exports.askingName = (tools) => async (debug, js, wc) => {
     await boxIn(file);
     await name('hoge');
     enter();
-    await until(() => answering.length, Boolean, TRIES);
+    await asked();
     await click(wc, '.content .ProseMirror h1');
     press(wc, 'End', ['control']);
     await until(inNote, Boolean);
@@ -206,14 +216,6 @@ exports.askingName = (tools) => async (debug, js, wc) => {
     check(`draw:name:gone:${how}:silent`, await said() === '' && await box() === null, String(await said()));
     await debug('setView', 'preview');
   }
-  // It has not answered, and the button would lead nowhere.
-  answers.konaiDraw = async () => 'noAnswer';
-  await atTheEnd();
-  await choose();
-  await expectSoon('draw:name:gone:no-answer:said', async () => (await said()).startsWith('konai-draw が応答しません'), true);
-  await debug('setView', 'source');
-  await expectSoon('draw:name:gone:no-answer', said, '');
-  await debug('setView', 'preview');
   Object.assign(answers, real);
   // A drawing that is being opened is another matter: its link is there.
   wait('openDrawing');
@@ -237,7 +239,7 @@ exports.askingName = (tools) => async (debug, js, wc) => {
   await typeKeys('a');
   await atTheEnd();
   await choose();
-  await until(() => answering.length, Boolean, TRIES);
+  await asked();
   await language();
   await answer();
   await until(box, Boolean, TRIES);

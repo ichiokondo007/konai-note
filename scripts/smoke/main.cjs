@@ -29,6 +29,7 @@ const { askingDraw, choosingDraw, goFile, ownPrograms } = require('./askingDraw.
 const { cardsFollow, cardsShown } = require('./cards.cjs');
 const { draw, drawing, drawInNote, drawWithout } = require('./draw.cjs');
 const { askingName } = require('./askingName.cjs');
+const { helpedDraw } = require('./helpedDraw.cjs');
 const { insertingDraw } = require('./insertingDraw.cjs');
 const { pictureInPanes } = require('./pictureInPanes.cjs');
 const { windowChecks } = require('./window.cjs');
@@ -3519,6 +3520,7 @@ const steps = {
     choosingDraw({ answers, check, click, dialog, expectSoon, kept, menuItem, noteTools, shot, sleep, until }),
     insertingDraw({ answers, check, click, expectSoon, noteTools, press, shot, sleep, typingTools, until }),
     askingName({ answers, check, click, dialog, expectSoon, menuItem, noteTools, press, shot, sleep, typingTools, until }),
+    helpedDraw({ answers, check, click, expectSoon, menuItem, noteTools, press, sleep, typingTools, until }),
   ],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };

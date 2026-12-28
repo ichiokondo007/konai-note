@@ -282,7 +282,10 @@ export function createRightSide(
         // Saved by itself: the person may be busy with something else by now.
         if (state === 'unsaved' || (state === 'saved' && trying === 0)) goOn.forget();
       },
-      onView: views.show,
+      onView: (state) => {
+        views.show(state);
+        message.renew();
+      },
       onFrontMatter: () => void views.showFrontMatter(),
       onRefused: (why, more = 0) => {
         if (why === null) return forgetRefusal();
