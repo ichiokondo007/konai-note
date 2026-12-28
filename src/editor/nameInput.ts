@@ -86,7 +86,8 @@ export function openNameInput(place: HTMLElement, options: NameInputOptions): Na
     busy = false;
     element.readOnly = false;
     if (failure !== null) {
-      element.focus();
+      // Not from where the person has gone on to meanwhile: what they type there is no name.
+      if (document.activeElement === document.body) element.focus();
       return say(failure || null);
     }
     close();

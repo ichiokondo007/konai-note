@@ -9,6 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { hostsAsked } from './netLog.mjs';
 import { realBin } from './smoke/desktop.cjs';
 import { drawing, leftOfDraw } from './smoke/draw.cjs';
+import { askingNameFiles } from './smoke/askingName.cjs';
 import { insertingFiles } from './smoke/insertingDraw.cjs';
 
 // The page loads out/app.js, so build it first: a stale bundle must not pass the smoke test.
@@ -296,7 +297,8 @@ const STEPS = {
     });
     const asking = project('draw-asking', { 'README.md': '# R\n', 'other.md': '# O\n', 'asset/konai/a.konai': drawing(0) });
     const choosing = project('draw-choosing', { 'README.md': '# R\n', 'other.md': '# O\n', 'asset/konai/there.konai': drawing(0) });
-    return [[dir], [note], [without], [cards], [outside], [asking], [choosing], [project('draw-inserting', insertingFiles())]];
+    project('draw-no-folder', { 'README.md': '# N\n', 'asset': 'x' });
+    return [[dir], [note], [without], [cards], [outside], [asking], [choosing], [project('draw-inserting', insertingFiles())], [project('draw-name', askingNameFiles())]];
   },
   settings: () => {
     // Nothing in Japanese: in English, no Japanese is left on the page.

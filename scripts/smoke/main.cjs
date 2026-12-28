@@ -28,6 +28,7 @@ const { inTheBin, ownClipboard, realBin } = require('./desktop.cjs');
 const { askingDraw, choosingDraw, goFile, ownPrograms } = require('./askingDraw.cjs');
 const { cardsFollow, cardsShown } = require('./cards.cjs');
 const { draw, drawing, drawInNote, drawWithout } = require('./draw.cjs');
+const { askingName } = require('./askingName.cjs');
 const { insertingDraw } = require('./insertingDraw.cjs');
 const { pictureInPanes } = require('./pictureInPanes.cjs');
 const { windowChecks } = require('./window.cjs');
@@ -816,7 +817,7 @@ async function files(debug, js, wc, logged) {
   check('files:new-note:no-reason', await act('newNote', 'docs', 'メモ') === null, 'a reason was given');
   await expectSoon('files:new-note', async () => [disk('docs'), fs.readFileSync(path.join(dir, 'docs', 'メモ.md'), 'utf8'), await file()], [['api.md', 'メモ.md'], '', 'docs/メモ.md']);
   await expectSoon('files:new-note:in-list', () => js(`document.querySelector('.tree [aria-selected="true"]')?.dataset.path`), 'docs/メモ.md');
-  for (const [name, reason] of [['メモ', TAKEN], ['API.md', TAKEN], ['a/b', BAD], ['', BAD], ['con', BAD]]) {
+  for (const [name, reason] of [['メモ', TAKEN], ['API.md', TAKEN], ['a/b', BAD], ['', BAD], ['con', 'Windows が自分で使う名前なので、使えません（CON、NUL、COM1 など）']]) {
     const got = await act('newNote', 'docs', name);
     check(`files:new-note:refused:${name}`, got === reason, `got ${got}`);
     await expectSoon(`files:new-note:refused:${name}:shown`, () => js(`document.querySelector('.tree .edit .reason')?.textContent`), reason);
@@ -3517,6 +3518,7 @@ const steps = {
     askingDraw({ answers, check, click, expectSoon, noteTools, shot, sleep, until }),
     choosingDraw({ answers, check, click, dialog, expectSoon, kept, menuItem, noteTools, shot, sleep, until }),
     insertingDraw({ answers, check, click, expectSoon, noteTools, press, shot, sleep, typingTools, until }),
+    askingName({ answers, check, click, dialog, expectSoon, menuItem, noteTools, press, shot, sleep, typingTools, until }),
   ],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };

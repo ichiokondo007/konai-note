@@ -2,7 +2,7 @@
 // `asset/name.png` is made from `asset/konai/name.konai`; any other picture is only a picture.
 import type { Drawing } from './api.ts';
 import type { Key } from './i18n.ts';
-import { validName } from './paths.ts';
+import { whyNotName } from './paths.ts';
 
 export const DRAWINGS = 'asset/konai';
 
@@ -18,11 +18,18 @@ export function pictureOf(drawing: string): string | null {
   return name === undefined ? null : `asset/${name}.png`;
 }
 
+const withoutEnding = (typed: string): string => typed.trim().replace(/\.(konai|png)$/i, '');
+
+/** Why what was typed cannot be the name of a drawing, or null. */
+export function whyNotDrawing(typed: string): ReturnType<typeof whyNotName> {
+  const name = withoutEnding(typed);
+  // As Linux counts, on every computer: the folder may be used on another one. `.konai` is the longer of the two endings.
+  return whyNotName(name, '') ?? whyNotName(`${name}.konai`, '');
+}
+
 /** The name without an extension, from what was typed; null when it cannot be used. */
 export function drawingName(typed: string): string | null {
-  const name = typed.trim().replace(/\.(konai|png)$/i, '');
-  // The file systems of Linux take 255 bytes for a name, and `.konai` is the longer of the two endings.
-  return validName(name) && new TextEncoder().encode(`${name}.konai`).length <= 255 ? name : null;
+  return whyNotDrawing(typed) === null ? withoutEnding(typed) : null;
 }
 
 /** A new drawing, written as konai-draw writes one. */

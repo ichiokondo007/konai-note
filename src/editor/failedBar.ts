@@ -1,15 +1,10 @@
 // The bar over a note that cannot be saved: why, and the ways out. For another name, an input takes the place of the
 // buttons.
 import type { Key } from '../core/i18n.ts';
-import { basename, dirname, join, noteName, uniqueName, validName } from '../core/paths.ts';
-import type { FailureReason, Question } from '../core/saving.ts';
+import { basename, dirname, join, noteName, uniqueName, whyNotName } from '../core/paths.ts';
+import { WHY, type FailureReason, type Question } from '../core/saving.ts';
 import { barView } from './barView.ts';
 import { openNameInput, type NameInput } from './nameInput.ts';
-
-/** What is said of each. */
-export const WHY: Record<FailureReason, Key> = {
-  readOnly: 'whyReadOnly', noPermission: 'whyNoPermission', diskFull: 'whyDiskFull', other: 'whyOther',
-};
 
 export interface FailedBarHost {
   say(key: Key, vars?: Record<string, string>): string;
@@ -104,7 +99,8 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
       suggested: true,
       selected: value.lastIndexOf('.'),
       problem: (typed) => {
-        if (!validName(typed)) return say('badName');
+        const why = whyNotName(typed, navigator.platform) ?? whyNotName(noteName(typed), navigator.platform);
+        if (why) return say(why);
         const name = noteName(typed).toLowerCase();
         return names.some((n) => n.toLowerCase() === name) ? say('nameTaken') : null;
       },

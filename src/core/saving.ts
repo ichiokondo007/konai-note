@@ -1,10 +1,15 @@
 // When a note is saved, and what a change made outside the app means for it. Only the decisions: they are
 // carried out in editor/noteSaving.ts and editor/outsideChanges.ts.
 import type { FileContent } from './api.ts';
+import type { Key } from './i18n.ts';
 
 /** What the page can say of a write that failed. */
 export type WriteFailure = 'readOnly' | 'noPermission' | 'diskFull';
 export type FailureReason = WriteFailure | 'other';
+/** What is said of each. */
+export const WHY: Record<FailureReason, Key> = {
+  readOnly: 'whyReadOnly', noPermission: 'whyNoPermission', diskFull: 'whyDiskFull', other: 'whyOther',
+};
 
 /** What was found outside, and must be answered before anything is written: the file was changed, or is not there. */
 export type Outside = 'changed' | 'missing';

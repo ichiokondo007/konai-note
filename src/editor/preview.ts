@@ -7,7 +7,7 @@ import { NodeSelection, TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import type { CrepeLabels } from '../core/labels.ts';
 import { codeTheme } from './codeTheme.ts';
-import { emptyParagraphs, isUnwritten, sameInFile } from './emptyParagraphs.ts';
+import { emptyParagraphs, isUnwritten, sameInFile, samePlace } from './emptyParagraphs.ts';
 import { fullWidthSlash } from './fullWidthSlash.ts';
 import { keepDefinitions } from './keepDefinitions.ts';
 import { outsideKeys } from './outsideKeys.ts';
@@ -29,8 +29,12 @@ export interface EditorPane {
   setCursor(at: number): void;
   /** Puts it in the text that is at this height of the window; leaves it where it is when nothing is there. */
   setCursorAtHeight(y: number): void;
+  /** Puts the cursor where it is in other, which has the same text but for the empty paragraphs that are not in the file. */
+  setCursorAsIn(other: EditorPane): void;
   /** See holdPlace. Only with addPictures. */
-  hold(of?: HeldPlace): HeldPlace;
+  hold(): HeldPlace;
+  /** The place that was held in another pane with the same text, in this one. */
+  takeOver(held: HeldPlace): HeldPlace;
   readonly root: HTMLElement;
   destroy(): Promise<void>;
 }
@@ -156,7 +160,9 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
       const found = view.posAtCoords({ left, top: y });
       if (found) pane.setCursor(found.pos);
     },
-    hold: (of) => holdPlace(view, of),
+    setCursorAsIn: (other) => { pane.setCursor(samePlace(views.get(other)!.state.doc, other.cursor(), view.state.doc)); },
+    hold: () => holdPlace(view),
+    takeOver: (held) => held.moveTo(view),
     destroy: async () => {
       await crepe.destroy();
       root.remove();

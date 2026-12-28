@@ -19,14 +19,23 @@ export class Refused extends Error {
   }
 }
 
+/** What there is under the name of the folder for pictures. */
+function assetKind(): Promise<string> {
+  // A folder cannot be read: that rejects.
+  return window.konaiNote.read(ASSET).then(({ kind }) => kind, () => 'folder');
+}
+
+/** A file has its name, so that no picture and no drawing can be made. */
+export async function isAssetFile(): Promise<boolean> {
+  return !['missing', 'folder'].includes(await assetKind());
+}
+
 /** The names in asset/; none when it is not there yet. */
 async function assetNames(): Promise<Set<string>> {
-  const api = window.konaiNote;
-  // A folder cannot be read: that rejects.
-  const kind = await api.read(ASSET).then((file) => file.kind, () => 'folder');
+  const kind = await assetKind();
   if (kind === 'missing') return new Set();
   if (kind !== 'folder') throw new Refused('assetIsFile');
-  return new Set((await api.list(ASSET)).map((entry) => entry.name));
+  return new Set((await window.konaiNote.list(ASSET)).map((entry) => entry.name));
 }
 
 const inTurn = createQueue();

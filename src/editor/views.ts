@@ -283,7 +283,8 @@ export async function createViews(
         // Another text in the same view: as near to the old place as can be.
         const { scrollTop } = scroller;
         const hadFocus = preview.pane.root.contains(document.activeElement);
-        pane.setCursor(preview.pane.cursor());
+        if (isSame) pane.setCursorAsIn(preview.pane);
+        else pane.setCursor(preview.pane.cursor());
         newDrawing.moveTo(pane);
         place(coming);
         if (hadFocus) pane.focus();

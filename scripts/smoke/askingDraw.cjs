@@ -409,6 +409,23 @@ exports.choosingDraw = (tools) => async (debug, js, wc, logged) => {
   letGo();
   await sleep(500);
   check('draw:choosing:again:last-counts', inSettings() === slow, String(inSettings()));
+  // What was wanted when the first was chosen goes on with the second, also when the first is refused while that is chosen.
+  answers.openDrawing = async () => 'none';
+  await debug('drawOpen', A);
+  Object.assign(answers, real);
+  length = opened().length;
+  hold();
+  takes(lateMute);
+  await pressSaid();
+  await expectSoon('draw:choosing:first-refused:waiting', line, CHECKING, TRIES);
+  let second = null;
+  dialog.showOpenDialog = () => new Promise((resolve) => { second = () => resolve({ canceled: false, filePaths: [quick] }); });
+  menuItem(wc, 'ファイル', 'konai-draw の場所…');
+  await until(() => second, Boolean);
+  letGo();
+  await expectSoon('draw:choosing:first-refused', said, NOT, TRIES);
+  second();
+  await expectSoon('draw:choosing:first-refused:goes-on', async () => [inSettings(), opened().length, await said()], [quick, length + 1, NOTHING], TRIES);
 
   // --- The settings cannot be written: it holds even so, and what was wanted goes on. The next time all is well ---
   answers.openDrawing = async () => 'none';

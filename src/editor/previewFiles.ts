@@ -10,7 +10,7 @@ import type { Mapping } from '@milkdown/kit/prose/transform';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
 import type { NoteImage } from '../core/imageName.ts';
-import { isUnwritten } from './emptyParagraphs.ts';
+import { isUnwritten, samePlace } from './emptyParagraphs.ts';
 import { pastedIn, type Pasted } from './files.ts';
 
 /** Gives the pictures to put in for files, or for a copied picture, once they are where they belong. */
@@ -81,6 +81,28 @@ function trimAt(tr: Transaction, at: number): number {
   return at - before;
 }
 
+/**
+ * A picture has its height only when it is loaded, and moves the cursor behind it down, maybe out of the window: that is
+ * brought back, as long as the person has not gone on. By then the keyboard is in the note again, without which the
+ * editor does not scroll.
+ */
+function showCursorWhenLoaded(view: EditorView, at: number, count: number): void {
+  const { selection } = view.state;
+  let left = count;
+  const loaded = ({ target }: Event): void => {
+    const isOver = view.isDestroyed || !view.state.selection.eq(selection);
+    if (!isOver) {
+      const isNew = Array.from({ length: count }, (_, i) => view.nodeDOM(at + i)).some((dom) => target instanceof Element && dom?.contains(target));
+      if (!isNew) return;
+      left--;
+      view.dispatch(view.state.tr.scrollIntoView());
+    }
+    if (isOver || left === 0) view.dom.removeEventListener('load', loaded, { capture: true });
+  };
+  // It does not bubble.
+  view.dom.addEventListener('load', loaded, { capture: true });
+}
+
 function putImages(view: EditorView, images: NoteImage[], place: Place): void {
   const { schema, selection, tr } = view.state;
   const { from, to, caret } = place;
@@ -122,6 +144,7 @@ function putImages(view: EditorView, images: NoteImage[], place: Place): void {
   tr.setMeta(filesKey, { put: { place, end } } satisfies Change);
   // Undone by itself, not together with what was typed before.
   view.dispatch(closeHistory(tr));
+  if (caret === selection.from) showCursorWhenLoaded(view, at, nodes.length);
 }
 
 /** The end of the paragraph, or what else is there, that is nearest to the mouse: a drop does not cut a text in two. */
@@ -138,9 +161,8 @@ function dropPlace(view: EditorView, { clientX, clientY }: DragEvent): number {
 
 /** A place in the text that is kept while what goes there is on its way: it moves with the text round it. */
 export interface HeldPlace {
-  readonly from: number;
-  /** The cursor is still there, and is to go on after what is put in. */
-  readonly hasCursor: boolean;
+  /** Holds the same place in another view, which comes in the place of this one with the same text. */
+  moveTo(next: EditorView): HeldPlace;
   /** Its line, in the window. */
   rect(): { left: number; top: number; bottom: number };
   /** Puts the pictures in, or nothing when there are none. From then on, and once the pane is gone, it does nothing. */
@@ -156,8 +178,11 @@ function hold(view: EditorView, at: Omit<Place, 'id'>): HeldPlace {
   const now = (): Place => (last = find() ?? last);
   change({ add: last });
   return {
-    get from() { return now().from; },
-    get hasCursor() { return now().caret === view.state.selection.from; },
+    moveTo: (next) => {
+      const { from, caret } = now();
+      const at = samePlace(view.state.doc, from, next.state.doc);
+      return hold(next, placeAt(next.state, at, caret === view.state.selection.from ? next.state.selection.from : null));
+    },
     rect: () => {
       const { from, caret } = now();
       return view.coordsAtPos(caret ?? from);
@@ -176,13 +201,9 @@ function placeAt({ doc, schema }: EditorState, at: number, caret: number | null)
   return { from, to: from, caret };
 }
 
-/**
- * Holds the place where the cursor is, behind what is selected. of: a place in another view of the same text, which this one
- * comes in the place of; then it is that.
- */
-export function holdPlace(view: EditorView, of?: HeldPlace): HeldPlace {
-  const { doc, selection } = view.state;
-  if (of) return hold(view, placeAt(view.state, Math.min(of.from, doc.content.size), of.hasCursor ? selection.from : null));
+/** Holds the place where the cursor is, behind what is selected. */
+export function holdPlace(view: EditorView): HeldPlace {
+  const { selection } = view.state;
   const { $to } = selection;
   // A block of code is not cut in two.
   return hold(view, placeAt(view.state, $to.parent.type.spec.code ? $to.after() : $to.pos, selection.from));

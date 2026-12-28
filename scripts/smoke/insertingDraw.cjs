@@ -1,5 +1,5 @@
 // The step draw, its start `inserting`: `/konai-draw` in a note, the box that asks for the name of the drawing, and the link
-// that is written. See main.cjs.
+// that is written. See main.cjs, and askingName.cjs for what comes between.
 const { BrowserWindow, nativeTheme } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -22,12 +22,9 @@ exports.insertingFiles = () => ({
   'asset/konai/Hoge.konai': drawing(0),
 });
 
-/** What it uses of main.cjs is given, as that holds the state of the run. */
-exports.insertingDraw = ({ answers, check, click, expectSoon, noteTools, press, shot, sleep, typingTools, until }) => async (debug, js, wc, logged) => {
-  const { dir, disk, put, file, status, text } = noteTools('draw-inserting', debug, js);
-  const { select, typeKeys } = typingTools(js, wc);
-  const real = { ...answers };
-  const log = process.env.FAKE_DRAW_LOG;
+/** What both starts use of the note, the menu and the box. tools is what is used of main.cjs. */
+function insertingTools({ press, sleep, typingTools, until }, dir, debug, js, wc) {
+  const { typeKeys } = typingTools(js, wc);
   if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
   const convert = (word) => wc.debugger.sendCommand('Input.imeSetComposition', { text: word, selectionStart: word.length, selectionEnd: word.length });
   const insert = (word) => wc.debugger.sendCommand('Input.insertText', { text: word });
@@ -40,7 +37,7 @@ exports.insertingDraw = ({ answers, check, click, expectSoon, noteTools, press, 
     return `${path.relative(dir, abs)} ${fs.readFileSync(abs, 'base64')}`;
   }).sort().join('\n');
   /** The drawings that konai-draw was started with, by their whole paths. */
-  const opened = () => startsOf(log).filter(({ what }) => what === 'open').map(({ args }) => args.at(-1));
+  const opened = () => startsOf(process.env.FAKE_DRAW_LOG).filter(({ what }) => what === 'open').map(({ args }) => args.at(-1));
   const drawingAt = (name) => path.join(dir, 'asset', 'konai', `${name}.konai`);
   /** What stands in the box: the input with its reason, or the question with its buttons. */
   const box = () => js(`(() => {
@@ -79,6 +76,17 @@ exports.insertingDraw = ({ answers, check, click, expectSoon, noteTools, press, 
     await insert(word);
   };
   const pressed = (label) => js(`[...document.querySelectorAll('.name-box button')].find((b) => b.textContent === ${JSON.stringify(label)})?.click()`);
+  return { convert, insert, enter, items, inNote, said, all, opened, drawingAt, box, EMPTY, choose, atTheEnd, boxIn, name, pressed };
+}
+Object.assign(exports, { BAD_NAME, OTHER_NAME, USE_IT, insertingTools });
+
+/** What it uses of main.cjs is given, as that holds the state of the run. */
+exports.insertingDraw = (tools) => async (debug, js, wc, logged) => {
+  const { answers, check, click, expectSoon, noteTools, press, shot, sleep, typingTools, until } = tools;
+  const { dir, disk, put, file, status, text } = noteTools('draw-inserting', debug, js);
+  const { select, typeKeys } = typingTools(js, wc);
+  const { convert, insert, enter, items, inNote, said, all, opened, drawingAt, box, EMPTY, choose, atTheEnd, boxIn, name, pressed } = insertingTools(tools, dir, debug, js, wc);
+  const real = { ...answers };
 
   await debug('open', 'docs/api.md');
   await debug('setView', 'preview');

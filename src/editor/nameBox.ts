@@ -63,6 +63,8 @@ export function openNameBox(area: HTMLElement, on: NameBoxHost): NameBox {
     const hadKeyboard = box.contains(document.activeElement) || document.activeElement === document.body;
     sizes.disconnect();
     area.removeEventListener('scroll', place, { capture: true });
+    window.removeEventListener('pointerdown', pressed, { capture: true });
+    area.removeEventListener('keydown', typed);
     input?.close();
     box.remove();
     on.closed(hadKeyboard);
@@ -119,7 +121,8 @@ export function openNameBox(area: HTMLElement, on: NameBoxHost): NameBox {
       if (its) its.textContent = say('useDrawing');
     };
     relabel();
-    another.focus();
+    // As with a failure in the input: not when the person has gone on.
+    if (document.activeElement === document.body) another.focus();
   }
 
   function relabel(): void {
@@ -139,6 +142,12 @@ export function openNameBox(area: HTMLElement, on: NameBoxHost): NameBox {
   box.addEventListener('mousedown', (e) => {
     if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement)) e.preventDefault();
   });
+  /** It stands there without the keyboard, as the person has gone on while the name was looked at. */
+  const isLeft = (e: Event): boolean => !input?.busy && !box.contains(document.activeElement) && !(e.target instanceof Node && box.contains(e.target));
+  const pressed = (e: Event): void => { if (isLeft(e)) close(); };
+  window.addEventListener('pointerdown', pressed, { capture: true });
+  const typed = (e: KeyboardEvent): void => { if (e.key === 'Escape' && !e.isComposing && isLeft(e)) close(); };
+  area.addEventListener('keydown', typed);
   // As with the input: going elsewhere gives up. When the window loses the keyboard, the button is still the active element.
   box.addEventListener('focusout', (e) => {
     if (isChanging || !(e.target instanceof HTMLButtonElement) || document.activeElement === e.target) return;

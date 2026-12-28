@@ -1,6 +1,6 @@
 // The file list on the left. A folder is read when it is opened, so a big one costs nothing until then.
 import type { Entry } from '../core/api.ts';
-import { basename, dirname, fileKind, isWithin, join, noteName, validName } from '../core/paths.ts';
+import { basename, dirname, fileKind, isWithin, join, noteName, whyNotName } from '../core/paths.ts';
 import type { Key } from '../core/i18n.ts';
 import { showContextMenu, type MenuItem } from './contextMenu.ts';
 import { openNameInput, type NameInput } from './nameInput.ts';
@@ -219,7 +219,8 @@ export function createTree(host: HTMLElement, say: (key: Key) => string, on: Tre
       value,
       selected: own && !own.dir && dot > 0 ? dot : value.length,
       problem: (typed) => {
-        if (!validName(typed)) return say('badName');
+        const why = whyNotName(typed, navigator.platform) ?? whyNotName(nameOf(typed), navigator.platform);
+        if (why) return say(why);
         const name = nameOf(typed).toLowerCase();
         const taken = read.get(dir)?.some((e) => e.path !== own?.path && e.name.toLowerCase() === name);
         return taken ? say('nameTaken') : null;

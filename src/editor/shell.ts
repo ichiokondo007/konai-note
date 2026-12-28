@@ -6,6 +6,7 @@ import { createDrawings } from './drawings.ts';
 import { createEntryChanges } from './entryChanges.ts';
 import { createFrame } from './frame.ts';
 import { createGoOn } from './goOn.ts';
+import { keepInputHistory, stepInInput } from './inputHistory.ts';
 import { listenToKeys } from './keys.ts';
 import { createLanguage } from './language.ts';
 import type { Note } from './note.ts';
@@ -54,12 +55,14 @@ export async function startShell(app: HTMLElement): Promise<void> {
 
   // --- Keys and the menu bar ---
   /**
-   * In the note, but in an ordinary input (a link's address, a picture's caption) on what was typed there. Not while
+   * In the note, but in an ordinary input (a link's address, a picture's caption) on what was typed there. Not while a
+   * question over the note has the keyboard: what is under it would change, and not be seen. Nor while
    * the note is being renamed or deleted: what is changed in it then is saved nowhere.
    */
   function stepHistory(step: 'undo' | 'redo'): void {
     const at = document.activeElement;
-    if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) document.execCommand(step);
+    if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) stepInInput(step);
+    else if (at?.closest('[role="dialog"]')) return;
     else if (!frame.content.inert) right.note?.[step]();
   }
 
@@ -84,6 +87,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     }
   }
   listenToKeys(act);
+  keepInputHistory();
   api.onMenu(act);
 
   // Another window may be about to read the file.

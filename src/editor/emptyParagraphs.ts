@@ -35,14 +35,45 @@ export function isUnwritten(node: Node): boolean {
   return node.type.name === 'paragraph' && !node.attrs[IN_FILE] && isBlank(node);
 }
 
+/** Which children of a node are written, by their index. The first one of a list item stands for the item. */
+function written({ children, type }: Node): number[] {
+  const isWritten = (child: Node, i: number): boolean => Boolean(type.spec.tableRole) || !isUnwritten(child) || (i === 0 && type.name === 'list_item');
+  return children.flatMap((child, i) => (isWritten(child, i) ? [i] : []));
+}
+
+/**
+ * The place in `after` that `at` is in `before`, when the two are the same in the file (sameInFile). One in a paragraph that
+ * is not written becomes the one between what is round that. Should they differ even so, it is never put into a text.
+ */
+export function samePlace(before: Node, at: number, after: Node): number {
+  const place = before.resolve(at);
+  let node = after;
+  /** Where the content of node begins. */
+  let start = 0;
+  // Each editor has a schema of its own: a type is the same one by its name.
+  for (let depth = 0; !place.node(depth).isTextblock; depth++) {
+    const index = place.index(depth);
+    const [olds, news] = [written(place.node(depth)), written(node)];
+    const nth = olds.filter((i) => i < index).length;
+    const startOf = (i: number): number => node.children.slice(0, i).reduce((sum, { nodeSize }) => sum + nodeSize, start);
+    const child = depth < place.depth && olds.includes(index) ? place.node(depth + 1) : null;
+    const next = node.children[news[nth] ?? -1];
+    if (!child || next?.type.name !== child.type.name || (child.isTextblock && next.textContent !== child.textContent)) {
+      return nth === 0 ? start : startOf((news[nth - 1] ?? node.childCount) + 1);
+    }
+    start = startOf(news[nth]!) + 1;
+    node = next;
+  }
+  return Math.min(start + place.parentOffset, start + node.content.size);
+}
+
 /** Whether two documents differ at most in paragraphs that are not written. */
 export function sameInFile(a: Node, b: Node): boolean {
   if (a === b) return true;
   // A cell writes its paragraph in its own way.
   if (a.isTextblock || a.isLeaf || a.type.spec.tableRole) return a.eq(b);
   if (!a.sameMarkup(b)) return false;
-  const written = (node: Node): Node[] => node.children.filter((child, i) => !isUnwritten(child) || (i === 0 && node.type.name === 'list_item'));
-  const [left, right] = [written(a), written(b)];
+  const [left, right] = [a, b].map((node) => written(node).map((i) => node.child(i))) as [Node[], Node[]];
   return left.length === right.length && left.every((child, i) => sameInFile(child, right[i]!));
 }
 
