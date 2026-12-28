@@ -73,8 +73,10 @@ function saysUpright(exif: DataView): boolean {
   // Each entry: the tag, the type, how many, the value.
   if (list + 2 + count * 12 > tiff.byteLength) return false;
   for (let at = list + 2; at < list + 2 + count * 12; at += 12) {
-    if (tiff.getUint16(at, little) !== ORIENTATION) continue;
-    if (tiff.getUint16(at + 2, little) !== SHORT || tiff.getUint16(at + 8, little) !== 1) return false;
+    if (tiff.getUint16(at, little) !== ORIENTATION || tiff.getUint16(at + 2, little) !== SHORT) continue;
+    // 1 is upright. Browsers do not go by any other number, nor by one of another type: there are files with such.
+    const turn = tiff.getUint16(at + 8, little);
+    if (turn >= 2 && turn <= 8) return false;
   }
   return true;
 }

@@ -37,6 +37,9 @@ test('the orientation in the EXIF, in both orders of bytes, wherever that is', (
     assert.deepEqual(jpeg(JFIF, segment(0xe1, ascii('http://ns.adobe.com/xap/1.0/\0<x/>')), segment(0xfe, ascii('words')), exif(little, [[0x0112, 6]]), sof()), TURNED);
     assert.deepEqual(jpeg(sof(), exif(little, [[0x0112, 6]])), TURNED);
   }
+  // Browsers go by none of these, and neither may this: real files have the number in another type.
+  for (const type of [1, 2, 4, 9]) assert.deepEqual(jpeg(exif(true, [[0x0112, 6]], { type }), sof()), SHOWN, String(type));
+  for (const value of [0, 1, 9, 0x600]) assert.deepEqual(jpeg(exif(true, [[0x0112, value]]), sof()), SHOWN, String(value));
   // Two that do not say the same: not known.
   assert.deepEqual(jpeg(exif(true, [[0x0112, 1]]), exif(true, [[0x0112, 6]]), sof()), TURNED);
 });
@@ -45,7 +48,7 @@ test('an EXIF that cannot be read is not taken for upright', () => {
   const UPRIGHT: [number, number][] = [[0x0112, 1]];
   for (const [name, part] of Object.entries({
     'more entries than there are': exif(true, UPRIGHT, { count: 500 }), 'far away': exif(true, UPRIGHT, { at: 0xffffffff }), 'at its own start': exif(true, UPRIGHT, { at: 0 }),
-    'of another type': exif(true, UPRIGHT, { type: 2 }), 'cut off': segment(0xe1, [...ascii('Exif\0\0II'), 42, 0]), empty: segment(0xe1, ascii('Exif\0\0')), 'another order': segment(0xe1, [...ascii('Exif\0\0XX'), 42, 0, 8, 0, 0, 0, 0, 0]),
+    'cut off': segment(0xe1, [...ascii('Exif\0\0II'), 42, 0]), empty: segment(0xe1, ascii('Exif\0\0')), 'another order': segment(0xe1, [...ascii('Exif\0\0XX'), 42, 0, 8, 0, 0, 0, 0, 0]),
   })) assert.deepEqual(jpeg(part, sof()), TURNED, name);
 });
 
