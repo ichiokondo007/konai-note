@@ -13,10 +13,14 @@ async function folderMark(root: string): Promise<string> {
   return createHash('sha256').update(await fs.realpath(root)).digest('hex').slice(0, 16);
 }
 
-/** The bytes of a picture of the folder, and the HTML for the clipboard. Fails when it is not there, or is none. */
+/** The largest file that is copied: it takes about twelve times as much memory. */
+const MAX_BYTES = 100 * 1024 * 1024;
+
+/** The bytes of a picture of the folder, and the HTML for the clipboard. Fails when it is not there, is none, or is too large. */
 export async function copyOf(root: string, rel: string): Promise<{ bytes: Buffer; html: string }> {
   const file = await pictureFile(root, rel);
   if (file === 'missing' || file === 'notPicture') throw new Error(`no picture to copy: ${file}`);
+  if ((await fs.stat(file)).size > MAX_BYTES) throw new Error('the picture is too large to copy');
   const [bytes, folder] = await Promise.all([fs.readFile(file), folderMark(root)]);
   return { bytes, html: copiedHtml({ type: pictureType(path.basename(file))!, base64: bytes.toString('base64'), folder, path: rel }) };
 }

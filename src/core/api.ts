@@ -95,8 +95,9 @@ export interface KonaiNoteApi<OsFile> {
   /** Puts text into the clipboard, to the byte. */
   copyText(text: string): Promise<void>;
   /**
-   * Puts a picture into the clipboard. noteOnly: it is of a kind that other apps may not be able to paste (SVG and others),
-   * or is broken. Rejects when it is not there, and the clipboard is as it was.
+   * Puts a picture into the clipboard. noteOnly: other apps may not be able to paste it. It is of a kind that they do
+   * not know (SVG and others), a JPEG that is turned by its EXIF or has over 20 megapixels, or broken. Rejects when it is
+   * not there, or over 100 MB, and the clipboard is as it was.
    */
   copyPicture(path: string): Promise<'copied' | 'noteOnly'>;
   /**

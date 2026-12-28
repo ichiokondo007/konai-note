@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { after, beforeEach, test } from 'node:test';
+import { after, beforeEach, mock, test } from 'node:test';
 import { copiedPicture, copyOf } from '../../src/main/copiedPicture.ts';
 
 const base = await fs.mkdtemp(path.join(os.tmpdir(), 'konai-note-test-'));
@@ -32,6 +32,19 @@ test('copyOf fails for what is no picture of the folder', async () => {
   await fs.mkdir(path.join(root, 'asset', 'dir.png'));
   await fs.writeFile(path.join(root, '..', 'out.png'), 'x');
   for (const rel of ['asset/none.png', 'asset/x.sh', 'asset/dir.png', '../out.png', '', path.join(root, 'asset', 'a.png')]) await assert.rejects(copyOf(root, rel), rel);
+});
+
+test('copyOf refuses a file over 100 MB by its size', async () => {
+  await put('asset/large.png', '');
+  await fs.truncate(path.join(root, 'asset', 'large.png'), 100 * 1024 * 1024 + 1);
+  const { readFile } = fs;
+  const read = mock.method(fs, 'readFile', readFile);
+  try {
+    await assert.rejects(copyOf(root, 'asset/large.png'), /too large/);
+    assert.equal(read.mock.callCount(), 0);
+  } finally {
+    read.mock.restore();
+  }
 });
 
 test('copiedPicture gives the path of what was copied, as long as it is there', async () => {
