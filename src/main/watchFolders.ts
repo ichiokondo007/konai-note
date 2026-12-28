@@ -13,8 +13,13 @@ const SLICE_MS = 10;
 /** There are no more watchers. Anything else is about one folder: it is gone, not for this person, on a dead mount, too deep. */
 const NO_MORE = ['ENOSPC', 'EMFILE', 'ENFILE', 'ENOMEM'];
 
-/** What a link led to may be written anew right after it was deleted. Out of the project, no one tells of that. */
-const LINK_AGAIN_MS = 250;
+/**
+ * After that, links that lead to nothing are looked at again. What one led to may be written anew right after it was deleted;
+ * out of the project, no one tells of that. And there may be thousands of them: not at every change.
+ */
+const LINKS_AGAIN_MS = 250;
+/** What is thrown for them. An error for each would take most of the time. */
+const NOTHING_THERE = Object.assign(new Error('a link leads to nothing'), { code: 'ENOENT' });
 
 export interface FoldersHost {
   /** Whether no one is to hear of a path, given by its parts. */
@@ -92,9 +97,13 @@ export function watchFolders(root: string, { ignored, onName, onLost, onStanding
   const waiting: { place: Place; isNews: boolean }[] = [{ place: top, isNews: false }];
   /** Those that were left in this turn. */
   const leaving: Place[] = [];
-  /** Links that lead to nothing that can be watched. */
+  /** Links that lead to nothing. */
   const broken = new Set<Place>();
+  /** Those of them that are to be looked at again, when nothing else waits. */
+  let brokenAgain: Place[] = [];
   let linksAgain: NodeJS.Timeout | null = null;
+  /** One is broken since linksAgain was set: that is too early for it. */
+  let onceMore = false;
   /** When nothing waits any more. */
   let onLooked: (() => void) | null = onStanding;
   /** The next goOn. libuv gives all notices there are before it. */
@@ -137,6 +146,8 @@ export function watchFolders(root: string, { ignored, onName, onLost, onStanding
       if (over) return;
       notices++;
       turn ??= setImmediate(goOn);
+      // Only by that is anything there that was not before.
+      if (event === 'rename') lookForBroken();
       if (place.left) return;
       // What a link leads to may be another one after a 'rename'. The watcher is still with the one before: it is begun anew.
       if (place.isLink) heard(place.from!.place, event, place.from!.name);
@@ -156,51 +167,66 @@ export function watchFolders(root: string, { ignored, onName, onLost, onStanding
     waiting.push({ place: found, isNews });
   }
 
-  /** Does run, which watches place; whether that worked. */
-  function attempt(place: Place, run: () => void): boolean {
+  /** Does run, which watches place. Gives null when that worked, else why not. */
+  function attempt(place: Place, run: () => void): string | null {
     try {
       run();
-      return true;
+      return null;
     } catch (cause) {
-      if (place === top || NO_MORE.includes((cause as NodeJS.ErrnoException).code ?? '')) lose();
+      const code = (cause as NodeJS.ErrnoException).code ?? 'unknown';
+      if (place === top || NO_MORE.includes(code)) lose();
       place.watcher?.close();
       place.watcher = null;
-      return false;
+      return code;
     }
   }
 
   /** Not followed: that what it leads to is another one is told as a change of the link, and nothing of what is deeper. */
-  function lookAtLink(place: Place): void {
-    // It may have waited twice: see tryBroken.
-    if (place.watcher) return;
-    if (attempt(place, () => start(place))) {
-      if (broken.delete(place)) onName(place.path);
-    } else if (!over && !broken.has(place)) {
+  function lookAtLink(place: Place, isNews: boolean): void {
+    const why = attempt(place, () => {
+      if (!nodeFs.statSync(path.join(root, place.path), { throwIfNoEntry: false })) throw NOTHING_THERE;
+      start(place);
+    });
+    const wasBroken = broken.has(place);
+    if (why === 'ENOENT' || why === 'ENOTDIR') {
+      if (over || wasBroken) return;
       broken.add(place);
-      linksAgain ??= setTimeout(() => {
-        linksAgain = null;
-        tryBroken();
-        turn ??= setImmediate(goOn);
-      }, LINK_AGAIN_MS);
+      onceMore = linksAgain !== null;
+      lookForBroken();
+      return;
     }
+    // Any other failure stays: that of a dead mount may take long each time.
+    broken.delete(place);
+    // Also what was changed behind it while it waited.
+    if (why === null && (isNews || wasBroken)) onName(place.path);
   }
 
-  function tryBroken(): void {
-    for (const place of broken) {
-      if (place.left) broken.delete(place);
-      else waiting.push({ place, isNews: false });
-    }
+  /** Has the broken links looked at again in a moment. */
+  function lookForBroken(): void {
+    if (broken.size === 0) return;
+    linksAgain ??= setTimeout(() => {
+      linksAgain = null;
+      if (onceMore || brokenAgain.length > 0) {
+        onceMore = false;
+        lookForBroken();
+      }
+      // Those of the last time may not all have had their turn: they go first.
+      if (brokenAgain.length === 0) brokenAgain = [...broken];
+      turn ??= setImmediate(goOn);
+    }, LINKS_AGAIN_MS);
   }
 
   function look(place: Place, isNews: boolean): void {
-    if (place.isLink) return lookAtLink(place);
+    if (place.isLink) return lookAtLink(place, isNews);
     let entries: nodeFs.Dirent[] = [];
     // In this order: what is made after it was read is heard of.
-    const works = attempt(place, () => {
+    const why = attempt(place, () => {
       start(place);
       entries = readdirSync(path.join(root, place.path), { withFileTypes: true });
     });
-    if (!works) return;
+    if (why !== null) return;
+    // What a link leads to may have come with it, untold.
+    lookForBroken();
     for (const entry of entries) {
       if (over) return;
       if (isNews) onName(place.path === '' ? entry.name : `${place.path}/${entry.name}`);
@@ -245,22 +271,25 @@ export function watchFolders(root: string, { ignored, onName, onLost, onStanding
     closeLeft();
     if (notices >= most) beginAnew();
     if (over) return;
-    // Any of them may be of what one led to.
-    if (notices > 0) tryBroken();
     notices = 0;
     const end = performance.now() + SLICE_MS;
-    while (waiting.length > 0) {
-      const { place, isNews } = waiting.pop()!;
-      if (!place.left) look(place, isNews);
-      if (over) return;
-      if (performance.now() > end && waiting.length > 0) {
-        turn = setImmediate(goOn);
-        return;
+    while (performance.now() <= end) {
+      const next = waiting.pop();
+      if (next) {
+        if (!next.place.left) look(next.place, next.isNews);
+      } else if (onLooked) {
+        const looked = onLooked;
+        onLooked = null;
+        looked();
+      } else {
+        const link = brokenAgain.pop();
+        if (!link) return;
+        if (link.left) broken.delete(link);
+        else lookAtLink(link, false);
       }
+      if (over) return;
     }
-    const looked = onLooked;
-    onLooked = null;
-    looked?.();
+    turn ??= setImmediate(goOn);
   }
 
   goOn();
