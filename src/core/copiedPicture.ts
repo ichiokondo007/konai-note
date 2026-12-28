@@ -51,7 +51,10 @@ export function bytesIn(base64: string): number {
   return Math.floor(base64.length * 3 / 4) - (/=*$/.exec(base64.slice(-2))![0].length);
 }
 
-/** Whether bytes, which any app may have written, are a picture of this type. An SVG has no beginning to know it by. */
-export function isOfType(bytes: Uint8Array, type: string): boolean {
-  return bytes.length > 0 && (type === 'image/svg+xml' || imageType(bytes, type) === type);
+/**
+ * Whether bytes, which any app may have written, are a picture. It may be of another kind than type says: a PNG that is
+ * called .jpg is shown like any other. Only an SVG is taken by its type, as it has no beginning to know it by.
+ */
+export function isPicture(bytes: Uint8Array, type: string): boolean {
+  return bytes.length > 0 && (type === 'image/svg+xml' || imageType(bytes, type) !== null);
 }

@@ -79,11 +79,11 @@ function turned(jpeg, orientation = 6) {
   return Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, exif.length + 2]), exif, jpeg.subarray(2)]);
 }
 
-/** PIXEL, but it says that it is 5001×4000. */
+/** PIXEL, but it says that it is 4001×3125: a little over 12.5 megapixels. */
 function largeAndBroken() {
   const png = Buffer.from(PIXEL);
-  png.writeUInt32BE(5001, 16);
-  png.writeUInt32BE(4000, 20);
+  png.writeUInt32BE(4001, 16);
+  png.writeUInt32BE(3125, 20);
   return png;
 }
 

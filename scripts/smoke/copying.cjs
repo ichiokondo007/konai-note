@@ -18,7 +18,7 @@ exports.copying = ({ answers, check, click, dialog, expectSoon, menuItem, noteTo
   const { select } = typingTools(js, wc);
   const files = (folder = dir) => fs.readdirSync(path.join(folder, 'asset')).sort();
   const bytes = (rel, folder = dir) => fs.readFileSync(path.join(folder, ...rel.split('/')));
-  const remove = (rel) => fs.rmSync(path.join(dir, rel), { recursive: true, maxRetries: 10, retryDelay: 200 });
+  const remove = (rel) => fs.rmSync(path.join(dir, rel), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   const TIME = /image-\d{8}-\d{6}(-\d+)?/g;
 
   // --- What is pasted, as the page gets it ---
@@ -124,11 +124,16 @@ exports.copying = ({ answers, check, click, dialog, expectSoon, menuItem, noteTo
   await js(`(() => { const data = new DataTransfer(); data.setData('text/html', '<img src="data:image/png;base64,' + 'A'.repeat(${Math.ceil((20 * 1024 * 1024 + 3) / 3) * 4}) + '!" data-konai-note="0123456789abcdef/a.png">'); document.querySelector('.content .ProseMirror').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`);
   await expectSoon('images:copied:too-large:by-its-length', async () => [await message(), disk(note), files()], ['20 MB を超える画像は、ノートに入れられません', NOTE, before]);
   // What is said to be a picture, and is none.
-  for (const [name, data] of [['empty', ''], ['program', Buffer.from('MZ this is a program').toString('base64')], ['other-type', bytes('pics/photo.jpg').toString('base64')]]) {
+  for (const [name, data] of [['empty', ''], ['program', Buffer.from('MZ this is a program').toString('base64')]]) {
     note = await open();
     await pasteHtml(picture(`0123456789abcdef/${name}.png`, `data:image/png;base64,${data}`));
     await expectSoon(`images:copied:no-picture:${name}`, async () => [await message(), disk(note), files()], ['画像ではないファイルは、ノートに入れられません', NOTE, before]);
   }
+  // A JPEG that is called .png is a picture all the same, and keeps its name, as when the file is pasted.
+  note = await open();
+  await pasteHtml(picture('0123456789abcdef/other-kind.png', `data:image/png;base64,${bytes('pics/photo.jpg').toString('base64')}`));
+  await expectSoon('images:copied:other-kind', async () => [await message(), disk(note), files().includes('other-kind.png') && bytes('asset/other-kind.png').equals(bytes('pics/photo.jpg'))], ['', withLink('preview', '![other-kind.png](asset/other-kind.png)'), true]);
+  remove('asset/other-kind.png');
   note = await open();
   await pasteHtml(picture('0123456789abcdef/a.png', 'data:image/png;base64,A'));
   await expectSoon('images:copied:broken-off', async () => [await message(), await text(), files()], ['画像を入れられませんでした', NOTE, before]);
@@ -229,9 +234,12 @@ exports.copying = ({ answers, check, click, dialog, expectSoon, menuItem, noteTo
     if (name !== 'large.png') await expectSoon(`images:copy:${name}:clipboard`, types, said === COPIED ? ['image/png', 'text/html'] : ['text/html']);
   }
   // By its pixels, not by its bytes: to make a PNG of it would hold the main process up.
-  put('heavy/wide.jpg', electron.nativeImage.createFromBitmap(Buffer.alloc(5001 * 4000 * 4, 0x99), { width: 5001, height: 4000 }).toJPEG(80));
-  const wide = await js(`konaiNote.copyPicture('heavy/wide.jpg')`);
-  check('images:copy:wide.jpg', wide === 'noteOnly' && String(await types()) === 'text/html', `${wide}, ${await types()}`);
+  // As phones and cameras make them, and a little over the limit.
+  for (const [name, width, height, how, kinds] of [['usual.jpg', 4032, 3024, 'copied', 'image/png,text/html'], ['wide.jpg', 4001, 3125, 'noteOnly', 'text/html']]) {
+    put(`heavy/${name}`, electron.nativeImage.createFromBitmap(Buffer.alloc(width * height * 4, 0x99), { width, height }).toJPEG(80));
+    const got = await js(`konaiNote.copyPicture('heavy/${name}')`);
+    check(`images:copy:${name}`, got === how && String(await types()) === kinds, `${got}, ${await types()}`);
+  }
   // From a folder below, and in a cell of a table.
   await copy('pics/shot.png');
   note = await open('preview', 'docs/');
