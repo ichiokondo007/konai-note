@@ -241,7 +241,7 @@ exports.askingName = (tools) => async (debug, js, wc) => {
   await language();
   await answer();
   await until(box, Boolean, TRIES);
-  const under = () => js(`(() => { const [box, line] = [document.querySelector('.name-box'), [...document.querySelectorAll('.content .ProseMirror > p')].at(-1)].map((e) => e?.getBoundingClientRect()); return Boolean(box) && box.top >= line.top && box.top - line.bottom < 20; })()`);
+  const under = () => js(`(() => { const [box, line] = [document.querySelector('.name-box'), [...document.querySelectorAll('.content .ProseMirror > p')].at(-1)].map((e) => e?.getBoundingClientRect()); return Boolean(box) && Math.abs(box.top - line.bottom) < 10; })()`);
   await expectSoon('draw:name:follow', under, true);
   for (let i = 0; i < 6; i++) await click(wc, '.settings-bar .larger');
   await expectSoon('draw:name:follow:larger', under, true);
