@@ -14,8 +14,11 @@ export function copyPicture(root: string, rel: string): Promise<'copied' | 'note
   return done;
 }
 
-/** The most pixels that are decoded: this process does nothing else meanwhile, and a JPEG of so many takes seconds. */
-const MAX_PIXELS = 20_000_000;
+/**
+ * The most pixels that are decoded: a little more than the 4032 × 3024 that phones and cameras usually make. To make a PNG
+ * of a JPEG of that size takes about three seconds, and this process does nothing else meanwhile.
+ */
+const MAX_PIXELS = 12_500_000;
 
 async function copy(root: string, rel: string): Promise<'copied' | 'noteOnly'> {
   const { bytes, html } = await copyOf(root, rel);
