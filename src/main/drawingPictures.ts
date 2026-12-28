@@ -37,6 +37,11 @@ export interface DrawingPictures {
    * what has failed is tried again at once. Resolves when all was looked at; what is drawn after it is not waited for.
    */
   lookAtAll(): Promise<void>;
+  /**
+   * For a drawing that was made here: it is in all, and was told, when this resolves. What has failed is not tried again by
+   * it.
+   */
+  lookSoon(): Promise<void>;
   /** See KonaiNoteApi. */
   redraw(drawing: string): Promise<Redrawn>;
   /**
@@ -442,6 +447,7 @@ export function createDrawingPictures({ root, render, onDrawings, onDrawFailed, 
       eager = true;
       return lookSoon();
     },
+    lookSoon,
     redraw: async (drawing) => {
       // A new one; or none, or another name for one: only the names on the disk are taken.
       if (!known.has(drawing)) await lookSoon();

@@ -42,6 +42,17 @@ const api: KonaiNoteApi<File> = {
   onDrawFailed: (cb) => {
     ipcRenderer.on('drawFailed', (_e, why: 'none' | 'failed' | null) => cb(why));
   },
+  konaiDraw: (again) => ipcRenderer.invoke('konaiDraw', again),
+  newDrawing: (name) => ipcRenderer.invoke('newDrawing', name),
+  openDrawing: (drawing) => ipcRenderer.invoke('openDrawing', drawing),
+  onNotOpened: (cb) => {
+    ipcRenderer.on('notOpened', () => cb());
+  },
+  chooseKonaiDraw: () => ipcRenderer.invoke('chooseKonaiDraw'),
+  onLooking: (cb) => {
+    ipcRenderer.on('looking', () => cb());
+  },
+  stopWaiting: () => ipcRenderer.invoke('stopWaiting'),
   onMenu: (cb) => {
     ipcRenderer.on('menu', (_e, action: unknown) => { if (isMenuAction(action)) cb(action); });
   },

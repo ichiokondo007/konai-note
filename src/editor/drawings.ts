@@ -1,14 +1,23 @@
-// The drawings of the opened folder on the page: which picture is one, and having it made again. What the main process
-// says of pictures that could not be made is told here, too.
-import type { Drawing } from '../core/api.ts';
+// The drawings of the opened folder on the page: which picture is one, making a new one, and having its picture made
+// again. What the main process says of pictures that could not be made is told here, too.
+import type { Drawing, NewDrawing } from '../core/api.ts';
 import { drawingWith } from '../core/drawings.ts';
-import type { MessageLine } from './messageLine.ts';
+import type { WriteFailure } from '../core/saving.ts';
+import { createDrawApp, type DrawApp } from './drawApp.ts';
+import type { Frame } from './frame.ts';
 
 export interface Drawings {
   /** As they were told last. */
   readonly all: Drawing[];
   /** The drawing of this picture. It answers at once: the list is here. */
   of(picture: string): Drawing | undefined;
+  /** The konai-draw that they are drawn with. */
+  readonly app: DrawApp;
+  /**
+   * A new, empty drawing: newDrawing of KonaiNoteApi. It is in the list here when this resolves, and so is one that was
+   * there already. No failure is told.
+   */
+  make(name: string): Promise<NewDrawing | WriteFailure>;
   /** Has its picture made again; how that went is told, unless what is on the right is another one by then. */
   redraw(drawing: Drawing): void;
   /** Something of the drawings is another. Gives what ends the calls. */
@@ -16,7 +25,7 @@ export interface Drawings {
 }
 
 /** showing gives what is on the right now: the same as long as that stays. */
-export function createDrawings(message: MessageLine, showing: () => unknown): Drawings {
+export function createDrawings({ message, waiting }: Pick<Frame, 'message' | 'waiting'>, showing: () => unknown): Drawings {
   const api = window.konaiNote;
   let all: Drawing[] = [];
   const listeners = new Set<() => void>();
@@ -52,8 +61,17 @@ export function createDrawings(message: MessageLine, showing: () => unknown): Dr
     else if (how === 'empty') message.show('imageNotDrawn');
   }
 
+  async function make(name: string): Promise<NewDrawing | WriteFailure> {
+    const made = await api.newDrawing(name);
+    // What is told by onDrawings was sent before this answer, but nothing says that it comes before it.
+    if (typeof made !== 'string' && !all.some(({ drawing }) => drawing === made.drawing)) take(await api.drawings());
+    return made;
+  }
+
   return {
     get all() { return all; },
+    app: createDrawApp({ message, waiting, showing }),
+    make,
     of: (picture) => drawingWith(all, picture, navigator.platform),
     redraw: (drawing) => void redraw(drawing),
     onChange: (cb) => {

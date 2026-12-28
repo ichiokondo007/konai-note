@@ -13,6 +13,8 @@ export interface Dialogs {
   closeWithoutAnswer(answer: Promise<unknown>): Promise<boolean>;
   /** The folder the person chooses; null when they cancel. */
   chooseFolder(): Promise<string | null>;
+  /** The file the person chooses as konai-draw, a link not followed; null when they cancel. */
+  chooseKonaiDraw(): Promise<string | null>;
   /** Which build this is, to say when something is wrong with it. */
   showAbout(): Promise<void>;
 }
@@ -61,12 +63,22 @@ export function createDialogs(appName: string, window: () => BrowserWindow | und
     return response === 1;
   }
 
-  async function chooseFolder(): Promise<string | null> {
-    const options: OpenDialogOptions = { properties: ['openDirectory'] };
+  async function chosen(options: OpenDialogOptions): Promise<string | null> {
     const win = window();
     const { canceled, filePaths } = await (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options));
     return canceled ? null : filePaths[0] || null;
   }
 
-  return { confirm, closeWithoutAnswer, chooseFolder, showAbout };
+  return {
+    confirm,
+    closeWithoutAnswer,
+    chooseFolder: () => chosen({ properties: ['openDirectory'] }),
+    chooseKonaiDraw: () => chosen({
+      title: say('chooseKonaiDraw'),
+      // On Linux it is often in ~/.local/bin.
+      properties: ['openFile', 'showHiddenFiles'],
+      ...(process.platform === 'win32' ? { filters: [{ name: 'konai-draw', extensions: ['exe'] }] } : {}),
+    }),
+    showAbout,
+  };
 }

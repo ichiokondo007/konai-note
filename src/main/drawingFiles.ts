@@ -2,6 +2,7 @@
 // written here is made by the main process and by konai-draw.
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { NewDrawing } from '../core/api.ts';
 import { DRAWINGS, drawingName, drawingOf, EMPTY_DRAWING, pictureOf } from '../core/drawings.ts';
 import { ASSET } from '../core/mayWrite.ts';
 import { basename, dirname, fileKind, join } from '../core/paths.ts';
@@ -29,9 +30,6 @@ export async function listDrawings(root: string): Promise<string[]> {
   }
   return (await namesIn(root, DRAWINGS)).map((name) => join(DRAWINGS, name)).filter((rel) => pictureOf(rel) !== null).sort();
 }
-
-/** drawing and picture are the paths of what is on the disk by now; null: there is none (see makeDrawing). */
-export type NewDrawing = { kind: 'made' | 'taken'; drawing: string | null; picture: string | null };
 
 /** The names in dir (in the project; '': the project itself); none when it is not there. */
 async function namesIn(root: string, dir: string): Promise<string[]> {

@@ -25,11 +25,12 @@ export async function startShell(app: HTMLElement): Promise<void> {
     onView: (view) => void right.views.choose(view),
     onLanguage: () => void relabel(),
     onWatchAgain: () => void folder.follow(),
+    onKeyboardFree: () => right.note?.focus(),
   });
   const turns = createTurns(frame.message);
   const goOn = createGoOn();
   const os = createOsRequests(frame.message);
-  const drawings = createDrawings(frame.message, () => right.note ?? right.pictures);
+  const drawings = createDrawings(frame, () => right.note ?? right.pictures ?? right.file);
   const right = createRightSide(frame, say, { turns, goOn, os, drawings }, {
     onShown: (path, keyboard) => folder.tree?.select(path, keyboard),
     onNewNote: () => void changes.newNote(),
@@ -67,6 +68,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
       case 'newNote': void changes.newNote(); break;
       case 'openFolder': void folder.pick(); break;
       case 'save': void right.save(); break;
+      case 'chooseKonaiDraw': void drawings.app.choose(); break;
       case 'undo':
       case 'redo': stepHistory(action); break;
       case 'find': right.find(); break;
@@ -122,6 +124,12 @@ export async function startShell(app: HTMLElement): Promise<void> {
     paste: async (bytes, name) => pasteFile(openedNote().pane, bytes, name),
     drop: async (files) => dropFiles(openedNote().pane, files),
     setView: right.views.choose,
+    drawReady: () => drawings.app.ready(),
+    drawOpen: drawings.app.open,
+    drawMake: async (name) => {
+      const made = await drawings.make(name);
+      return { made, listed: typeof made === 'string' ? null : drawings.all.find(({ drawing }) => drawing === made.drawing)?.state ?? null };
+    },
     find: async (query) => {
       openedNote().find();
       return findIn(app, query);

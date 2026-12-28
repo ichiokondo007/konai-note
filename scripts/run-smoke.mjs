@@ -293,7 +293,9 @@ const STEPS = {
       ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`many/${String(i).padStart(3, '0')}.png`, PIXEL])),
       'asset/konai/図.konai': drawing(2), 'asset/konai/empty.konai': drawing(0), 'asset/konai/bad.konai': '{}',
     });
-    return [[dir], [note], [without], [cards], [outside]];
+    const asking = project('draw-asking', { 'README.md': '# R\n', 'other.md': '# O\n', 'asset/konai/a.konai': drawing(0) });
+    const choosing = project('draw-choosing', { 'README.md': '# R\n', 'other.md': '# O\n', 'asset/konai/there.konai': drawing(0) });
+    return [[dir], [note], [without], [cards], [outside], [asking], [choosing]];
   },
   settings: () => {
     // Nothing in Japanese: in English, no Japanese is left on the page.

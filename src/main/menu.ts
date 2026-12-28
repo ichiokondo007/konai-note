@@ -17,6 +17,8 @@ export function buildMenu(lang: Lang, onAction: (action: MenuAction) => void, on
         { label: t(lang, 'openFolderMenu'), accelerator: 'CmdOrCtrl+O', click: ask('openFolder') },
         { label: t(lang, 'menuSave'), ...shown('CmdOrCtrl+S'), click: ask('save') },
         { type: 'separator' },
+        { label: t(lang, 'menuKonaiDraw'), click: ask('chooseKonaiDraw') },
+        { type: 'separator' },
         role('menuQuit', 'quit'),
       ],
     },

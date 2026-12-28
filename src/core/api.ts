@@ -17,7 +17,7 @@ export type FileContent =
 export type View = 'preview' | 'source' | 'split';
 
 /** What the menu bar asks of the page. */
-export const MENU_ACTIONS = ['newNote', 'openFolder', 'save', 'undo', 'redo', 'find', 'toggleSide', 'preview', 'source', 'split', 'nextView', 'textLarger', 'textSmaller', 'textNormal'] as const;
+export const MENU_ACTIONS = ['newNote', 'openFolder', 'save', 'chooseKonaiDraw', 'undo', 'redo', 'find', 'toggleSide', 'preview', 'source', 'split', 'nextView', 'textLarger', 'textSmaller', 'textNormal'] as const;
 export type MenuAction = (typeof MENU_ACTIONS)[number];
 
 export function isMenuAction(v: unknown): v is MenuAction {
@@ -41,6 +41,24 @@ export interface Drawing { drawing: string; picture: string; state: 'drawn' | 'e
  * no konai-draw. failed: also when konai-draw gives no answer, and when another folder was opened meanwhile.
  */
 export type Redrawn = 'made' | 'same' | 'empty' | 'notDrawing' | 'none' | 'failed';
+
+/** drawing and picture are the paths of what is on the disk by now; null: there is none (see newDrawing). */
+export type NewDrawing = { kind: 'made' | 'taken'; drawing: string | null; picture: string | null };
+
+/**
+ * What konai-draw is on this computer. old: it opens no drawing that it is given, but makes pictures. noAnswer: not in
+ * time. none: there is none.
+ */
+export type DrawKind = 'ready' | 'old' | 'noAnswer' | 'none';
+/**
+ * The same of a file that a person chose; none: it is not konai-draw. The rest was never started. installer: that of
+ * konai-draw or of anything else. otherApp: by its name it is not konai-draw. inFolder: it is in the opened folder, and
+ * nothing that is there is run.
+ */
+export type ChosenKind = DrawKind | 'installer' | 'otherApp' | 'inFolder';
+
+/** opened: konai-draw was started with the drawing; see onNotOpened. stopped: by stopWaiting. */
+export type Opening = 'opened' | 'failed' | 'stopped' | DrawKind;
 
 /**
  * root is the folder's absolute path in the OS's form, only to be shown; null when no folder is open. fullPathNeeded: the command line named something that cannot be
@@ -153,6 +171,31 @@ export interface KonaiNoteApi<OsFile> {
    * that, here or by redraw, is over: no drawing is left whose picture could not be made, or another folder was opened.
    */
   onDrawFailed(cb: (why: 'none' | 'failed' | null) => void): void;
+  /**
+   * Which konai-draw there is. It may take half a minute: it is started to be asked, and what it was is remembered until
+   * its file is another one. again: it is asked anew. stopped: by stopWaiting.
+   */
+  konaiDraw(again: boolean): Promise<DrawKind | 'stopped'>;
+  /**
+   * An empty drawing of this name (drawingName), which is in the list and was told by onDrawings before this answers.
+   * taken: there is a drawing or a picture of this name, in capitals or not, and nothing is made.
+   */
+  newDrawing(name: string): Promise<NewDrawing | WriteFailure>;
+  /** Opens a drawing (one of asset/konai/) in konai-draw. Rejects for anything else, and when it is not there. */
+  openDrawing(drawing: string): Promise<Opening>;
+  /** konai-draw was started with a drawing by openDrawing, and ended with a failure within a minute. */
+  onNotOpened(cb: () => void): void;
+  /**
+   * Asks the person where konai-draw is, and looks whether that is one: from then on (onLooking) it may take half a minute.
+   * One that is ready or old goes into the settings, and the pictures that wait for one are made; else all stays. slow:
+   * each of its starts takes over five seconds. null: the person cancelled, or stopWaiting. Rejects when the settings could
+   * not be written; it holds even so.
+   */
+  chooseKonaiDraw(): Promise<{ kind: ChosenKind; slow: boolean } | null>;
+  /** The person has chosen a file: chooseKonaiDraw is looking at it now. */
+  onLooking(cb: () => void): void;
+  /** Ends the waiting for konaiDraw, openDrawing and chooseKonaiDraw: they answer at once, and start nothing any more. */
+  stopWaiting(): Promise<void>;
   onMenu(cb: (action: MenuAction) => void): void;
   /** The window is about to close: cb saves, and gives how that went. */
   onFlush(cb: () => Promise<Flushed>): void;

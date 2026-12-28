@@ -7,6 +7,7 @@ const path = require('node:path');
 
 /** The starts of the fake that are in its log. */
 const startsOf = (log) => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+exports.startsOf = startsOf;
 
 function runs(pid) {
   try {
@@ -18,10 +19,13 @@ function runs(pid) {
   }
 }
 
-/** The programs that still run, and the temporary folders that are still there, of all starts of the fake in log. */
-const leftOfDraw = (log) => startsOf(log).flatMap(({ pid, child, env }) => [
+/**
+ * The programs that still run, and the temporary folders that are still there, of all starts of the fake in log. One that is
+ * to open a drawing has the temporary folder of the computer.
+ */
+const leftOfDraw = (log) => startsOf(log).flatMap(({ what, pid, child, env }) => [
   ...[pid, child].filter((one) => one !== undefined && runs(one)).map((one) => `process ${one}`),
-  ...(fs.existsSync(env.TMPDIR) ? [env.TMPDIR] : []),
+  ...(what !== 'open' && fs.existsSync(env.TMPDIR) ? [env.TMPDIR] : []),
 ]);
 exports.leftOfDraw = leftOfDraw;
 

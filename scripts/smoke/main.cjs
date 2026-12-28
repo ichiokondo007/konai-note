@@ -8,7 +8,7 @@
 //   KONAI_NOTE_STEP=view       the three views of a note, and find in the note
 //   KONAI_NOTE_STEP=daily      the window's place and title, the width of the list, find in a file that is no note
 //   KONAI_NOTE_STEP=draw       the pictures of drawings, made by a stand-in for konai-draw (KONAI_NOTE_DRAW), in a note
-//                              and as the cards of a folder
+//                              and as the cards of a folder; what is said of konai-draw, and choosing another one
 //   KONAI_NOTE_STEP=settings   language, theme, size and what else is kept; the `/` menu, tables, undo
 // KONAI_NOTE_SHOTS=<folder> also saves pictures of the window there, to look at.
 // KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
@@ -24,6 +24,7 @@ const { failedSave } = require('./failedSave.cjs');
 const { latePicture, latePictureAtTheEnd } = require('./latePicture.cjs');
 const { daily } = require('./daily.cjs');
 const { inTheBin, ownClipboard, realBin } = require('./desktop.cjs');
+const { askingDraw, choosingDraw, goFile, ownPrograms } = require('./askingDraw.cjs');
 const { cardsFollow, cardsShown } = require('./cards.cjs');
 const { draw, drawing, drawInNote, drawWithout } = require('./draw.cjs');
 const { pictureInPanes } = require('./pictureInPanes.cjs');
@@ -122,6 +123,8 @@ const changeDocs = () => {
 };
 // Before the app asks it what it is: that is remembered.
 if (step === 'draw' && process.env.KONAI_NOTE_RUN === '2') process.env.FAKE_DRAW = 'silent';
+if (step === 'draw' && process.env.KONAI_NOTE_RUN === '5') Object.assign(process.env, { FAKE_DRAW: 'waits', FAKE_DRAW_GO: goFile() });
+if (step === 'draw' && process.env.KONAI_NOTE_RUN === '6') ownPrograms();
 let takeBack = () => {};
 if (step === 'open' && process.env.KONAI_NOTE_RUN === '1') whileWatchStarts = () => { takeBack = changeDocs(); };
 if (step === 'open' && process.env.KONAI_NOTE_RUN === '6') framesCanCall();
@@ -3497,6 +3500,8 @@ const steps = {
     drawWithout({ check, click, expectSoon, noteTools, sleep, until }),
     cardsShown({ answers, check, click, dialog, expectSoon, menuItem, noteTools, pictures, press, shot, sleep, until, windows: BrowserWindow.getAllWindows }),
     cardsFollow({ answers, check, click, expectSoon, noteTools, pictures, press, shot, sleep, until }),
+    askingDraw({ answers, check, click, expectSoon, noteTools, shot, sleep, until }),
+    choosingDraw({ check, click, dialog, expectSoon, kept, menuItem, noteTools, shot, sleep, until }),
   ],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };

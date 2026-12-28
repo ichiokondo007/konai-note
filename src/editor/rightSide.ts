@@ -182,6 +182,7 @@ export function createRightSide(
   }
 
   function empty(): void {
+    drawings.app.left();
     shown.text?.close();
     shown.pictures?.close();
     shown = NOTHING;
