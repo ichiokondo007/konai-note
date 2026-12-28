@@ -243,6 +243,8 @@ export function createRightSide(
     const { pictures } = shown;
     try {
       const how = await window.konaiNote.copyPicture(path);
+      // What was said of an earlier copy is over: the clipboard has this one.
+      message.clear(['pictureCopied', 'pictureCopiedForNotes']);
       if (shown.pictures === pictures || message.isEmpty) message.show(how === 'copied' ? 'pictureCopied' : 'pictureCopiedForNotes');
     } catch (cause) {
       message.tell('copyFailed', cause);

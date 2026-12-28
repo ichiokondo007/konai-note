@@ -191,6 +191,21 @@ exports.copying = ({ answers, check, click, dialog, expectSoon, menuItem, noteTo
     await expectSoon(`images:copy:late:${name}`, message, said);
     if (fails) await logged(`images:copy:late:${name}:failure:logged`, /copy on purpose/);
   }
+  // Two copies: what is said in the end is about the last one, which is in the clipboard.
+  const ends = [];
+  answers.copyPicture = () => new Promise((resolve) => { ends.push(resolve); });
+  await showCards('pics');
+  for (const [i, name] of ['shot.png', 'plan.svg'].entries()) {
+    await menuOf(`pics/${name}`);
+    await until(menu, (labels) => labels.length === 1);
+    await click(wc, '.context-menu button');
+    await until(() => ends.length, (count) => count === i + 1);
+  }
+  await open();
+  ends[0]('copied');
+  await expectSoon('images:copy:late:two:first', message, COPIED);
+  ends[1]('noteOnly');
+  await expectSoon('images:copy:late:two', message, FOR_NOTES);
   answers.copyPicture = copyPicture;
 
   // On a person's Windows nothing more: the clipboard is theirs.
