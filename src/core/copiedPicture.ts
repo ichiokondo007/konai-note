@@ -2,6 +2,7 @@
 // in it, so that other apps can show it, and a mark that says where it is from. By the mark a note gets a link to it, and
 // not a second file. Any app can write such a mark: what it says is only believed when the main process has looked
 // (copiedPicture.ts there).
+import { imageType } from './outsideImage.ts';
 import { basename, pictureEnding, pictureType } from './paths.ts';
 
 export const MARK = 'data-konai-note';
@@ -43,4 +44,14 @@ export function nameOfCopy(path: string, type: string): string | null {
   if (ending === null) return null;
   const name = basename(path);
   return pictureType(name) === type ? name : `.${ending}`;
+}
+
+/** How many bytes a base64 text is, without decoding it. */
+export function bytesIn(base64: string): number {
+  return Math.floor(base64.length * 3 / 4) - (/=*$/.exec(base64.slice(-2))![0].length);
+}
+
+/** Whether bytes, which any app may have written, are a picture of this type. An SVG has no beginning to know it by. */
+export function isOfType(bytes: Uint8Array, type: string): boolean {
+  return bytes.length > 0 && (type === 'image/svg+xml' || imageType(bytes, type) === type);
 }

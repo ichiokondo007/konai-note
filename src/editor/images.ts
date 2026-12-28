@@ -1,7 +1,7 @@
 // The pictures of a note: what is shown for each, and how a pasted or dropped file becomes one. What is shown never
 // gets into the Markdown.
 import type { Drawing } from '../core/api.ts';
-import { nameOfCopy } from '../core/copiedPicture.ts';
+import { bytesIn, isOfType, nameOfCopy } from '../core/copiedPicture.ts';
 import { saidInstead } from '../core/drawings.ts';
 import type { Key } from '../core/i18n.ts';
 import { imageName, type NoteImage } from '../core/imageName.ts';
@@ -79,8 +79,9 @@ async function linkForCopied(noteFile: string, { html, path, type, base64 }: Cop
   const own = nameOfCopy(path, type);
   const name = own === null ? null : imageName({ name: own, type }, new Date());
   if (name === null) throw new Refused('notPicture');
+  if (bytesIn(base64) > MAX_BYTES) throw new Refused('pictureTooLarge');
   const bytes = Uint8Array.fromBase64(base64);
-  if (bytes.length > MAX_BYTES) throw new Refused('pictureTooLarge');
+  if (!isOfType(bytes, type)) throw new Refused('notPicture');
   return saveToAsset(noteFile, name, bytes);
 }
 

@@ -234,11 +234,16 @@ export function createRightSide(
     shown = { file: dir, kind: 'pictures', note: null, pictures };
   }
 
-  /** How it went is told wherever the person is by then: it is for where they paste it. */
+  /**
+   * How it went is told wherever the person is by then, as they are to paste it there. That it worked does not take the
+   * place of what is said of a note they have gone on to.
+   */
   async function copyPicture(path: string): Promise<void> {
     message.clear(NOTE_MESSAGES);
+    const { pictures } = shown;
     try {
-      message.show(await window.konaiNote.copyPicture(path) === 'copied' ? 'pictureCopied' : 'pictureCopiedForNotes');
+      const how = await window.konaiNote.copyPicture(path);
+      if (shown.pictures === pictures || message.isEmpty) message.show(how === 'copied' ? 'pictureCopied' : 'pictureCopiedForNotes');
     } catch (cause) {
       message.tell('copyFailed', cause);
     }

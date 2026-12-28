@@ -73,12 +73,27 @@ function imageFiles() {
   return { dir, blocked: project('blocked', { 'asset': 'a file', 'note.md': '# N\n' }), empty: project('empty', { 'README.md': '# Empty\n' }) };
 }
 
+/** A JPEG that is to be shown turned, as cameras write it. */
+function turned(jpeg, orientation = 6) {
+  const exif = Buffer.from([...Buffer.from('Exif\0\0MM\0*'), 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0]);
+  return Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, exif.length + 2]), exif, jpeg.subarray(2)]);
+}
+
+/** PIXEL, but it says that it is 5001×4000. */
+function largeAndBroken() {
+  const png = Buffer.from(PIXEL);
+  png.writeUInt32BE(5001, 16);
+  png.writeUInt32BE(4000, 20);
+  return png;
+}
+
 /** Files for the last start of the step images. */
 function copyingFiles() {
   const shot = readFileSync('tests/fixtures/drawing.png');
   project('copying-other', { 'p.md': '# P\n', 's.md': '# S\n', 'asset/theirs.png': PIXEL });
   return project('copying', {
     'pics/shot.png': shot, 'pics/photo.jpg': FORMATS.jpg, 'pics/図 1&2.png': PIXEL, 'pics/plan.svg': SQUARE, 'pics/moving.gif': FORMATS.gif, 'pics/broken.png': 'not a picture',
+    'heavy/turned.jpg': turned(FORMATS.jpg), 'heavy/upright.jpg': turned(FORMATS.jpg, 1), 'heavy/broken.jpg': FORMATS.jpg.subarray(0, 100), 'heavy/large.png': largeAndBroken(),
     // Of the same name as one in pics, but another one.
     'asset/shot.png': PIXEL, 'asset/x.sh': 'x', 'docs/x.md': '', 'odd/&copy;x.png': shot,
   });

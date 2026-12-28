@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { copiedHtml, markIn, nameOfCopy } from '../../src/core/copiedPicture.ts';
+import { bytesIn, copiedHtml, isOfType, markIn, nameOfCopy } from '../../src/core/copiedPicture.ts';
 
 const FOLDER = '0123456789abcdef';
 
@@ -41,4 +41,21 @@ test('nameOfCopy: its own name; where that is not of its type, only the ending; 
   assert.equal(nameOfCopy('asset/x.png', 'image/svg+xml'), '.svg');
   assert.equal(nameOfCopy('', 'image/jpeg'), '.jpg');
   assert.equal(nameOfCopy('a.tiff', 'image/tiff'), null);
+});
+
+test('bytesIn: how many bytes a base64 text is, before it is decoded', () => {
+  for (let length = 0; length < 10; length++) assert.equal(bytesIn(Buffer.alloc(length).toString('base64')), length);
+  assert.equal(bytesIn(Buffer.alloc(20 * 1024 * 1024 + 1).toString('base64')), 20 * 1024 * 1024 + 1);
+});
+
+test('isOfType: whether the bytes are a picture of the type that is said', () => {
+  const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+  const text = (words: string) => new TextEncoder().encode(words);
+  assert.equal(isOfType(PNG, 'image/png'), true);
+  assert.equal(isOfType(PNG, 'image/jpeg'), false);
+  assert.equal(isOfType(text('MZ and so on'), 'image/png'), false);
+  // By its name only: it is a text, and has no beginning of its own.
+  assert.equal(isOfType(text('<svg/>'), 'image/svg+xml'), true);
+  for (const type of ['image/png', 'image/svg+xml', 'image/tiff']) assert.equal(isOfType(new Uint8Array(0), type), false, type);
+  assert.equal(isOfType(PNG, 'image/tiff'), false);
 });

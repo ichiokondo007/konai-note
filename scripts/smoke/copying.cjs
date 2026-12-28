@@ -119,6 +119,18 @@ exports.copying = ({ answers, check, click, dialog, expectSoon, menuItem, noteTo
   await js(`(() => { const data = new DataTransfer(); data.setData('text/html', window.__large); delete window.__large; document.querySelector('.content .ProseMirror').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`);
   await expectSoon('images:copied:too-large', async () => [await message(), disk(note), files()], ['20 MB を超える画像は、ノートに入れられません', NOTE, before]);
   await pasteHtml(picture('0123456789abcdef/a.png', 'data:image/png;base64,A'));
+  // By its length, before it is decoded: the last letter is none of base64.
+  note = await open();
+  await js(`(() => { const data = new DataTransfer(); data.setData('text/html', '<img src="data:image/png;base64,' + 'A'.repeat(${Math.ceil((20 * 1024 * 1024 + 3) / 3) * 4}) + '!" data-konai-note="0123456789abcdef/a.png">'); document.querySelector('.content .ProseMirror').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`);
+  await expectSoon('images:copied:too-large:by-its-length', async () => [await message(), disk(note), files()], ['20 MB を超える画像は、ノートに入れられません', NOTE, before]);
+  // What is said to be a picture, and is none.
+  for (const [name, data] of [['empty', ''], ['program', Buffer.from('MZ this is a program').toString('base64')], ['other-type', bytes('pics/photo.jpg').toString('base64')]]) {
+    note = await open();
+    await pasteHtml(picture(`0123456789abcdef/${name}.png`, `data:image/png;base64,${data}`));
+    await expectSoon(`images:copied:no-picture:${name}`, async () => [await message(), disk(note), files()], ['画像ではないファイルは、ノートに入れられません', NOTE, before]);
+  }
+  note = await open();
+  await pasteHtml(picture('0123456789abcdef/a.png', 'data:image/png;base64,A'));
   await expectSoon('images:copied:broken-off', async () => [await message(), await text(), files()], ['画像を入れられませんでした', NOTE, before]);
   await logged('images:copied:broken-off:logged', /base64|SyntaxError/i);
 
@@ -151,6 +163,31 @@ exports.copying = ({ answers, check, click, dialog, expectSoon, menuItem, noteTo
   await expectSoon('images:copy:menu', menu, ['コピー']);
   await shot(wc, 'copy-menu');
   press(wc, 'Escape');
+
+  // --- It takes long, and the person has gone on: what is said there of the note stays, but a failure is told ---
+  const { copyPicture } = answers;
+  const GONE_WRONG = '画像を入れられませんでした';
+  for (const [name, goesWrong, fails, said] of [['note', true, false, GONE_WRONG], ['note:failed', true, true, NOT_COPIED], ['note:quiet', false, false, COPIED]]) {
+    let end = null;
+    answers.copyPicture = () => new Promise((resolve, reject) => { end = fails ? () => reject(new Error('copy on purpose')) : () => resolve('copied'); });
+    await showCards('pics');
+    await menuOf('pics/shot.png');
+    await until(menu, (labels) => labels.length === 1);
+    await click(wc, '.context-menu button');
+    await until(() => end, Boolean);
+    await open();
+    if (goesWrong) {
+      await pasteHtml(picture('0123456789abcdef/a.png', 'data:image/png;base64,A'));
+      await expectSoon(`images:copy:late:${name}:before`, message, GONE_WRONG);
+      await logged(`images:copy:late:${name}:logged`, /base64|SyntaxError/i);
+    }
+    end();
+    await sleep(300);
+    await expectSoon(`images:copy:late:${name}`, message, said);
+    if (fails) await logged(`images:copy:late:${name}:failure:logged`, /copy on purpose/);
+  }
+  answers.copyPicture = copyPicture;
+
   // On a person's Windows nothing more: the clipboard is theirs.
   if (!ownClipboard) return;
   const { clipboard } = electron;
@@ -186,6 +223,15 @@ exports.copying = ({ answers, check, click, dialog, expectSoon, menuItem, noteTo
       await expectSoon(`images:copy:${name}:${view}:undone`, async () => [await text(), files()], [typed, before]);
     }
   }
+  // Turned by its EXIF, which only the page goes by: no PNG that lies on its side. And a large PNG is not looked through.
+  for (const [name, said] of [['turned.jpg', FOR_NOTES], ['upright.jpg', COPIED], ['broken.jpg', FOR_NOTES], ['large.png', COPIED]]) {
+    await copy(`heavy/${name}`, said);
+    if (name !== 'large.png') await expectSoon(`images:copy:${name}:clipboard`, types, said === COPIED ? ['image/png', 'text/html'] : ['text/html']);
+  }
+  // By its pixels, not by its bytes: to make a PNG of it would hold the main process up.
+  put('heavy/wide.jpg', electron.nativeImage.createFromBitmap(Buffer.alloc(5001 * 4000 * 4, 0x99), { width: 5001, height: 4000 }).toJPEG(80));
+  const wide = await js(`konaiNote.copyPicture('heavy/wide.jpg')`);
+  check('images:copy:wide.jpg', wide === 'noteOnly' && String(await types()) === 'text/html', `${wide}, ${await types()}`);
   // From a folder below, and in a cell of a table.
   await copy('pics/shot.png');
   note = await open('preview', 'docs/');
