@@ -9,9 +9,10 @@ export async function keepingFocus<T>(host: HTMLElement, opened: () => Note | nu
   const note = opened();
   const wasInNote = host.contains(document.activeElement);
   const done = await work();
-  // The person may have gone on to somewhere else meanwhile; the search is such a place too.
+  // The person may have gone on to somewhere else meanwhile; the search is such a place too, and what
+  // is asked over the note.
   const at = document.activeElement;
-  const isFree = at === document.body || (host.contains(at) && !(at instanceof HTMLInputElement));
+  const isFree = at === document.body || (host.contains(at) && !(at instanceof HTMLInputElement || at!.closest('[role="dialog"]')));
   if (note && opened() === note && wasInNote && isFree) note.focus();
   return done;
 }

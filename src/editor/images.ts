@@ -42,6 +42,8 @@ export interface Images {
    * for them. Those that cannot be are left out, and the person is told why. Never rejects.
    */
   add(pasted: Iterable<Pasted>): Promise<NoteImage[]>;
+  /** What work does is on its way into the note as well, for settled and busy, until it is over. */
+  whileComing<T>(work: () => Promise<T>): Promise<T>;
   /** Resolves when nothing is on its way into the note any more. */
   settled(): Promise<void>;
   readonly busy: boolean;
@@ -270,6 +272,10 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
   }, { capture: true });
 
   const adding = new Set<Promise<unknown>>();
+  function isComing(over: Promise<unknown>): void {
+    adding.add(over);
+    void over.then(() => adding.delete(over));
+  }
 
   async function addAll(pasted: Pasted[]): Promise<NoteImage[]> {
     on.onRefused(null);
@@ -325,10 +331,13 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
     add: (pasted) => {
       const added = addAll([...pasted]);
       // Until the one who asked has written them into the note, too.
-      const written = added.then(() => new Promise((resolve) => { setTimeout(resolve); }));
-      adding.add(written);
-      void written.then(() => adding.delete(written));
+      isComing(added.then(() => new Promise((resolve) => { setTimeout(resolve); })));
       return added;
+    },
+    whileComing: (work) => {
+      const over = work();
+      isComing(over.catch(() => undefined));
+      return over;
     },
     settled: async () => { while (adding.size > 0) await Promise.all(adding); },
     get busy() { return adding.size > 0; },

@@ -8,7 +8,8 @@
 //   KONAI_NOTE_STEP=view       the three views of a note, and find in the note
 //   KONAI_NOTE_STEP=daily      the window's place and title, the width of the list, find in a file that is no note
 //   KONAI_NOTE_STEP=draw       the pictures of drawings, made by a stand-in for konai-draw (KONAI_NOTE_DRAW), in a note
-//                              and as the cards of a folder; what is said of konai-draw, and choosing another one
+//                              and as the cards of a folder; what is said of konai-draw, and choosing another one;
+//                              `/konai-draw` in a note
 //   KONAI_NOTE_STEP=settings   language, theme, size and what else is kept; the `/` menu, tables, undo
 // KONAI_NOTE_SHOTS=<folder> also saves pictures of the window there, to look at.
 // KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
@@ -27,6 +28,7 @@ const { inTheBin, ownClipboard, realBin } = require('./desktop.cjs');
 const { askingDraw, choosingDraw, goFile, ownPrograms } = require('./askingDraw.cjs');
 const { cardsFollow, cardsShown } = require('./cards.cjs');
 const { draw, drawing, drawInNote, drawWithout } = require('./draw.cjs');
+const { insertingDraw } = require('./insertingDraw.cjs');
 const { pictureInPanes } = require('./pictureInPanes.cjs');
 const { windowChecks } = require('./window.cjs');
 const { drags } = require('./drags.cjs');
@@ -235,6 +237,14 @@ const EMPTY = {
   'quote': ['> one\n>\n> <br />\n>\n> two\n', 'one', '> oneX\n>\n> <br />\n>\n> two\n'],
 };
 
+/** The same for the link of a drawing, as `/konai-draw` writes it: in a block of its own, in a cell and in an item. */
+const DRAWINGS = {
+  'block': ['a\n\n![構成図](../asset/構成図.png)\n\nb\\-c\n', 'a', 'aX\n\n![構成図](../asset/構成図.png)\n\nb\\-c\n'],
+  'space': ['a\n\n![図 1](asset/図%201.png)\n\nb\\-c\n', 'a', 'aX\n\n![図 1](asset/図%201.png)\n\nb\\-c\n'],
+  'cell': ['| a | b |\n| - | - |\n| x | ![図 1](asset/図%201.png) |\n\nend\n', 'end', '| a | b |\n| - | - |\n| x | ![図 1](asset/図%201.png) |\n\nendX\n'],
+  'item': ['- one\n\n  ![構成図](asset/構成図.png)\n- two\n', 'one', '- oneX\n\n  ![構成図](asset/構成図.png)\n- two\n'],
+};
+
 async function roundtrip(debug) {
   const dir = path.join(root, 'tests', 'fixtures', 'roundtrip');
   const names = fs.readdirSync(dir).map((file) => path.basename(file, '.md')).sort();
@@ -259,6 +269,10 @@ async function roundtrip(debug) {
   for (const [name, [body, anchor, wanted]] of Object.entries(EMPTY)) {
     const [same, r] = [await debug('roundTrip', body), await debug('typeAfter', body, anchor, 'X')];
     check(`roundtrip:empty:${name}`, same === body && r === wanted, JSON.stringify([same, r]));
+  }
+  for (const [name, [body, anchor, wanted]] of Object.entries(DRAWINGS)) {
+    const [same, r] = [await debug('roundTrip', body), await debug('typeAfter', body, anchor, 'X')];
+    check(`roundtrip:drawing:${name}`, same === body && r === wanted, JSON.stringify([same, r]));
   }
 }
 
@@ -3083,7 +3097,7 @@ async function writing(debug, js, wc) {
   const looking = Boolean(process.env.KONAI_NOTE_SHOTS);
 
   // --- The `/` menu ---
-  const ITEMS = ['本文', '見出し 1', '見出し 2', '見出し 3', '見出し 4', '見出し 5', '見出し 6', '引用', '区切り線', '箇条書き', '番号付きリスト', 'タスクリスト', '画像', 'コード', '表'];
+  const ITEMS = ['本文', '見出し 1', '見出し 2', '見出し 3', '見出し 4', '見出し 5', '見出し 6', '引用', '区切り線', '箇条書き', '番号付きリスト', 'タスクリスト', '画像', 'コード', '表', '図（konai-draw）'];
   await debug('open', 'empty.md');
   await js(`document.querySelector('.content .ProseMirror').focus()`);
   await typeKeys('/');
@@ -3502,6 +3516,7 @@ const steps = {
     cardsFollow({ answers, check, click, expectSoon, noteTools, pictures, press, shot, sleep, until }),
     askingDraw({ answers, check, click, expectSoon, noteTools, shot, sleep, until }),
     choosingDraw({ answers, check, click, dialog, expectSoon, kept, menuItem, noteTools, shot, sleep, until }),
+    insertingDraw({ answers, check, click, expectSoon, noteTools, press, shot, sleep, typingTools, until }),
   ],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };

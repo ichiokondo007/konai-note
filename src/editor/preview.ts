@@ -1,6 +1,7 @@
 // The preview that is edited in place: makes and destroys the editor part (Milkdown Crepe).
 import { Crepe } from '@milkdown/crepe';
-import { editorViewCtx } from '@milkdown/kit/core';
+import { commandsCtx, editorViewCtx } from '@milkdown/kit/core';
+import { clearTextInCurrentBlockCommand } from '@milkdown/kit/preset/commonmark';
 import { redo, undo } from '@milkdown/kit/prose/history';
 import { NodeSelection, TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
@@ -10,7 +11,7 @@ import { emptyParagraphs, isUnwritten, sameInFile } from './emptyParagraphs.ts';
 import { fullWidthSlash } from './fullWidthSlash.ts';
 import { keepDefinitions } from './keepDefinitions.ts';
 import { outsideKeys } from './outsideKeys.ts';
-import { addPicturesWith, type AddPictures } from './previewFiles.ts';
+import { addPicturesWith, holdPlace, type AddPictures, type HeldPlace } from './previewFiles.ts';
 import { tableTab } from './tableTab.ts';
 import { undoCursor } from './undoCursor.ts';
 
@@ -28,6 +29,8 @@ export interface EditorPane {
   setCursor(at: number): void;
   /** Puts it in the text that is at this height of the window; leaves it where it is when nothing is there. */
   setCursorAtHeight(y: number): void;
+  /** See holdPlace. Only with addPictures. */
+  hold(of?: HeldPlace): HeldPlace;
   readonly root: HTMLElement;
   destroy(): Promise<void>;
 }
@@ -40,7 +43,16 @@ export interface PaneOptions {
   pressPicture?: (src: string) => Promise<boolean> | null;
   /** Files were pasted, dropped or chosen: gives the pictures to put in for them. */
   addPictures?: AddPictures;
+  /** A new drawing is wanted where the cursor is. Without this, the menu does not have it. */
+  onNewDrawing?: () => void;
 }
+
+/** Two boxes with a line from one to the other. */
+const DRAWING_ICON = `
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+    <path d="M3 4H12V10H8.5V16H12V14H21V20H12V18H6.5V10H3V4ZM5 6V8H10V6H5ZM14 16V18H19V16H14Z" />
+  </svg>
+`;
 
 /**
  * The `/` menu leaves a new rule selected, and the next letter would take its place: the cursor goes on in an empty
@@ -94,6 +106,14 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
             insert(ctx);
             goOnAfterRule(ctx.get(editorViewCtx));
           };
+          if (options.onNewDrawing) menu.getGroup('advanced').addItem('drawing', {
+            label: options.labels['slashMenu.drawing'],
+            icon: DRAWING_ICON,
+            onRun: (ctx) => {
+              ctx.get(commandsCtx).call(clearTextInCurrentBlockCommand.key);
+              options.onNewDrawing!();
+            },
+          });
         },
       },
       // A press puts the cursor in the cell. By itself Crepe selects the cell first, and what is typed takes its place.
@@ -136,6 +156,7 @@ export async function createPane(host: HTMLElement, markdown: string, options: P
       const found = view.posAtCoords({ left, top: y });
       if (found) pane.setCursor(found.pos);
     },
+    hold: (of) => holdPlace(view, of),
     destroy: async () => {
       await crepe.destroy();
       root.remove();

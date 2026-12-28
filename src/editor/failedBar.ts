@@ -6,7 +6,8 @@ import type { FailureReason, Question } from '../core/saving.ts';
 import { barView } from './barView.ts';
 import { openNameInput, type NameInput } from './nameInput.ts';
 
-const REASONS: Record<FailureReason, Key> = {
+/** What is said of each. */
+export const WHY: Record<FailureReason, Key> = {
   readOnly: 'whyReadOnly', noPermission: 'whyNoPermission', diskFull: 'whyDiskFull', other: 'whyOther',
 };
 
@@ -39,7 +40,7 @@ export interface FailedBar {
 
 export function createFailedBar(reason: FailureReason, on: FailedBarHost): FailedBar {
   const { say } = on;
-  const element = barView(say('notSaved', { why: say(REASONS[reason]) }), [
+  const element = barView(say('notSaved', { why: say(WHY[reason]) }), [
     { label: say('saveAgain'), run: on.retry },
     { label: say('copyText'), run: on.copy },
     { label: say('saveAs'), run: () => void askName() },
@@ -110,7 +111,7 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
       submit: async (typed) => {
         const failure = await on.saveAs(join(dir, noteName(typed)));
         if (failure === null) return null;
-        return failure === 'taken' ? say('nameTaken') : say('notSavedThere', { why: say(REASONS[failure]) });
+        return failure === 'taken' ? say('nameTaken') : say('notSavedThere', { why: say(WHY[failure]) });
       },
       closed: (focused) => {
         input = null;
@@ -131,13 +132,13 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
     focus: () => { if (!asking) first!.focus(); },
     again: (why) => {
       const time = new Date().toLocaleTimeString(document.documentElement.lang);
-      const failed = `${say('notSaved', { why: say(REASONS[why]) })} — ${say('savedNotAgain', { time })}`;
+      const failed = `${say('notSaved', { why: say(WHY[why]) })} — ${say('savedNotAgain', { time })}`;
       text.textContent = failed;
       if (asking) sayBeside(failed);
     },
     meanwhile: (now) => {
       if (now === null) sayBeside('');
-      else if (now.kind === 'failed') sayBeside(say('notSaved', { why: say(REASONS[now.why]) }));
+      else if (now.kind === 'failed') sayBeside(say('notSaved', { why: say(WHY[now.why]) }));
       else sayBeside(say(now.kind === 'changed' ? 'changedWhileNaming' : 'missingWhileNaming'));
     },
     close: () => input?.close(),

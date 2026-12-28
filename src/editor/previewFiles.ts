@@ -1,11 +1,11 @@
 // Files pasted into the preview or dropped on it become pictures there. Crepe has a way of its own for this, which is
 // not used: a drop does not reach it (its drop indicator takes that), it asks for all files at once, and it gives a
-// picture no name.
+// picture no name. The place of what is on its way is kept here, for the pictures and for a new drawing (insertDrawing.ts).
 import type { Crepe } from '@milkdown/crepe';
 import { editorViewOptionsCtx } from '@milkdown/kit/core';
 import { closeHistory } from '@milkdown/kit/prose/history';
 import type { Node } from '@milkdown/kit/prose/model';
-import { Plugin, PluginKey, TextSelection, type Transaction } from '@milkdown/kit/prose/state';
+import { type EditorState, Plugin, PluginKey, TextSelection, type Transaction } from '@milkdown/kit/prose/state';
 import type { Mapping } from '@milkdown/kit/prose/transform';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
@@ -17,8 +17,8 @@ import { pastedIn, type Pasted } from './files.ts';
 export type AddPictures = (pasted: Iterable<Pasted>) => Promise<NoteImage[]>;
 
 /**
- * Where the files that are being saved will go: in the place of what is from there to there. It moves with the text
- * round it. caret is where the cursor was, when it is to go on after the pictures.
+ * Where the files that are being saved, or a new drawing, will go: in the place of what is from there to there. It moves
+ * with the text round it. caret is where the cursor was, when it is to go on after the pictures.
  */
 interface Place { id: symbol; from: number; to: number; caret: number | null }
 /** put: these pictures have gone in, and end there. */
@@ -136,23 +136,63 @@ function dropPlace(view: EditorView, { clientX, clientY }: DragEvent): number {
   return clientY < (top + bottom) / 2 ? place.start() : place.end();
 }
 
+/** A place in the text that is kept while what goes there is on its way: it moves with the text round it. */
+export interface HeldPlace {
+  readonly from: number;
+  /** The cursor is still there, and is to go on after what is put in. */
+  readonly hasCursor: boolean;
+  /** Its line, in the window. */
+  rect(): { left: number; top: number; bottom: number };
+  /** Puts the pictures in, or nothing when there are none. From then on, and once the pane is gone, it does nothing. */
+  put(images: NoteImage[]): void;
+}
+
+function hold(view: EditorView, at: Omit<Place, 'id'>): HeldPlace {
+  const id = Symbol();
+  const change = (what: Change): void => view.dispatch(view.state.tr.setMeta(filesKey, what));
+  const find = (): Place | undefined => filesKey.getState(view.state)!.find((place) => place.id === id);
+  /** Where it was last. */
+  let last: Place = { id, ...at };
+  const now = (): Place => (last = find() ?? last);
+  change({ add: last });
+  return {
+    get from() { return now().from; },
+    get hasCursor() { return now().caret === view.state.selection.from; },
+    rect: () => {
+      const { from, caret } = now();
+      return view.coordsAtPos(caret ?? from);
+    },
+    put: (images) => {
+      if (view.isDestroyed || !find()) return;
+      if (images.length > 0) putImages(view, images, now());
+      else change({ remove: id });
+    },
+  };
+}
+
+/** Outside the paragraph from the start: so it moves on when others go in there before this one. */
+function placeAt({ doc, schema }: EditorState, at: number, caret: number | null): Omit<Place, 'id'> {
+  const from = isInTable(doc, at) ? at : outOfEdge(doc, at, schema.nodes['image-block']!);
+  return { from, to: from, caret };
+}
+
+/**
+ * Holds the place where the cursor is, behind what is selected. of: a place in another view of the same text, which this one
+ * comes in the place of; then it is that.
+ */
+export function holdPlace(view: EditorView, of?: HeldPlace): HeldPlace {
+  const { doc, selection } = view.state;
+  if (of) return hold(view, placeAt(view.state, Math.min(of.from, doc.content.size), of.hasCursor ? selection.from : null));
+  const { $to } = selection;
+  // A block of code is not cut in two.
+  return hold(view, placeAt(view.state, $to.parent.type.spec.code ? $to.after() : $to.pos, selection.from));
+}
+
 /** Before crepe.create(). */
 export function addPicturesWith(crepe: Crepe, addPictures: AddPictures): void {
   async function putFiles(view: EditorView, files: Pasted[], place: Omit<Place, 'id'>): Promise<void> {
-    const id = Symbol();
-    const change = (what: Change): void => view.dispatch(view.state.tr.setMeta(filesKey, what));
-    change({ add: { id, ...place } });
-    const images = await addPictures(files);
-    if (view.isDestroyed) return;
-    if (images.length > 0) putImages(view, images, filesKey.getState(view.state)!.find((p) => p.id === id)!);
-    else change({ remove: id });
-  }
-
-  /** Outside the paragraph from the start: so it moves on when others go in there before this one. */
-  function placeAt(view: EditorView, at: number, caret: number | null): Omit<Place, 'id'> {
-    const { doc, schema } = view.state;
-    const from = isInTable(doc, at) ? at : outOfEdge(doc, at, schema.nodes['image-block']!);
-    return { from, to: from, caret };
+    const held = hold(view, place);
+    held.put(await addPictures(files));
   }
 
   crepe.editor.use(filesPlugin);
@@ -164,14 +204,14 @@ export function addPicturesWith(crepe: Crepe, addPictures: AddPictures): void {
         const files = pastedIn(event.clipboardData);
         const { from, to, ranges } = view.state.selection;
         // Of several cells, none is emptied.
-        const place = from < to && ranges.length === 1 ? { from, to, caret: from } : placeAt(view, from, from);
+        const place = from < to && ranges.length === 1 ? { from, to, caret: from } : placeAt(view.state, from, from);
         if (files.length > 0) void putFiles(view, files, place);
         return files.length > 0;
       },
       handleDrop: (view, event) => {
         // A picture that is moved in the note comes with a file of it.
         const files = view.dragging ? [] : [...event.dataTransfer?.files ?? []];
-        if (files.length > 0) void putFiles(view, files, placeAt(view, dropPlace(view, event), null));
+        if (files.length > 0) void putFiles(view, files, placeAt(view.state, dropPlace(view, event), null));
         return files.length > 0;
       },
     }));

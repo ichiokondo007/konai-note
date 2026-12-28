@@ -101,6 +101,8 @@ export async function openNote(host: HTMLElement, path: string, fileText: string
   const composition = createComposition(root, compositionOver);
   const views = await createViews(host, root, { view: firstView, content: first.content }, images, {
     say: on.say,
+    drawings: on.drawings,
+    path: file.settled,
     labels: on.labels,
     onChange: () => saving.changed(),
     composing: () => composition.isOn,

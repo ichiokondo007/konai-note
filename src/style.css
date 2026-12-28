@@ -194,6 +194,15 @@ html, body {
 .edit .reason { color: var(--error); font-size: 12px; line-height: 1.4; }
 .edit .reason:not(:empty) { padding: 2px 0 4px; }
 
+/* The box that asks for the name of a new drawing, at its place in the note (nameBox.ts says where that is) */
+.name-box { position: fixed; z-index: 6; box-sizing: border-box; width: 320px; max-width: calc(100vw - 12px); max-height: calc(100vh - 12px); overflow: auto; padding: 10px; border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); user-select: none; }
+.name-box-text { margin-bottom: 6px; overflow-wrap: anywhere; }
+.name-box .edit input { height: 28px; padding: 0 8px; }
+.name-box-buttons { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 8px; }
+.name-box button { height: 26px; padding: 0 12px; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.name-box button:hover { background: var(--hover); }
+.name-box button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
 /* The cards of a folder with pictures */
 .pictures { height: 100%; overflow: auto; /* A card that the keys go to is not at the very edge. */ scroll-padding: 16px; outline: none; user-select: none; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 12px; padding: 16px; }
