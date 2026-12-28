@@ -1,89 +1,15 @@
 // The pictures of a note: what is shown for each, and how a pasted or dropped file becomes one. What is shown never
 // gets into the Markdown.
 import type { Drawing } from '../core/api.ts';
-import { bytesIn, isPicture, nameOfCopy } from '../core/copiedPicture.ts';
 import { saidInstead } from '../core/drawings.ts';
 import type { Key } from '../core/i18n.ts';
-import { imageName, type NoteImage } from '../core/imageName.ts';
-import { ASSET } from '../core/mayWrite.ts';
-import { basename, fileKind, isExternal, isWithin, relativeLink, resolveLink, uniqueName } from '../core/paths.ts';
+import type { NoteImage } from '../core/imageName.ts';
+import { basename, isExternal, isWithin, resolveLink } from '../core/paths.ts';
 import { showContextMenu } from './contextMenu.ts';
-import type { CopiedPicture } from './copiedPicture.ts';
 import type { Drawings } from './drawings.ts';
 import type { Pasted } from './files.ts';
-import { createQueue } from './queue.ts';
+import { linkFor, linkForCopied, Refused } from './pictureLinks.ts';
 import { assetUrl } from './viewers.ts';
-
-const MAX_BYTES = 20 * 1024 * 1024;
-
-/** Why a file was not put into the note: key is what the person is told. Nothing went wrong in the app. */
-class Refused extends Error {
-  readonly key: Key;
-  constructor(key: Key) {
-    super(key);
-    this.key = key;
-  }
-}
-
-/** The names in asset/; none when it is not there yet. */
-async function assetNames(): Promise<Set<string>> {
-  const api = window.konaiNote;
-  // A folder cannot be read: that rejects.
-  const kind = await api.read(ASSET).then((file) => file.kind, () => 'folder');
-  if (kind === 'missing') return new Set();
-  if (kind !== 'folder') throw new Refused('assetIsFile');
-  return new Set((await api.list(ASSET)).map((entry) => entry.name));
-}
-
-const inTurn = createQueue();
-
-/** Puts a picture into asset/, under a name that is free there, and gives the link to it as seen from the note. */
-export function saveToAsset(noteFile: string, name: string, bytes: Uint8Array): Promise<string> {
-  // One at a time: two of the same name must not both find it free.
-  return inTurn(async () => {
-    const taken = await assetNames();
-    for (;;) {
-      const free = uniqueName(name, taken);
-      const path = `${ASSET}/${free}`;
-      const made = await window.konaiNote.createFile(path, bytes);
-      if (made === true) return relativeLink(noteFile, path);
-      if (made !== false) throw new Error(made);
-      // Something else has taken it just now.
-      taken.add(free);
-    }
-  });
-}
-
-/** The link to write for a pasted or dropped file. A picture that is in the project already is not copied. */
-export async function linkFor(noteFile: string, file: File): Promise<string> {
-  const api = window.konaiNote;
-  const from = api.pathOf(file);
-  // A picture in the clipboard has no name of its own; the browser calls it this.
-  const nameless = from === '' && file.name === 'image.png';
-  const name = imageName({ name: nameless ? '' : file.name, type: file.type }, new Date());
-  if (name === null) throw new Refused('notPicture');
-  const here = from === '' ? null : await api.relativePath(from);
-  if (here !== null && fileKind(here) === 'image') {
-    const link = relativeLink(noteFile, here);
-    // A name that cannot be linked (one with `:`) is copied under another.
-    if (resolveLink(noteFile, link) === here) return link;
-  }
-  if (file.size > MAX_BYTES) throw new Refused('pictureTooLarge');
-  return saveToAsset(noteFile, name, new Uint8Array(await file.arrayBuffer()));
-}
-
-/** The link to write for a picture that was copied in this app: to itself, or to a copy when it is not in this folder. */
-async function linkForCopied(noteFile: string, { html, path, type, base64 }: CopiedPicture): Promise<string> {
-  const here = await window.konaiNote.copiedPicture(html);
-  if (here !== null) return relativeLink(noteFile, here);
-  const own = nameOfCopy(path, type);
-  const name = own === null ? null : imageName({ name: own, type }, new Date());
-  if (name === null) throw new Refused('notPicture');
-  if (bytesIn(base64) > MAX_BYTES) throw new Refused('pictureTooLarge');
-  const bytes = Uint8Array.fromBase64(base64);
-  if (!isPicture(bytes, type)) throw new Refused('notPicture');
-  return saveToAsset(noteFile, name, bytes);
-}
 
 /** A picture with a text in it, to stand in the place of one. */
 function placeholder(text: string, detail = ''): string {
@@ -116,6 +42,8 @@ export interface Images {
    * for them. Those that cannot be are left out, and the person is told why. Never rejects.
    */
   add(pasted: Iterable<Pasted>): Promise<NoteImage[]>;
+  /** What work does is on its way into the note as well, for settled and busy, until it is over. */
+  whileComing<T>(work: () => Promise<T>): Promise<T>;
   /** Resolves when nothing is on its way into the note any more. */
   settled(): Promise<void>;
   readonly busy: boolean;
@@ -344,6 +272,10 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
   }, { capture: true });
 
   const adding = new Set<Promise<unknown>>();
+  function isComing(over: Promise<unknown>): void {
+    adding.add(over);
+    void over.then(() => adding.delete(over));
+  }
 
   async function addAll(pasted: Pasted[]): Promise<NoteImage[]> {
     on.onRefused(null);
@@ -399,10 +331,13 @@ export function createImages(root: HTMLElement, place: NotePlace, on: ImagesHost
     add: (pasted) => {
       const added = addAll([...pasted]);
       // Until the one who asked has written them into the note, too.
-      const written = added.then(() => new Promise((resolve) => { setTimeout(resolve); }));
-      adding.add(written);
-      void written.then(() => adding.delete(written));
+      isComing(added.then(() => new Promise((resolve) => { setTimeout(resolve); })));
       return added;
+    },
+    whileComing: (work) => {
+      const over = work();
+      isComing(over.catch(() => undefined));
+      return over;
     },
     settled: async () => { while (adding.size > 0) await Promise.all(adding); },
     get busy() { return adding.size > 0; },

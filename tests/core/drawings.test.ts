@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Drawing } from '../../src/core/api.ts';
-import { DRAWINGS, drawingContent, drawingName, drawingOf, drawingWith, EMPTY_DRAWING, mustMake, pictureOf, saidInstead } from '../../src/core/drawings.ts';
+import { DRAWINGS, drawingContent, drawingName, drawingOf, drawingWith, EMPTY_DRAWING, mustMake, pictureOf, saidInstead, whyNotDrawing } from '../../src/core/drawings.ts';
 
 test('pictures and drawings belong together only right in asset/', () => {
   assert.equal(DRAWINGS, 'asset/konai');
@@ -19,6 +19,11 @@ test('a name that is typed', () => {
   // With `.konai`, up to 255 bytes of UTF-8.
   assert.equal(drawingName('x'.repeat(249)), 'x'.repeat(249));
   for (const n of ['', '.', 'a/b', 'a:b', 'CON', 'con.x', '.konai', 'x'.repeat(250), '図'.repeat(84)]) assert.equal(drawingName(n), null);
+});
+
+test('why a name that is typed cannot be that of a drawing', () => {
+  assert.deepEqual([' 構成図 ', 'x'.repeat(249), '', 'a/b', 'CON', 'con.x.png', 'x'.repeat(250), '図'.repeat(84)].map(whyNotDrawing),
+    [null, null, 'badName', 'badName', 'nameOfWindows', 'nameOfWindows', 'nameTooLong', 'nameTooLong']);
 });
 
 test('what of a drawing makes its picture', () => {

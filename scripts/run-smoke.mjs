@@ -9,6 +9,9 @@ import { dirname, join, resolve } from 'node:path';
 import { hostsAsked } from './netLog.mjs';
 import { realBin } from './smoke/desktop.cjs';
 import { drawing, leftOfDraw } from './smoke/draw.cjs';
+import { askingNameFiles } from './smoke/askingName.cjs';
+import { helpedDrawFiles } from './smoke/helpedDraw.cjs';
+import { insertingFiles } from './smoke/insertingDraw.cjs';
 
 // The page loads out/app.js, so build it first: a stale bundle must not pass the smoke test.
 const built = spawnSync(process.execPath, ['scripts/build.mjs', '--debug'], { stdio: 'inherit' });
@@ -293,7 +296,10 @@ const STEPS = {
       ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`many/${String(i).padStart(3, '0')}.png`, PIXEL])),
       'asset/konai/図.konai': drawing(2), 'asset/konai/empty.konai': drawing(0), 'asset/konai/bad.konai': '{}',
     });
-    return [[dir], [note], [without], [cards], [outside]];
+    const asking = project('draw-asking', { 'README.md': '# R\n', 'other.md': '# O\n', 'asset/konai/a.konai': drawing(0) });
+    const choosing = project('draw-choosing', { 'README.md': '# R\n', 'other.md': '# O\n', 'asset/konai/there.konai': drawing(0) });
+    project('draw-no-folder', { 'README.md': '# N\n', 'asset': 'x' });
+    return [[dir], [note], [without], [cards], [outside], [asking], [choosing], [project('draw-inserting', insertingFiles())], [project('draw-name', askingNameFiles())], [project('draw-helped', helpedDrawFiles())]];
   },
   settings: () => {
     // Nothing in Japanese: in English, no Japanese is left on the page.

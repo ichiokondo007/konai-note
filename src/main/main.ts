@@ -14,6 +14,7 @@ import { allowPictures, answerPictures } from './asset.ts';
 import { answerPage } from './calls.ts';
 import { endBeforeQuitting, saveBeforeClosing } from './closing.ts';
 import { createDialogs } from './dialogs.ts';
+import { createDrawCalls } from './drawCalls.ts';
 import { createDrawingPictures, type DrawingPictures } from './drawingPictures.ts';
 import { createIpc } from './ipc.ts';
 import { createKonaiDraw, type Program } from './konaiDraw.ts';
@@ -21,6 +22,7 @@ import { buildMenu } from './menu.ts';
 import { createGuard, sameAddress } from './network.ts';
 import { createOpenedFolder } from './openedFolder.ts';
 import { limitPermissions } from './permissions.ts';
+import { contains } from './projectFs.ts';
 import { cutOff, keepQuiet } from './quiet.ts';
 import { openSettings, type SettingsFile } from './settingsFile.ts';
 import { showTextMenu } from './textMenu.ts';
@@ -50,12 +52,16 @@ const dialogs = createDialogs(APP_NAME, theWindow, say);
 const tell = (channel: string, ...args: unknown[]): void => theWindow()?.webContents.send(channel, ...args);
 
 let fixedDraw: Program | undefined;
+/** Whether the program at this path may be taken for konai-draw. */
+let mayBeDraw = (_place: string): boolean => true;
 // The smoke test: never the one of this computer. Not in the app that ships (scripts/bundles.mjs).
 KONAI_NOTE_DEBUG: fixedDraw = process.env.KONAI_NOTE_DRAW ? JSON.parse(process.env.KONAI_NOTE_DRAW) : undefined;
+KONAI_NOTE_DEBUG: mayBeDraw = (place) => !process.env.KONAI_NOTE_DRAW_IN || contains(process.env.KONAI_NOTE_DRAW_IN, place);
 const openRoot = (): string | null => folder.now().root;
 const konaiDraw = createKonaiDraw({
-  places: () => drawPlaces({ platform: process.platform, env: process.env, home: homedir(), chosen: settings.now.konaiDraw, root: openRoot() }),
+  places: () => drawPlaces({ platform: process.platform, env: process.env, home: homedir(), chosen: settings.now.konaiDraw, root: openRoot() }).filter(mayBeDraw),
   root: openRoot,
+  onNotOpened: () => tell('notOpened'),
   fixed: fixedDraw,
 });
 /** Those of the opened folder. */
@@ -90,8 +96,16 @@ function showTitle(file: string | null): void {
   theWindow()?.setTitle(windowTitle(APP_NAME, folder.name(), file));
 }
 
+const draw = createDrawCalls({
+  draw: konaiDraw,
+  root: folder.root,
+  pictures: () => pictures,
+  chooseFile: dialogs.chooseKonaiDraw,
+  keep: (file) => settings.change({ konaiDraw: file }),
+  onLooking: () => tell('looking'),
+});
 answerPage({
-  ipc, folder, dialogs, ask: askThrough(guard), say,
+  ipc, folder, draw, dialogs, ask: askThrough(guard), say,
   pictures: () => pictures,
   settings: () => settings,
   onShowing: showTitle,

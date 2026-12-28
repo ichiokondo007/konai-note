@@ -5,6 +5,9 @@
 //   silent             ends with 1 and says nothing, as a program that is not konai-draw
 //   hang               never answers
 //   renderFails, renderHangs, renderCrashes   as new, but for the pictures
+//   refuses            as new, but a drawing that it is to open is not taken, and it ends with 1 a moment later
+//   slow               as new, but it takes over five seconds to say what it is
+//   waits              as new, but it says what it is only when the file FAKE_DRAW_GO is there
 // What hangs or crashes has started another program before. FAKE_DRAW_LOG names a file that gets a line of JSON for each
 // start: what was asked (about, render or open), args, cwd, env, pid, and child: the pid of that other program.
 const { spawn } = require('node:child_process');
@@ -55,9 +58,18 @@ function picture(elements) {
 if (crashes) process.kill(process.pid, 'SIGKILL');
 else if (hangs) setTimeout(() => {}, LONGEST_MS);
 else if (what === 'about') {
+  const say = () => fs.writeFileSync(args[at + 2], JSON.stringify({ name: 'konai-draw', version: '1.0.0', opens: true }));
   if (how === 'old') refuse("ENOENT: no such file or directory, open '--konai-about'");
   else if (how === 'silent') process.exitCode = 1;
-  else fs.writeFileSync(args[at + 2], JSON.stringify({ name: 'konai-draw', version: '1.0.0', opens: true }));
+  else if (how === 'slow') setTimeout(say, 5500);
+  else if (how === 'waits') {
+    const waiting = setInterval(() => {
+      if (!fs.existsSync(process.env.FAKE_DRAW_GO)) return;
+      clearInterval(waiting);
+      say();
+    }, 20);
+    setTimeout(() => clearInterval(waiting), LONGEST_MS).unref();
+  } else say();
 } else if (what === 'render') {
   try {
     const { elements } = JSON.parse(fs.readFileSync(args[at + 1], 'utf8'));
@@ -66,4 +78,4 @@ else if (what === 'about') {
   } catch (err) {
     refuse(err.message);
   }
-}
+} else if (how === 'refuses') setTimeout(() => { process.exitCode = 1; }, 300);

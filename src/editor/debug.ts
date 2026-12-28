@@ -3,8 +3,8 @@
 import { EditorView as SourceView } from '@codemirror/view';
 import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
-import type { View } from '../core/api.ts';
-import type { Bar } from '../core/saving.ts';
+import type { Drawing, NewDrawing, View } from '../core/api.ts';
+import type { Bar, WriteFailure } from '../core/saving.ts';
 import { crepeLabels } from '../core/i18n.ts';
 import type { BarAction } from './noteBar.ts';
 import { createPane, viewOf, type EditorPane } from './preview.ts';
@@ -31,6 +31,11 @@ export interface ShellDebug {
   drop(files: Iterable<File>): Promise<void>;
   /** What the buttons for the views do. */
   setView(view: View): Promise<void>;
+  /** ready and open of DrawApp. */
+  drawReady(): Promise<boolean>;
+  drawOpen(drawing: string): Promise<boolean>;
+  /** make of Drawings, and what the page's list says of the drawing right then; null: it is not in it. */
+  drawMake(name: string): Promise<{ made: NewDrawing | WriteFailure; listed: Drawing['state'] | null }>;
   /** Types query in the find bar of the preview, and gives the number of matches it says. */
   find(query: string): Promise<number>;
   /** Which bar is over the open note. */

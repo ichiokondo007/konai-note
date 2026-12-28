@@ -128,20 +128,22 @@ async function blockMenu({ debug, js, wc, tools, keys, check, expectSoon, press,
     await sleep(400);
     check(`daily:menu:${name}`, (await items()).length === 0, String(await items()));
   };
+  /** How many there are in all. */
+  const ITEMS = 16;
   const HEADINGS = [1, 2, 3, 4, 5, 6].map((n) => `見出し ${n}`);
 
   await empty('menu.md');
   await convert('／');
   await noMenu('in-the-conversion');
   await confirm('／');
-  await expectSoon('daily:menu:opens', async () => (await items()).length, 15);
+  await expectSoon('daily:menu:opens', async () => (await items()).length, ITEMS);
   // The word for it, in a conversion of its own. The keys of that are not the menu's.
   await convert('みだし');
   await expectSoon('daily:menu:word:converting', line, '／みだし');
   const press229 = (key) => js(`document.querySelector('.content .ProseMirror').dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', keyCode: 229, isComposing: true, bubbles: true, cancelable: true }))`);
   for (const key of ['ArrowDown', 'Enter', 'Escape']) await press229(key);
   await sleep(200);
-  check('daily:menu:word:keys', await line() === '／みだし' && (await items()).length === 15, JSON.stringify([await line(), await items()]));
+  check('daily:menu:word:keys', await line() === '／みだし' && (await items()).length === ITEMS, JSON.stringify([await line(), await items()]));
   await convert('見出し');
   await confirm('見出し');
   await expectSoon('daily:menu:filtered', items, HEADINGS);
@@ -169,7 +171,7 @@ async function blockMenu({ debug, js, wc, tools, keys, check, expectSoon, press,
   await empty('menu-esc.md');
   await convert('／');
   await confirm('／');
-  await until(items, (all) => all.length === 15);
+  await until(items, (all) => all.length === ITEMS);
   await convert('表');
   await confirm('表');
   await expectSoon('daily:menu:table', items, ['表']);
@@ -179,7 +181,7 @@ async function blockMenu({ debug, js, wc, tools, keys, check, expectSoon, press,
   await empty('menu-word.md');
   await convert('／');
   await confirm('／');
-  await until(items, (all) => all.length === 15);
+  await until(items, (all) => all.length === ITEMS);
   await convert('または');
   await confirm('または');
   await expectSoon('daily:menu:no-item', async () => [(await items()).length, disk('menu-word.md')], [0, '／または\n']);
@@ -190,7 +192,7 @@ async function blockMenu({ debug, js, wc, tools, keys, check, expectSoon, press,
       await empty(`${name}.md`);
       if (slash === '/') await typeKeys('/');
       else { await convert('／'); await confirm('／'); }
-      await until(items, (all) => all.length === 15);
+      await until(items, (all) => all.length === ITEMS);
       await convert('たなかさん');
       await sleep(300);
       await convert('田中さん');
@@ -205,7 +207,7 @@ async function blockMenu({ debug, js, wc, tools, keys, check, expectSoon, press,
   await empty('menu-number.md');
   await convert('／');
   await confirm('／');
-  await until(items, (all) => all.length === 15);
+  await until(items, (all) => all.length === ITEMS);
   await convert('見出し１');
   await confirm('見出し１');
   await expectSoon('daily:menu:number', items, ['見出し 1']);
@@ -219,7 +221,7 @@ async function blockMenu({ debug, js, wc, tools, keys, check, expectSoon, press,
     await keys('End');
     await noMenu(`cursor:${i}`);
     await keys('Backspace');
-    await expectSoon(`daily:menu:cursor:${i}:typed`, async () => (await items()).length, 15);
+    await expectSoon(`daily:menu:cursor:${i}:typed`, async () => (await items()).length, ITEMS);
     await keys('Escape');
   }
   // Not after other text, not in code, and with the ordinary one as before.

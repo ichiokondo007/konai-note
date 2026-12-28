@@ -9,6 +9,7 @@ import { shownName } from '../core/shownName.ts';
 import { copiedPicture } from './copiedPicture.ts';
 import { copyPicture } from './copyPicture.ts';
 import type { Dialogs } from './dialogs.ts';
+import type { DrawCalls } from './drawCalls.ts';
 import type { DrawingPictures } from './drawingPictures.ts';
 import { fetchImage, type Ask } from './fetchImage.ts';
 import type { Ipc } from './ipc.ts';
@@ -24,6 +25,7 @@ export interface CallsHost {
   folder: OpenedFolder;
   /** Those of the opened folder; null when none is open. */
   pictures(): DrawingPictures | null;
+  draw: DrawCalls;
   dialogs: Dialogs;
   /** For the pictures from outside. */
   ask: Ask;
@@ -55,7 +57,7 @@ function bytes(v: unknown): Uint8Array {
   return v;
 }
 
-export function answerPage({ ipc, folder, pictures, dialogs, ask, say, settings, onShowing, onLanguage, onChanged }: CallsHost): void {
+export function answerPage({ ipc, folder, pictures, draw, dialogs, ask, say, settings, onShowing, onLanguage, onChanged }: CallsHost): void {
   const clearLeftovers = createLeftovers({
     trash: (abs) => shell.trashItem(abs),
     // The watcher says nothing of these names.
@@ -66,7 +68,7 @@ export function answerPage({ ipc, folder, pictures, dialogs, ask, say, settings,
   let picked: string | null = null;
 
   /** The handlers of window.konaiNote, one for each method that asks something of this process. */
-  const handlers: { [K in Exclude<keyof KonaiNoteApi<never>, 'pathOf' | 'onChanged' | 'onFollowLost' | 'onDrawings' | 'onDrawFailed' | 'onMenu' | 'onFlush'>]: (...args: unknown[]) => ReturnType<KonaiNoteApi<never>[K]> } = {
+  const handlers: { [K in Exclude<keyof KonaiNoteApi<never>, 'pathOf' | `on${string}`>]: (...args: unknown[]) => ReturnType<KonaiNoteApi<never>[K]> } = {
     settings: async () => settings().now,
     saveSettings: async (value) => {
       const before = settings().now;
@@ -103,6 +105,11 @@ export function answerPage({ ipc, folder, pictures, dialogs, ask, say, settings,
       if (!now) throw new Error('no folder is open');
       return now.redraw(str(drawing));
     },
+    konaiDraw: async (again) => draw.konaiDraw(bool(again)),
+    newDrawing: async (name) => draw.newDrawing(str(name)),
+    openDrawing: async (drawing) => draw.openDrawing(str(drawing)),
+    chooseKonaiDraw: async () => draw.chooseKonaiDraw(),
+    stopWaiting: async () => draw.stopWaiting(),
     list: async (dir) => {
       const root = folder.root();
       const entries = await projectFs.list(root, str(dir));

@@ -29,6 +29,8 @@ const japanese = {
   'slashMenu.orderedList': '番号付きリスト',
   'slashMenu.taskList': 'タスクリスト',
   'slashMenu.codeBlock': 'コード',
+  // The app's own item, not one of Crepe's: also found by the name of the program.
+  'slashMenu.drawing': '図（konai-draw）',
   'blockHandle.add': 'ブロックを足す',
   'link.placeholder': 'リンクを貼り付け',
   'link.copy': 'リンクをコピー',
@@ -93,6 +95,7 @@ const english: CrepeLabels = {
   'slashMenu.orderedList': 'Numbered list',
   'slashMenu.taskList': 'Task list',
   'slashMenu.codeBlock': 'Code',
+  'slashMenu.drawing': 'Drawing (konai-draw)',
   'blockHandle.add': 'Add a block',
   'link.placeholder': 'Paste a link',
   'link.copy': 'Copy the link',

@@ -7,6 +7,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const electron = require('electron');
 const { ownClipboard } = require('./desktop.cjs');
+const { startsOf } = require('./draw.cjs');
 
 /**
  * To be called before the app is loaded. The app's preload runs in the main frame only, so that a frame in the page has
@@ -106,6 +107,7 @@ exports.guarded = ({ check, dialog, expectSoon, message, press }) => async (debu
       rename: [['a.md'], ['a.md', 1], [1, 'b.md']], trash: [[], [1], [['a.md']]], confirm: [[], ['x'], ['x', 1]],
       openWithOs: [[], [1]], revealInFolder: [[], [1]], fetchImage: [[], [1]], showing: [[], [1], [{}]], relativePath: [[], [1]],
       redraw: [[], [1], [['asset/konai/a.konai']]], copyPicture: [[], [1], [['asset/a.png']]], copiedPicture: [[], [1], [null], [['<img>']]],
+      konaiDraw: [[], [1], [null], ['true']], newDrawing: [[], [1], [['a']]], openDrawing: [[], [1], [null], [['asset/konai/a.konai']]],
     };
     const answered = [];
     for (const [name, all] of Object.entries(calls)) for (const args of all) {
@@ -116,7 +118,7 @@ exports.guarded = ({ check, dialog, expectSoon, message, press }) => async (debu
   })()`);
   check('open:guarded:types', wrong.answered.length === 0, JSON.stringify(wrong.answered));
   // These take nothing, or a function of the page; saveSettings takes what is right of whatever comes (the step settings).
-  check('open:guarded:types:all', wrong.not.join() === 'drawings,follow,onChanged,onDrawFailed,onDrawings,onFlush,onFollowLost,onMenu,openPicked,opened,pathOf,pickFolder,saveSettings,settings', String(wrong.not));
+  check('open:guarded:types:all', wrong.not.join() === 'chooseKonaiDraw,drawings,follow,onChanged,onDrawFailed,onDrawings,onFlush,onFollowLost,onLooking,onMenu,onNotOpened,openPicked,opened,pathOf,pickFolder,saveSettings,settings,stopWaiting', String(wrong.not));
 
   // --- What is written: notes, and pictures in asset/ ---
   const before = fs.readdirSync(dir, { recursive: true }).sort();
@@ -132,6 +134,14 @@ exports.guarded = ({ check, dialog, expectSoon, message, press }) => async (debu
   })()`);
   check('open:guarded:writes', writes.length === 0, JSON.stringify(writes));
   check('open:guarded:writes:disk', disk('run.sh') === 'old' && fs.readdirSync(dir, { recursive: true }).sort().join() === before.join(), String(fs.readdirSync(dir, { recursive: true })));
+  // Nothing but a drawing in asset/konai/ gets to konai-draw, and a new one is only made there.
+  const drawn = await js(`(async () => {
+    const said = {};
+    for (const path of ['run.sh', 'a.md', 'asset/konai/gone.konai', 'asset/konai/../../run.sh', '../x.konai', '']) said['open ' + path] = await konaiNote.openDrawing(path).then(String, () => 'refused');
+    for (const name of ['', '../x', 'a/b', 'CON', 'x.', 'a\\nb']) said['new ' + name] = await konaiNote.newDrawing(name).then(String, () => 'refused');
+    return Object.entries(said).filter(([, answer]) => answer !== 'refused');
+  })()`);
+  check('open:guarded:drawings', drawn.length === 0 && startsOf(process.env.FAKE_DRAW_LOG).length === 0 && fs.readdirSync(dir, { recursive: true }).sort().join() === before.join(), JSON.stringify(drawn));
   const allowed = await js(`(async () => {
     const bytes = new TextEncoder().encode('x');
     return [await konaiNote.write('a.md', 'one two\\n'), await konaiNote.writeBytes('gone/b.md', bytes), await konaiNote.createFile('c.md', bytes), await konaiNote.createFile('asset/p.png', bytes), await konaiNote.create('d.md', false), await konaiNote.create('any.folder', true)];

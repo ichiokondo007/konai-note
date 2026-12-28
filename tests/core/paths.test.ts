@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { basename, compareEntries, dirname, fileKind, isExternal, isWithin, join, noteName, pictureType, relativeLink, resolveLink, sameEnding, uniqueName, validName } from '../../src/core/paths.ts';
+import { basename, compareEntries, dirname, fileKind, isExternal, isWithin, join, noteName, pictureType, relativeLink, resolveLink, sameEnding, uniqueName, validName, whyNotName } from '../../src/core/paths.ts';
 
 test('relativeLink', () => {
   assert.equal(relativeLink('docs/api.md', 'asset/hoge.png'), '../asset/hoge.png');
@@ -86,6 +86,11 @@ test('validName は制御文字を許さない', () => {
 test('validName は Windows の予約名を許さない', () => {
   for (const n of ['CON', 'prn', 'Aux', 'NUL', 'nul.md', 'com1', 'COM9.txt', 'lpt1', 'LPT9.tar.gz']) assert.equal(validName(n), false, n);
   for (const n of ['console.md', 'com0', 'com10', 'lpt', 'a.nul', 'nul-2.md']) assert.equal(validName(n), true, n);
+});
+test('whyNotName: too long is by the file system: bytes, or on Windows letters', () => {
+  assert.deepEqual(['a.md', '', 'a/b', 'NUL.md', 'x'.repeat(255), 'x'.repeat(256), '図'.repeat(86)].map((n) => whyNotName(n, 'Linux x86_64')),
+    [null, 'badName', 'badName', 'nameOfWindows', null, 'nameTooLong', 'nameTooLong']);
+  assert.deepEqual(['図'.repeat(255), '図'.repeat(256)].map((n) => whyNotName(n, 'Win32')), [null, 'nameTooLong']);
 });
 test('isWithin: the folder itself and what is in it, not a name that only begins the same', () => {
   assert.deepEqual(['docs', 'docs/a/b.md', 'docs2/a.md', 'a/docs'].map((p) => isWithin(p, 'docs')), [true, true, false, false]);

@@ -14,6 +14,7 @@ import { createSettingsBar, type SettingsBar } from './settingsBar.ts';
 import { createSideEdge } from './sideEdge.ts';
 import { createViewButtons } from './viewButtons.ts';
 import { noticeView } from './viewers.ts';
+import { createWaitingLine, type WaitingLine } from './waitingLine.ts';
 
 export interface Frame {
   /** The place on the right. */
@@ -23,6 +24,7 @@ export interface Frame {
   /** The place on the left: another one for each folder. */
   readonly list: HTMLElement;
   readonly message: MessageLine;
+  readonly waiting: WaitingLine;
   readonly settings: SettingsBar;
   /** Says what is on the right, also in the title of the window; '': nothing. */
   showPath(path: string): void;
@@ -47,6 +49,8 @@ export interface FrameHost {
   onLanguage(): void;
   /** The person wants the changes in the folder followed again. */
   onWatchAgain(): void;
+  /** The button in the bottom bar that the keyboard was on is gone. */
+  onKeyboardFree(): void;
 }
 
 /** What the bottom bar says of a note. */
@@ -91,7 +95,8 @@ export function createFrame(app: HTMLElement, first: Settings, language: Languag
     stateText.dataset.texts = Object.values(STATE_TEXTS).map((key) => say(key)).join('\n');
   });
   const pathText = element('span', 'path');
-  const message = createMessageLine(language);
+  const message = createMessageLine(language, on.onKeyboardFree);
+  const waiting = createWaitingLine(language, on.onKeyboardFree);
   const watchLine = createLastingLine(language, 'watch-lost', 'watchLost', { key: 'watchAgain', run: on.onWatchAgain });
   const unprotectedLine = createLastingLine(language, 'unprotected', 'unprotected');
   const settings = createSettingsBar(first, language, {
@@ -99,7 +104,7 @@ export function createFrame(app: HTMLElement, first: Settings, language: Languag
     onFailed: (cause) => message.tell('settingsFailed', cause),
     onSaved: () => message.clear(['settingsFailed']),
   });
-  const status = element('footer', 'status', stateText, pathText, message.element, unprotectedLine.element, watchLine.element, settings.element);
+  const status = element('footer', 'status', stateText, pathText, message.element, waiting.element, unprotectedLine.element, watchLine.element, settings.element);
   const edge = createSideEdge(side, language, { wanted: () => settings.now.sideWidth, onChosen: (width) => settings.change({ sideWidth: width }) });
   const panes = element('div', 'panes', side, edge, main);
   const frame = element('div', 'frame', status);
@@ -136,6 +141,7 @@ export function createFrame(app: HTMLElement, first: Settings, language: Languag
     back,
     get list() { return list; },
     message,
+    waiting,
     settings,
     showPath,
     showSaveState: (state) => {

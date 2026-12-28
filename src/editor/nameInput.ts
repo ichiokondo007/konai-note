@@ -24,6 +24,8 @@ export interface NameInput {
   readonly busy: boolean;
   /** Types name in the place of what is there and enters it. Gives the reason shown, or null. */
   enter(name: string): Promise<string | null>;
+  /** The language is another one; failure is what submit gave last, in that. */
+  relabel(label: string, failure: string | null): void;
   close(): void;
 }
 
@@ -84,7 +86,8 @@ export function openNameInput(place: HTMLElement, options: NameInputOptions): Na
     busy = false;
     element.readOnly = false;
     if (failure !== null) {
-      element.focus();
+      // Not from where the person has gone on to meanwhile: what they type there is no name.
+      if (document.activeElement === document.body) element.focus();
       return say(failure || null);
     }
     close();
@@ -128,6 +131,10 @@ export function openNameInput(place: HTMLElement, options: NameInputOptions): Na
     enter: (name) => {
       element.value = name;
       return enter();
+    },
+    relabel: (label, failure) => {
+      element.setAttribute('aria-label', label);
+      if (reason.textContent !== '') say(options.problem(typed()) ?? failure);
     },
     close,
   };

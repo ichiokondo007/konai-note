@@ -1,14 +1,10 @@
 // The bar over a note that cannot be saved: why, and the ways out. For another name, an input takes the place of the
 // buttons.
 import type { Key } from '../core/i18n.ts';
-import { basename, dirname, join, noteName, uniqueName, validName } from '../core/paths.ts';
-import type { FailureReason, Question } from '../core/saving.ts';
+import { basename, dirname, join, noteName, uniqueName, whyNotName } from '../core/paths.ts';
+import { WHY, type FailureReason, type Question } from '../core/saving.ts';
 import { barView } from './barView.ts';
 import { openNameInput, type NameInput } from './nameInput.ts';
-
-const REASONS: Record<FailureReason, Key> = {
-  readOnly: 'whyReadOnly', noPermission: 'whyNoPermission', diskFull: 'whyDiskFull', other: 'whyOther',
-};
 
 export interface FailedBarHost {
   say(key: Key, vars?: Record<string, string>): string;
@@ -39,7 +35,7 @@ export interface FailedBar {
 
 export function createFailedBar(reason: FailureReason, on: FailedBarHost): FailedBar {
   const { say } = on;
-  const element = barView(say('notSaved', { why: say(REASONS[reason]) }), [
+  const element = barView(say('notSaved', { why: say(WHY[reason]) }), [
     { label: say('saveAgain'), run: on.retry },
     { label: say('copyText'), run: on.copy },
     { label: say('saveAs'), run: () => void askName() },
@@ -103,14 +99,15 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
       suggested: true,
       selected: value.lastIndexOf('.'),
       problem: (typed) => {
-        if (!validName(typed)) return say('badName');
+        const why = whyNotName(typed, navigator.platform) ?? whyNotName(noteName(typed), navigator.platform);
+        if (why) return say(why);
         const name = noteName(typed).toLowerCase();
         return names.some((n) => n.toLowerCase() === name) ? say('nameTaken') : null;
       },
       submit: async (typed) => {
         const failure = await on.saveAs(join(dir, noteName(typed)));
         if (failure === null) return null;
-        return failure === 'taken' ? say('nameTaken') : say('notSavedThere', { why: say(REASONS[failure]) });
+        return failure === 'taken' ? say('nameTaken') : say('notSavedThere', { why: say(WHY[failure]) });
       },
       closed: (focused) => {
         input = null;
@@ -131,13 +128,13 @@ export function createFailedBar(reason: FailureReason, on: FailedBarHost): Faile
     focus: () => { if (!asking) first!.focus(); },
     again: (why) => {
       const time = new Date().toLocaleTimeString(document.documentElement.lang);
-      const failed = `${say('notSaved', { why: say(REASONS[why]) })} — ${say('savedNotAgain', { time })}`;
+      const failed = `${say('notSaved', { why: say(WHY[why]) })} — ${say('savedNotAgain', { time })}`;
       text.textContent = failed;
       if (asking) sayBeside(failed);
     },
     meanwhile: (now) => {
       if (now === null) sayBeside('');
-      else if (now.kind === 'failed') sayBeside(say('notSaved', { why: say(REASONS[now.why]) }));
+      else if (now.kind === 'failed') sayBeside(say('notSaved', { why: say(WHY[now.why]) }));
       else sayBeside(say(now.kind === 'changed' ? 'changedWhileNaming' : 'missingWhileNaming'));
     },
     close: () => input?.close(),

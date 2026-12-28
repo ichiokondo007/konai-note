@@ -1381,3 +1381,16 @@ test('saved while konai-draw is asked anew: it is drawn with what it is now, and
   second.answer(png('saved'));
   await until('the picture', async () => await b.markAt(P) === hashOf(drawn('saved')));
 });
+
+test('a drawing that was just made is in the list when lookSoon is over, was told before, and nothing that has failed is tried again', async () => {
+  const b = await bench({ [D]: drawn('1') });
+  b.auto.how = () => 'failed';
+  await b.rest();
+  const tries = b.renders.length;
+  await b.put('asset/konai/new.konai', EMPTY_DRAWING);
+  await b.pictures.lookSoon();
+  const made: Drawing = { drawing: 'asset/konai/new.konai', picture: 'asset/new.png', state: 'empty', making: false };
+  assert.deepEqual(b.pictures.all.at(-1), made);
+  assert.deepEqual(b.lists.at(-1), b.pictures.all);
+  assert.equal(b.renders.length, tries);
+});

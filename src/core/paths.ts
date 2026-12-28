@@ -1,5 +1,6 @@
 // Paths and names. Every path here is relative to the project and separated by `/`, with no leading `/`;
 // the project itself is ''.
+import type { Key } from './i18n.ts';
 
 export type FileKind = 'markdown' | 'image' | 'konai' | 'other';
 
@@ -124,10 +125,19 @@ export function compareEntries(a: { name: string; dir: boolean }, b: { name: str
   return Number(b.dir) - Number(a.dir) || collator.compare(a.name, b.name);
 }
 
+/** Windows keeps the device names for itself, with any extension. */
+const OF_WINDOWS = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
 /** Whether it can be a file's name, on Windows as well. */
 export function validName(name: string): boolean {
-  // Windows keeps the device names for itself, with any extension.
-  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name)) return false;
+  if (OF_WINDOWS.test(name)) return false;
   // A trailing `.` also rules out `.` and `..`.
   return name !== '' && !/[/\\<>:"|?*\x00-\x1f]|[. ]$/.test(name);
+}
+
+/** Why it cannot be the name of a new file, or null. platform is navigator.platform: how long it may be differs. */
+export function whyNotName(name: string, platform: string): Extract<Key, 'badName' | 'nameOfWindows' | 'nameTooLong'> | null {
+  if (OF_WINDOWS.test(name)) return 'nameOfWindows';
+  if (!validName(name)) return 'badName';
+  return (platform.startsWith('Win') ? name.length : new TextEncoder().encode(name).length) > 255 ? 'nameTooLong' : null;
 }

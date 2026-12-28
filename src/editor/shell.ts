@@ -6,6 +6,7 @@ import { createDrawings } from './drawings.ts';
 import { createEntryChanges } from './entryChanges.ts';
 import { createFrame } from './frame.ts';
 import { createGoOn } from './goOn.ts';
+import { keepInputHistory, stepInInput } from './inputHistory.ts';
 import { listenToKeys } from './keys.ts';
 import { createLanguage } from './language.ts';
 import type { Note } from './note.ts';
@@ -25,11 +26,12 @@ export async function startShell(app: HTMLElement): Promise<void> {
     onView: (view) => void right.views.choose(view),
     onLanguage: () => void relabel(),
     onWatchAgain: () => void folder.follow(),
+    onKeyboardFree: () => right.note?.focus(),
   });
   const turns = createTurns(frame.message);
   const goOn = createGoOn();
   const os = createOsRequests(frame.message);
-  const drawings = createDrawings(frame.message, () => right.note ?? right.pictures);
+  const drawings = createDrawings(frame, say, () => right.note ?? right.pictures ?? right.file);
   const right = createRightSide(frame, say, { turns, goOn, os, drawings }, {
     onShown: (path, keyboard) => folder.tree?.select(path, keyboard),
     onNewNote: () => void changes.newNote(),
@@ -53,12 +55,14 @@ export async function startShell(app: HTMLElement): Promise<void> {
 
   // --- Keys and the menu bar ---
   /**
-   * In the note, but in an ordinary input (a link's address, a picture's caption) on what was typed there. Not while
+   * In the note, but in an ordinary input (a link's address, a picture's caption) on what was typed there. Not while a
+   * question over the note has the keyboard: what is under it would change, and not be seen. Nor while
    * the note is being renamed or deleted: what is changed in it then is saved nowhere.
    */
   function stepHistory(step: 'undo' | 'redo'): void {
     const at = document.activeElement;
-    if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) document.execCommand(step);
+    if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) stepInInput(step);
+    else if (at?.closest('[role="dialog"]')) return;
     else if (!frame.content.inert) right.note?.[step]();
   }
 
@@ -67,6 +71,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
       case 'newNote': void changes.newNote(); break;
       case 'openFolder': void folder.pick(); break;
       case 'save': void right.save(); break;
+      case 'chooseKonaiDraw': void drawings.app.choose(); break;
       case 'undo':
       case 'redo': stepHistory(action); break;
       case 'find': right.find(); break;
@@ -82,6 +87,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
     }
   }
   listenToKeys(act);
+  keepInputHistory();
   api.onMenu(act);
 
   // Another window may be about to read the file.
@@ -122,6 +128,12 @@ export async function startShell(app: HTMLElement): Promise<void> {
     paste: async (bytes, name) => pasteFile(openedNote().pane, bytes, name),
     drop: async (files) => dropFiles(openedNote().pane, files),
     setView: right.views.choose,
+    drawReady: () => drawings.app.ready(),
+    drawOpen: drawings.app.open,
+    drawMake: async (name) => {
+      const made = await drawings.make(name);
+      return { made, listed: typeof made === 'string' ? null : drawings.all.find(({ drawing }) => drawing === made.drawing)?.state ?? null };
+    },
     find: async (query) => {
       openedNote().find();
       return findIn(app, query);

@@ -8,7 +8,8 @@
 //   KONAI_NOTE_STEP=view       the three views of a note, and find in the note
 //   KONAI_NOTE_STEP=daily      the window's place and title, the width of the list, find in a file that is no note
 //   KONAI_NOTE_STEP=draw       the pictures of drawings, made by a stand-in for konai-draw (KONAI_NOTE_DRAW), in a note
-//                              and as the cards of a folder
+//                              and as the cards of a folder; what is said of konai-draw, and choosing another one;
+//                              `/konai-draw` in a note
 //   KONAI_NOTE_STEP=settings   language, theme, size and what else is kept; the `/` menu, tables, undo
 // KONAI_NOTE_SHOTS=<folder> also saves pictures of the window there, to look at.
 // KONAI_NOTE_TRASH=<folder> takes the place of the OS's trash.
@@ -24,8 +25,12 @@ const { failedSave } = require('./failedSave.cjs');
 const { latePicture, latePictureAtTheEnd } = require('./latePicture.cjs');
 const { daily } = require('./daily.cjs');
 const { inTheBin, ownClipboard, realBin } = require('./desktop.cjs');
+const { askingDraw, choosingDraw, goFile, ownPrograms } = require('./askingDraw.cjs');
 const { cardsFollow, cardsShown } = require('./cards.cjs');
 const { draw, drawing, drawInNote, drawWithout } = require('./draw.cjs');
+const { askingName } = require('./askingName.cjs');
+const { helpedDraw } = require('./helpedDraw.cjs');
+const { insertingDraw } = require('./insertingDraw.cjs');
 const { pictureInPanes } = require('./pictureInPanes.cjs');
 const { windowChecks } = require('./window.cjs');
 const { drags } = require('./drags.cjs');
@@ -122,6 +127,8 @@ const changeDocs = () => {
 };
 // Before the app asks it what it is: that is remembered.
 if (step === 'draw' && process.env.KONAI_NOTE_RUN === '2') process.env.FAKE_DRAW = 'silent';
+if (step === 'draw' && process.env.KONAI_NOTE_RUN === '5') Object.assign(process.env, { FAKE_DRAW: 'waits', FAKE_DRAW_GO: goFile() });
+if (step === 'draw' && process.env.KONAI_NOTE_RUN === '6') ownPrograms();
 let takeBack = () => {};
 if (step === 'open' && process.env.KONAI_NOTE_RUN === '1') whileWatchStarts = () => { takeBack = changeDocs(); };
 if (step === 'open' && process.env.KONAI_NOTE_RUN === '6') framesCanCall();
@@ -232,6 +239,14 @@ const EMPTY = {
   'quote': ['> one\n>\n> <br />\n>\n> two\n', 'one', '> oneX\n>\n> <br />\n>\n> two\n'],
 };
 
+/** The same for the link of a drawing, as `/konai-draw` writes it: in a block of its own, in a cell and in an item. */
+const DRAWINGS = {
+  'block': ['a\n\n![構成図](../asset/構成図.png)\n\nb\\-c\n', 'a', 'aX\n\n![構成図](../asset/構成図.png)\n\nb\\-c\n'],
+  'space': ['a\n\n![図 1](asset/図%201.png)\n\nb\\-c\n', 'a', 'aX\n\n![図 1](asset/図%201.png)\n\nb\\-c\n'],
+  'cell': ['| a | b |\n| - | - |\n| x | ![図 1](asset/図%201.png) |\n\nend\n', 'end', '| a | b |\n| - | - |\n| x | ![図 1](asset/図%201.png) |\n\nendX\n'],
+  'item': ['- one\n\n  ![構成図](asset/構成図.png)\n- two\n', 'one', '- oneX\n\n  ![構成図](asset/構成図.png)\n- two\n'],
+};
+
 async function roundtrip(debug) {
   const dir = path.join(root, 'tests', 'fixtures', 'roundtrip');
   const names = fs.readdirSync(dir).map((file) => path.basename(file, '.md')).sort();
@@ -256,6 +271,10 @@ async function roundtrip(debug) {
   for (const [name, [body, anchor, wanted]] of Object.entries(EMPTY)) {
     const [same, r] = [await debug('roundTrip', body), await debug('typeAfter', body, anchor, 'X')];
     check(`roundtrip:empty:${name}`, same === body && r === wanted, JSON.stringify([same, r]));
+  }
+  for (const [name, [body, anchor, wanted]] of Object.entries(DRAWINGS)) {
+    const [same, r] = [await debug('roundTrip', body), await debug('typeAfter', body, anchor, 'X')];
+    check(`roundtrip:drawing:${name}`, same === body && r === wanted, JSON.stringify([same, r]));
   }
 }
 
@@ -799,7 +818,7 @@ async function files(debug, js, wc, logged) {
   check('files:new-note:no-reason', await act('newNote', 'docs', 'メモ') === null, 'a reason was given');
   await expectSoon('files:new-note', async () => [disk('docs'), fs.readFileSync(path.join(dir, 'docs', 'メモ.md'), 'utf8'), await file()], [['api.md', 'メモ.md'], '', 'docs/メモ.md']);
   await expectSoon('files:new-note:in-list', () => js(`document.querySelector('.tree [aria-selected="true"]')?.dataset.path`), 'docs/メモ.md');
-  for (const [name, reason] of [['メモ', TAKEN], ['API.md', TAKEN], ['a/b', BAD], ['', BAD], ['con', BAD]]) {
+  for (const [name, reason] of [['メモ', TAKEN], ['API.md', TAKEN], ['a/b', BAD], ['', BAD], ['con', 'Windows が自分で使う名前なので、使えません（CON、NUL、COM1 など）']]) {
     const got = await act('newNote', 'docs', name);
     check(`files:new-note:refused:${name}`, got === reason, `got ${got}`);
     await expectSoon(`files:new-note:refused:${name}:shown`, () => js(`document.querySelector('.tree .edit .reason')?.textContent`), reason);
@@ -3080,7 +3099,7 @@ async function writing(debug, js, wc) {
   const looking = Boolean(process.env.KONAI_NOTE_SHOTS);
 
   // --- The `/` menu ---
-  const ITEMS = ['本文', '見出し 1', '見出し 2', '見出し 3', '見出し 4', '見出し 5', '見出し 6', '引用', '区切り線', '箇条書き', '番号付きリスト', 'タスクリスト', '画像', 'コード', '表'];
+  const ITEMS = ['本文', '見出し 1', '見出し 2', '見出し 3', '見出し 4', '見出し 5', '見出し 6', '引用', '区切り線', '箇条書き', '番号付きリスト', 'タスクリスト', '画像', 'コード', '表', '図（konai-draw）'];
   await debug('open', 'empty.md');
   await js(`document.querySelector('.content .ProseMirror').focus()`);
   await typeKeys('/');
@@ -3497,6 +3516,11 @@ const steps = {
     drawWithout({ check, click, expectSoon, noteTools, sleep, until }),
     cardsShown({ answers, check, click, dialog, expectSoon, menuItem, noteTools, pictures, press, shot, sleep, until, windows: BrowserWindow.getAllWindows }),
     cardsFollow({ answers, check, click, expectSoon, noteTools, pictures, press, shot, sleep, until }),
+    askingDraw({ answers, check, click, expectSoon, noteTools, shot, sleep, until }),
+    choosingDraw({ answers, check, click, dialog, expectSoon, kept, menuItem, noteTools, shot, sleep, until }),
+    insertingDraw({ answers, check, click, expectSoon, noteTools, press, shot, sleep, typingTools, until }),
+    askingName({ answers, check, click, dialog, expectSoon, menuItem, noteTools, press, shot, sleep, typingTools, until }),
+    helpedDraw({ answers, check, click, expectSoon, menuItem, noteTools, press, sleep, typingTools, until }),
   ],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };

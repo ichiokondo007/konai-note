@@ -10,6 +10,7 @@ import { isFromPreview } from './files.ts';
 import { createFindBar } from './findBar.ts';
 import { createFrontMatterLine } from './frontMatterLine.ts';
 import type { Images } from './images.ts';
+import { createDrawingInsert, type DrawingInsertHost } from './insertDrawing.ts';
 import { painted } from './painted.ts';
 import { createPane, type EditorPane } from './preview.ts';
 import { createSource, scrollRatio, scrollTo, type SourcePane } from './source.ts';
@@ -37,8 +38,7 @@ export interface Views {
   destroy(): Promise<void>;
 }
 
-export interface ViewsHost {
-  say(key: Key): string;
+export interface ViewsHost extends Pick<DrawingInsertHost, 'drawings' | 'say' | 'path'> {
   /** The texts in the preview. */
   labels(): CrepeLabels;
   /** Something was typed. */
@@ -81,6 +81,14 @@ export async function createViews(
   const frontMatterLine = createFrontMatterLine(on.say, on.onFrontMatter);
   host.append(frontMatterLine.element, body);
   const findBar = createFindBar(host, body, scroller, () => preview?.pane ?? null, on.say);
+  const newDrawing = createDrawingInsert(body, {
+    drawings: on.drawings,
+    say: on.say,
+    pane: () => (view === 'preview' && !gone ? preview?.pane ?? null : null),
+    composing: on.composing,
+    path: on.path,
+    whileComing: images.whileComing,
+  });
 
   let view = first.view;
   /** null when the view has none; side by side, until the first one is made. */
@@ -101,7 +109,7 @@ export async function createViews(
     loading.className = 'loading';
     scroller.append(loading);
     try {
-      const pane = await createPane(loading, body, { labels: on.labels(), domUrl: images.domUrl, pressPicture: images.press, addPictures: images.add });
+      const pane = await createPane(loading, body, { labels: on.labels(), domUrl: images.domUrl, pressPicture: images.press, addPictures: images.add, onNewDrawing: newDrawing.begin });
       return {
         pane, content, frontMatter, first: '',
         uncover: () => { loading.className = ''; },
@@ -258,7 +266,8 @@ export async function createViews(
     source = null;
   }
 
-  async function show(next: View, text: string, still: () => boolean): Promise<boolean> {
+  /** isSame: only the language is another one. */
+  async function show(next: View, text: string, still: () => boolean, isSame = false): Promise<boolean> {
     if (next === 'preview') {
       const coming = await makeSaying(text, still);
       if (!coming) return false;
@@ -269,11 +278,14 @@ export async function createViews(
       const { pane } = coming;
       coming.first = timed(() => pane.getMarkdown());
       pane.onChange(() => { if (preview?.pane === pane) changed(); });
+      if (!isSame) newDrawing.close();
       if (view === 'preview' && preview) {
         // Another text in the same view: as near to the old place as can be.
         const { scrollTop } = scroller;
         const hadFocus = preview.pane.root.contains(document.activeElement);
-        pane.setCursor(preview.pane.cursor());
+        if (isSame) pane.setCursorAsIn(preview.pane);
+        else pane.setCursor(preview.pane.cursor());
+        newDrawing.moveTo(pane);
         place(coming);
         if (hadFocus) pane.focus();
         scroller.scrollTop = scrollTop;
@@ -291,6 +303,7 @@ export async function createViews(
     }
     // A picture that is on its way would go with the preview.
     if (!still()) return false;
+    newDrawing.close();
     const ratio = source ? null : scrollRatio(scroller);
     if (!source || next === 'source') dropPreview();
     setView(next);
@@ -317,7 +330,8 @@ export async function createViews(
   async function relabel(text: string, still: () => boolean): Promise<boolean> {
     findBar.relabel();
     frontMatterLine.relabel();
-    if (view === 'preview') return show('preview', text, still);
+    newDrawing.relabel();
+    if (view === 'preview') return show('preview', text, still, true);
     source!.relabel();
     if (view === 'split') {
       outdated = true;
@@ -336,7 +350,7 @@ export async function createViews(
     get pane() { return source ?? preview!.pane; },
     content,
     get cost() { return cost; },
-    show,
+    show: (next, text, still) => show(next, text, still),
     relabel,
     find: () => {
       if (source) source.openSearch();
@@ -346,6 +360,7 @@ export async function createViews(
       gone = true;
       clearTimeout(timer);
       findBar.close();
+      newDrawing.close();
       dropSource();
       await preview?.destroy();
     },
