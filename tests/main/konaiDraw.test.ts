@@ -42,6 +42,8 @@ async function bench(t: TestContext) {
   const program = (name: string, code: string, time = new Date()): Promise<string> => programs.make(path.join(dir, name), code, time);
   return {
     dir, temp, log, drawing, program,
+    /** Named as konai-draw, but it is not one. On Windows, `silent` with that name would be an old one. */
+    mute: (name: string, time?: Date) => program(name, `process.env.FAKE_DRAW = 'silent'; process.env.FAKE_DRAW_LOG = ${JSON.stringify(log)}; require(${JSON.stringify(FAKE)}); process.exitCode = 0;`, time),
     fake: (name: string, how: string, more = '', time?: Date) => program(name, `process.env.FAKE_DRAW = ${JSON.stringify(how)}; process.env.FAKE_DRAW_LOG = ${JSON.stringify(log)}; require(${JSON.stringify(FAKE)}); ${more}`, time),
     starts: (what?: Start['what']): Start[] => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Start) : [])
       .filter((start) => what === undefined || start.what === what),
@@ -245,22 +247,21 @@ test('a folder that is opened while konai-draw is asked counts as well', async (
 test('Windows: konai-draw*.exe that ends with 1 is an old one, also when what it said is lost', async (t) => {
   const b = await bench(t);
   const kindOf = async (name: string) => (await drawWith({ places: () => [], root: () => null }).look(await b.fake(name, 'silent'))).kind;
-  for (const name of ['konai-draw.exe', 'konai-draw-0.9.3-windows-x64.exe', 'Konai-Draw 0.9.3.EXE']) assert.equal(await kindOf(name), windows ? 'old' : 'none', name);
+  for (const name of ['konai-draw.exe', 'konai-draw-0.9.3-windows-x64.exe', 'Konai-Draw 0.9.3.EXE', 'KonaiDraw.exe']) assert.equal(await kindOf(name), windows ? 'old' : 'none', name);
 });
 
 test('what a program is, is remembered whatever it is, until its file is another or it is asked for anew', async (t) => {
   const time = new Date(1_700_000_000_000);
   for (const [before, kind] of [['hang', 'noAnswer'], ['silent', 'none'], ['old', 'old'], ['new', 'ready']] as const) {
     const b = await bench(t);
-    // Not by the name konai-draw.exe: with that, one that is silent is an old one on Windows.
-    const itsName = before === 'silent' ? otherName : name;
-    const file = await b.fake(itsName, before, '', time);
+    const first = () => (before === 'silent' ? b.mute(name, time) : b.fake(name, before, '', time));
+    const file = await first();
     const now = before === 'old' ? 'new' : 'old';
     const nowKind = before === 'old' ? 'ready' : 'old';
     const draw = createKonaiDraw({ places: () => [file], root: () => null, aboutMs: before === 'hang' ? 1000 : LONGEST_MS });
     assert.equal((await draw.find()).kind, kind);
     // Of the same time and size, so that it can only be told by asking.
-    await b.fake(itsName, now, '', time);
+    await b.fake(name, now, '', time);
     const { length } = b.starts();
     assert.equal((await draw.find()).kind, kind);
     if (before === 'hang') {
@@ -271,8 +272,8 @@ test('what a program is, is remembered whatever it is, until its file is another
     assert.equal(b.starts().length, length);
     assert.equal((await draw.find({ again: true })).kind, nowKind);
     assert.equal((await draw.find()).kind, nowKind);
-    await b.fake(itsName, before, '', time);
-    assert.equal((before === 'silent' ? await draw.find({ again: true }) : await draw.look(file)).kind, kind);
+    await first();
+    assert.equal((await draw.look(file)).kind, kind);
     assert.equal((await draw.find()).kind, kind);
   }
 });
@@ -349,7 +350,7 @@ test('render: where another one can draw, one that gave no answer is not asked a
 
 test('render: only the one that gave no answer is asked anew, and not another that is no konai-draw', async (t) => {
   const b = await bench(t);
-  const [silent, hang] = [await b.fake(otherName, 'silent'), await b.fake(name, 'hang')];
+  const [silent, hang] = [await b.mute(path.join('a', name)), await b.fake(name, 'hang')];
   let asks = 0;
   const draw = createKonaiDraw({ places: () => [silent, hang], root: () => null, get aboutMs() { return ++asks === 1 ? LONGEST_MS : 300; } });
   assert.equal((await draw.find()).kind, 'noAnswer');
@@ -407,30 +408,93 @@ test('an installer is never started', async (t) => {
   assert.equal(b.starts().length, length);
 });
 
-test('look: what is not named konai-draw is never started; a link is what it leads to', async (t) => {
+test('look: what is not named as konai-draw is never started; of a link, one of the two names is enough', async (t) => {
   const b = await bench(t);
   const draw = drawWith({ places: () => [], root: () => null });
   const end = windows ? '.exe' : '';
   const kindOf = async (file: string) => (await draw.look(file)).kind;
-  for (const name of ['my-konai-draw', 'konai-note', 'konai', 'gimp', 'konaidraw']) assert.equal(await kindOf(await b.fake(path.join('konai-draw-files', name + end), 'new')), 'otherApp', name);
-  assert.equal(await kindOf(await b.fake('other-setup.exe', 'new')), 'installer');
+  // Only the name of the file counts, not that of its folder.
+  for (const name of ['my-konai-draw', 'konai-note', 'konai', 'konai draw', 'gimp']) assert.equal(await kindOf(await b.fake(path.join('konai-draw-files', name + end), 'new')), 'otherApp', name);
+  for (const name of ['other-setup.exe', 'konaidraw-0.9.6-setup.exe', 'KonaiDraw Setup.exe']) assert.equal(await kindOf(await b.fake(name, 'new')), 'installer', name);
   assert.deepEqual(b.starts(), []);
   const right: string[] = [];
-  for (const name of ['konai-draw', 'Konai-Draw-0.9.6-x86_64', 'KONAI-DRAW 1']) right.push(await b.fake(path.join('right', name + end), 'new'));
+  for (const name of ['konai-draw', 'Konai-Draw-0.9.6-x86_64', 'KONAI-DRAW 1', 'konaidraw', 'KonaiDraw 0.9.6']) right.push(await b.fake(path.join('right', name + end), 'new'));
   for (const file of right) assert.equal(await kindOf(file), 'ready', file);
-  const { length } = b.starts();
+  let { length } = b.starts();
   assert.equal(length, right.length);
-  const [wrong, kd] = [path.join(b.dir, `konai-draw${end}`), path.join(b.dir, `kd${end}`)];
+  const link = async (name: string, to: string): Promise<string> => {
+    const file = path.join(b.dir, 'links', name + end);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.symlink(to, file, 'file');
+    return file;
+  };
+  const gimp = path.join(b.dir, 'konai-draw-files', `gimp${end}`);
   try {
-    await fs.symlink(path.join(b.dir, 'konai-draw-files', `gimp${end}`), wrong, 'file');
-    await fs.symlink(right[1]!, kd, 'file');
+    for (const [name, to] of [['kd', right[1]!], ['kd2', right[3]!], ['konai-draw', gimp], ['KonaiDraw', gimp]] as const) {
+      const file = await link(name, to);
+      assert.equal(await kindOf(file), 'ready', name);
+      assert.equal(b.starts().length, ++length);
+      // As the chosen one, it is found, too.
+      assert.equal((await drawWith({ places: () => [file], root: () => null }).find()).kind, 'ready', name);
+      assert.equal(b.starts().length, ++length);
+    }
+    for (const [name, to] of [['kd3', gimp], ['konaidraw-setup', right[0]!], ['kd4', path.join(b.dir, 'konaidraw-0.9.6-setup.exe')]] as const) {
+      const file = await link(name, to);
+      assert.equal(await kindOf(file), name === 'kd3' ? 'otherApp' : 'installer', name);
+      assert.deepEqual(await drawWith({ places: () => [file], root: () => null }).find(), none, name);
+    }
+  } catch (err) {
+    if (!windows || (err as NodeJS.ErrnoException).code !== 'EPERM') throw err;
+    return t.skip('no right to make symlinks');
+  }
+  assert.equal(b.starts().length, length);
+});
+
+test('find: a chosen link whose target alone had the name leads to another app later: that is not started', { skip: windows && 'links' }, async (t) => {
+  const b = await bench(t);
+  const [right, gimp, kd] = [await b.fake(name, 'new'), await b.fake('gimp', 'new'), path.join(b.dir, 'kd')];
+  await fs.symlink(right, kd);
+  const draw = drawWith({ places: () => [kd], root: () => null });
+  assert.equal((await draw.look(kd)).kind, 'ready');
+  await fs.rm(kd);
+  await fs.symlink(gimp, kd);
+  assert.deepEqual(await draw.find(), none);
+  assert.equal(b.starts().length, 1);
+});
+
+test('look: a link in the opened folder to a konai-draw outside of it is refused, as it would not be found later', async (t) => {
+  const b = await bench(t);
+  const file = await b.fake(name, 'new');
+  const project = path.join(b.dir, 'Project');
+  await fs.mkdir(project);
+  const inside = path.join(project, name);
+  try {
+    await fs.symlink(file, inside, 'file');
   } catch (err) {
     if (!windows) throw err;
     return t.skip('no right to make symlinks');
   }
-  assert.equal(await kindOf(wrong), 'otherApp');
-  assert.equal(b.starts().length, length);
-  assert.equal(await kindOf(kd), 'ready');
+  let root = project;
+  const draw = drawWith({ places: () => [], root: () => root });
+  for (const opened of [project, `${project}${path.sep}`, ...(windows ? [project.toUpperCase()] : [])]) {
+    root = opened;
+    assert.deepEqual(await draw.look(inside), { kind: 'inFolder' }, opened);
+  }
+  assert.deepEqual(await draw.look(path.join(b.dir, '.', 'Project', '..', 'Project', name)), { kind: 'inFolder' });
+  assert.deepEqual(b.starts(), []);
+  assert.equal((await draw.look(file)).kind, 'ready');
+});
+
+test('look: a konai-draw that has no right to run says so, and is one when it has it', { skip: windows && 'there is no such right' }, async (t) => {
+  const b = await bench(t);
+  const file = await b.fake('KonaiDraw.AppImage', 'new');
+  const other = await b.fake('gimp', 'new');
+  const draw = drawWith({ places: () => [], root: () => null });
+  for (const one of [file, other]) await fs.chmod(one, 0o644);
+  assert.deepEqual(await draw.look(file), { kind: 'notExecutable' });
+  assert.deepEqual(await draw.look(other), { kind: 'otherApp' });
+  await fs.chmod(file, 0o755);
+  assert.equal((await draw.look(file)).kind, 'ready');
 });
 
 test('slow: the answer took more than five seconds', async (t) => {
@@ -625,6 +689,35 @@ test('open: it is told when konai-draw ends soon with a failure, and nothing whe
   assert.equal(told, 1);
 });
 
+test('open: a drawing that was started again since is not told of for the first start, but for the last', async (t) => {
+  const b = await bench(t);
+  const [first, second] = [path.join(b.dir, 'first'), path.join(b.dir, 'second')];
+  // Each fails when its file is there.
+  const failsAt = (go: string): string => `if (!process.argv.includes('--konai-render')) { process.exitCode = 1; ${waitFor(go)} }`;
+  let file = await b.fake(path.join('a', name), 'new', failsAt(first));
+  let told = 0;
+  const draw = drawWith({ places: () => [file], root: () => null, onNotOpened: () => { told++; } });
+  const other = path.join(b.dir, 'other.konai');
+  await fs.copyFile(b.drawing, other);
+  const open = async (drawing: string): Promise<number> => {
+    const before = b.starts('open').length;
+    assert.equal(await draw.open(drawing), 'opened');
+    await until('the start', () => b.starts('open').length > before);
+    return b.starts('open').at(-1)!.pid;
+  };
+  const pid = await open(b.drawing);
+  file = await b.fake(path.join('b', name), 'new', failsAt(second));
+  await open(b.drawing);
+  await fs.writeFile(first, '');
+  await until('the end', () => !runs(pid));
+  await sleep(300);
+  assert.equal(told, 0);
+  // Another drawing changes nothing.
+  await open(other);
+  await fs.writeFile(second, '');
+  await until('both', () => told === 2);
+});
+
 test('open: goes on when konai-note ends', async (t) => {
   const b = await bench(t);
   const file = await b.fake(name, 'new', STAYS);
@@ -755,7 +848,7 @@ const locks = !windows && process.getuid?.() !== 0;
 test('a program that cannot be started any more is forgotten, and no other', { skip: !locks && 'nothing can be locked here' }, async (t) => {
   const b = await bench(t);
   const file = await b.fake(name, 'new');
-  const before = await b.fake(otherName, 'silent');
+  const before = await b.mute(path.join('a', name));
   const draw = drawWith({ places: () => [before, file], root: () => null });
   const { signal } = new AbortController();
   for (const fails of [() => draw.open(b.drawing), () => draw.render(b.drawing, signal)]) {

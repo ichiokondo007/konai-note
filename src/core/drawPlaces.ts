@@ -1,21 +1,10 @@
 // Where konai-draw is looked for. These are paths of the computer, not of the project, written the way of the platform
 // given, so node:path is of no use.
 
-/**
- * The files that may be konai-draw, the preferred first: the chosen one, then those on PATH, then where it is usually
- * put. Only absolute paths, and nothing in root, the folder that is open: a program that came with it must not be run.
- * This goes by how paths are written; where links lead is for the caller to check.
- */
-export function drawPlaces(o: {
-  platform: string;
-  env: Readonly<Record<string, string | undefined>>;
-  home: string;
-  chosen: string | null;
-  root: string | null;
-}): string[] {
-  const windows = o.platform === 'win32';
+/** How paths are written on the platform. */
+function writing(platform: string) {
+  const windows = platform === 'win32';
   const sep = windows ? '\\' : '/';
-  const name = windows ? 'konai-draw.exe' : 'konai-draw';
   // `\\?\` and `\\.\` write any file another way, which would pass the comparison with root.
   const absolute = (path: string): boolean =>
     windows ? /^([a-z]:[\\/]|[\\/]{2})/i.test(path) && !/^[\\/]{2,}[?.]([\\/]|$)/.test(path) : path.startsWith('/');
@@ -36,6 +25,30 @@ export function drawPlaces(o: {
     }
     return parts.join(sep);
   };
+  return { sep, absolute, clean, same, led };
+}
+
+/** Whether a program at this path is one of drawPlaces, when it is chosen while root is open. */
+export function mayBeChosen(o: { platform: string; root: string | null }, path: string): boolean {
+  const { sep, absolute, led } = writing(o.platform);
+  return absolute(path) && (o.root === null || !`${led(path)}${sep}`.startsWith(`${led(o.root)}${sep}`));
+}
+
+/**
+ * The files that may be konai-draw, the preferred first: the chosen one, then those on PATH, then where it is usually
+ * put. Only absolute paths, and nothing in root, the folder that is open: a program that came with it must not be run.
+ * This goes by how paths are written; where links lead is for the caller to check.
+ */
+export function drawPlaces(o: {
+  platform: string;
+  env: Readonly<Record<string, string | undefined>>;
+  home: string;
+  chosen: string | null;
+  root: string | null;
+}): string[] {
+  const windows = o.platform === 'win32';
+  const { sep, absolute, clean, same } = writing(o.platform);
+  const name = windows ? 'konai-draw.exe' : 'konai-draw';
   // Windows does not tell Path from PATH; env may be a plain copy, which does.
   const variable = (key: string): string =>
     (windows ? Object.entries(o.env).find(([k]) => k.toUpperCase() === key.toUpperCase())?.[1] : o.env[key]) ?? '';
@@ -51,10 +64,9 @@ export function drawPlaces(o: {
   // A .cmd or .bat would need a shell to run.
   const chosen = o.chosen !== null && absolute(o.chosen) && (!windows || /\.exe$/i.test(o.chosen)) ? [o.chosen] : [];
 
-  const root = o.root === null ? null : led(o.root);
   const places = new Map<string, string>();
   for (const place of [...chosen, ...path.flatMap((folder) => inFolder(folder, name)), ...usual].map(clean)) {
-    if (root !== null && `${led(place)}${sep}`.startsWith(`${root}${sep}`)) continue;
+    if (!mayBeChosen(o, place)) continue;
     if (!places.has(same(place))) places.set(same(place), place);
   }
   return [...places.values()];

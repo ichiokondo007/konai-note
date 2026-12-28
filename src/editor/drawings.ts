@@ -5,6 +5,7 @@ import { drawingWith } from '../core/drawings.ts';
 import type { WriteFailure } from '../core/saving.ts';
 import { createDrawApp, type DrawApp } from './drawApp.ts';
 import type { Frame } from './frame.ts';
+import type { Language } from './language.ts';
 
 export interface Drawings {
   /** As they were told last. */
@@ -25,7 +26,7 @@ export interface Drawings {
 }
 
 /** showing gives what is on the right now: the same as long as that stays. */
-export function createDrawings({ message, waiting }: Pick<Frame, 'message' | 'waiting'>, showing: () => unknown): Drawings {
+export function createDrawings({ message, waiting }: Pick<Frame, 'message' | 'waiting'>, say: Language['say'], showing: () => unknown): Drawings {
   const api = window.konaiNote;
   let all: Drawing[] = [];
   const listeners = new Set<() => void>();
@@ -70,7 +71,7 @@ export function createDrawings({ message, waiting }: Pick<Frame, 'message' | 'wa
 
   return {
     get all() { return all; },
-    app: createDrawApp({ message, waiting, showing }),
+    app: createDrawApp({ message, waiting, say, showing }),
     make,
     of: (picture) => drawingWith(all, picture, navigator.platform),
     redraw: (drawing) => void redraw(drawing),

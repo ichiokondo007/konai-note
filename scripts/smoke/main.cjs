@@ -3501,7 +3501,7 @@ const steps = {
     cardsShown({ answers, check, click, dialog, expectSoon, menuItem, noteTools, pictures, press, shot, sleep, until, windows: BrowserWindow.getAllWindows }),
     cardsFollow({ answers, check, click, expectSoon, noteTools, pictures, press, shot, sleep, until }),
     askingDraw({ answers, check, click, expectSoon, noteTools, shot, sleep, until }),
-    choosingDraw({ check, click, dialog, expectSoon, kept, menuItem, noteTools, shot, sleep, until }),
+    choosingDraw({ answers, check, click, dialog, expectSoon, kept, menuItem, noteTools, shot, sleep, until }),
   ],
   settings: [settingsChanged, settingsStay, settingsBroken, settingsLastFolder, settingsLastFolderGone, writing],
 };

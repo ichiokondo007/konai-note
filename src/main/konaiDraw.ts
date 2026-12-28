@@ -7,6 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ChosenKind, Opening } from '../core/api.ts';
+import { mayBeChosen } from '../core/drawPlaces.ts';
 import { contains } from './projectFs.ts';
 
 /** command is an absolute path. env comes on top of what konai-note has itself. */
@@ -21,8 +22,8 @@ export interface KonaiDraw {
   /**
    * The first that is ready, else the first old one, else the first without an answer. What a program is, no answer
    * included, is remembered as long as its file has the same time and size; again: all are asked anew (see render, too).
-   * That it is not in the opened folder is looked at each time. An installer is passed over. After signal is aborted no
-   * other is asked, and what this gives says nothing.
+   * That it is not in the opened folder is looked at each time. An installer is passed over, and what is not named as
+   * konai-draw (see OWN_NAME). After signal is aborted no other is asked, and what this gives says nothing.
    */
   find(o?: { again?: boolean; signal?: AbortSignal }): Promise<FoundProgram | { kind: 'none' }>;
   /**
@@ -83,7 +84,9 @@ const HEADLESS = ['--ozone-platform=headless', '--konai-render'];
 /** `konai-draw-0.9.5-windows-x64-setup.exe`: what is asked of it, it would take for the wish to install. */
 const INSTALLER = /setup/i;
 /** Another app would open its window when it is asked, and be ended by force after ABOUT_MS, with what a person did in it. */
-const OWN_NAME = /^konai-draw/i;
+const OWN_NAME = /^konai-?draw/i;
+/** Of a link, its own name or that of its target is enough: a person has named it so. */
+const isNamed = (command: string, file: string): boolean => [command, file].some((one) => OWN_NAME.test(path.basename(one)));
 
 /** What an AppImage, a portable .exe or a check has set for konai-note itself. */
 const OWN = /^(ELECTRON_RUN_AS_NODE|APPIMAGE|APPDIR|OWD|ARGV0|PORTABLE_EXECUTABLE_.*)$/;
@@ -295,17 +298,18 @@ export function createKonaiDraw(o: {
 
   /** The file itself (links followed) of a program that may be run now; why it may not; null: there is none. */
   async function runnable(command: string): Promise<{ file: string; stamp: string } | 'installer' | 'inFolder' | null> {
-    if (!path.isAbsolute(command)) return null;
+    const { platform } = process;
+    if (!mayBeChosen({ platform, root: null }, command)) return null;
     try {
       const file = await fs.realpath(command);
       const stat = await fs.stat(file);
       if (!stat.isFile()) return null;
       if ([command, file].some((one) => INSTALLER.test(path.basename(one)))) return 'installer';
       // Any other would need a shell.
-      if (windows && !/\.exe$/i.test(file)) return null;
+      if (windows && ![command, file].every((one) => /\.exe$/i.test(one))) return null;
       // Last: another folder may have been opened by now.
       const root = o.root();
-      if (root !== null && contains(await fs.realpath(root), file)) return 'inFolder';
+      if (root !== null && (contains(await fs.realpath(root), file) || !mayBeChosen({ platform, root }, command))) return 'inFolder';
       return { file, stamp: `${stat.mtimeMs} ${stat.size}` };
     } catch {
       // Not there, or it cannot be told where it leads.
@@ -329,9 +333,9 @@ export function createKonaiDraw(o: {
       const said = readAbout(await madeFile(about, MAX_ABOUT_BYTES));
       if (said !== null) return { kind: said, slow };
       // 0.9.3 takes the question for a drawing that is not there. On Windows what it says may be lost: a portable one
-      // does not pass it on.
+      // does not pass it on. What is asked is named as konai-draw, but for a fixed one.
       const isOld = /^konai-draw render:/m.test(end.said)
-        || (windows && end.code === 1 && /^konai-draw.*\.exe$/i.test(path.basename(program.command)));
+        || (windows && end.code === 1 && !o.fixed);
       return { kind: isOld ? 'old' : 'none', slow };
     });
   }
@@ -358,7 +362,7 @@ export function createKonaiDraw(o: {
     for (const { command, ...rest } of programs) {
       const there = await runnable(command);
       if (signal.aborted) return { kind: 'none' };
-      if (there === null || typeof there === 'string') continue;
+      if (there === null || typeof there === 'string' || (!o.fixed && !isNamed(command, there.file))) continue;
       const program = { ...rest, command: there.file };
       const { kind, slow } = await answerOf(program, there.stamp, isPast) ?? { kind: 'none', slow: false };
       if (kind === 'ready') return { kind, program, slow };
@@ -379,11 +383,20 @@ export function createKonaiDraw(o: {
 
   async function lookAt(file: string, signal: AbortSignal): Promise<Found> {
     const there = await runnable(file);
+    if (there === null) return { kind: 'none' };
     if (typeof there === 'string') return { kind: there };
-    // Of a link, its target: that is what would run.
-    if (there !== null && !OWN_NAME.test(path.basename(there.file))) return { kind: 'otherApp' };
-    return best([{ command: file, args: [] }], () => true, signal);
+    if (!isNamed(file, there.file)) return { kind: 'otherApp' };
+    // As a downloaded AppImage is.
+    if (!windows && !await fs.access(there.file, fs.constants.X_OK).then(() => true, () => false)) return { kind: 'notExecutable' };
+    if (signal.aborted) return { kind: 'none' };
+    // What was looked at is what is started, wherever a link leads by now.
+    const program = { command: there.file, args: [] };
+    const { kind, slow } = await answerOf(program, there.stamp, () => true) ?? { kind: 'none', slow: false };
+    return kind === 'none' ? { kind } : { kind, program, slow };
   }
+
+  /** The last start with each drawing, as long as that runs. */
+  const lastStart = new Map<string, ReturnType<typeof spawn>>();
 
   /** Aborted by the person or by end. */
   const either = (signal?: AbortSignal): AbortSignal => (signal ? AbortSignal.any([signal, over.signal]) : over.signal);
@@ -418,9 +431,13 @@ export function createKonaiDraw(o: {
           const child = spawn(command, [...args, file], { cwd: homedir(), env: { ...cleanEnv(), ...env }, stdio: 'ignore', detached: true });
           const began = performance.now();
           child.on('spawn', () => resolve(true)).on('error', () => resolve(false));
+          lastStart.set(file, child);
           // Not its output: a program that it has started may hold that for long. This does not keep konai-note from
           // ending. The code is null when a signal has ended it, as a crash does.
           child.on('exit', (code) => {
+            // The person has started it again since: how that goes is what they want to know.
+            if (lastStart.get(file) !== child) return;
+            lastStart.delete(file);
             if (code !== 0 && performance.now() - began < (o.openMs ?? OPEN_MS) && !over.signal.aborted) o.onNotOpened?.();
           });
           child.unref();

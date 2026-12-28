@@ -24,13 +24,14 @@ async function stage(files: string[] = []) {
   /** What has happened, in its order. */
   const log: string[] = [];
   const bench = {
-    root, log, chosen: '/x/konai-draw' as string | null, found: ready, how: 'opened' as Opening, keepFails: false,
+    root, log, chosen: '/x/konai-draw' as string | null, found: ready, how: 'opened' as Opening, keepFails: false, dialogFails: false,
     /** Resolves what is waited for; null: it is not held. */
     held: null as Promise<void> | null,
     all: [] as Drawing[],
   };
   /** As the real ones: they answer at once when they are stopped. */
   const answer = async <T>(signal: AbortSignal | undefined, value: T): Promise<T | { kind: 'stopped' }> => {
+    if (signal?.aborted) return { kind: 'stopped' };
     const stopped = new Promise<{ kind: 'stopped' }>((resolve) => { signal?.addEventListener('abort', () => resolve({ kind: 'stopped' })); });
     return Promise.race([(bench.held ?? Promise.resolve()).then(() => value), stopped]);
   };
@@ -62,6 +63,7 @@ async function stage(files: string[] = []) {
     }),
     chooseFile: async () => {
       log.push('dialog');
+      if (bench.dialogFails) throw new Error('no dialog');
       return bench.chosen;
     },
     keep: async (file) => {
@@ -83,15 +85,15 @@ async function stageWith(found: Found) {
 test('a chosen konai-draw goes into the settings by the path that was chosen, and the pictures are made; an old one, too', async () => {
   for (const [found, kind, slow] of [[ready, 'ready', false], [{ kind: 'old', program, slow: true }, 'old', true]] as const) {
     const { bench, calls, log } = await stageWith(found);
-    assert.deepEqual(await calls.chooseKonaiDraw(), { kind, slow });
+    assert.deepEqual(await calls.chooseKonaiDraw(), { kind, slow, isKept: true });
     assert.deepEqual(log, ['dialog', 'looking', `look ${bench.chosen}`, `keep ${bench.chosen}`, 'all']);
   }
 });
 
 test('what is no konai-draw, or gives no answer, or was not chosen, changes nothing', async () => {
-  for (const found of [{ kind: 'none' }, { kind: 'installer' }, { kind: 'otherApp' }, { kind: 'inFolder' }, { kind: 'noAnswer', program, slow: true }] as Found[]) {
+  for (const found of [{ kind: 'none' }, { kind: 'installer' }, { kind: 'otherApp' }, { kind: 'inFolder' }, { kind: 'notExecutable' }, { kind: 'noAnswer', program, slow: true }] as Found[]) {
     const { calls, log } = await stageWith(found);
-    assert.deepEqual(await calls.chooseKonaiDraw(), { kind: found.kind, slow: found.kind === 'noAnswer' });
+    assert.deepEqual(await calls.chooseKonaiDraw(), { kind: found.kind, slow: found.kind === 'noAnswer', isKept: false });
     assert.deepEqual(log, ['dialog', 'looking', 'look /x/konai-draw'], found.kind);
   }
   const { bench, calls, log } = await stageWith(ready);
@@ -100,11 +102,15 @@ test('what is no konai-draw, or gives no answer, or was not chosen, changes noth
   assert.deepEqual(log, ['dialog']);
 });
 
-test('settings that cannot be written: that is an error, and the pictures are made even so', async () => {
+test('settings that cannot be written: that is said, and the choice holds even so; another failure is an error', async (t) => {
+  const logged = t.mock.method(console, 'error', () => {});
   const { bench, calls, log } = await stageWith(ready);
   bench.keepFails = true;
-  await assert.rejects(calls.chooseKonaiDraw(), /not written/);
+  assert.deepEqual(await calls.chooseKonaiDraw(), { kind: 'ready', slow: false, isKept: false });
   assert.equal(log.at(-1), 'all');
+  assert.match(String(logged.mock.calls[0]?.arguments[0]), /not written/);
+  bench.dialogFails = true;
+  await assert.rejects(calls.chooseKonaiDraw(), /no dialog/);
 });
 
 test('stopWaiting: all that is waited for answers at once and does nothing any more; what is asked after it is not stopped', async () => {
@@ -126,6 +132,58 @@ test('stopWaiting: all that is waited for answers at once and does nothing any m
   calls.stopWaiting();
   assert.equal(await early, 'stopped');
   assert.equal(log.length, before);
+});
+
+test('chosen again while the first is looked at: that goes on until another file is chosen, and only the last one counts', async () => {
+  const { bench, calls, log } = await stageWith(ready);
+  let go = (): void => {};
+  bench.held = new Promise((resolve) => { go = resolve; });
+  const looks = async (n: number): Promise<void> => {
+    while (log.filter((one) => one.startsWith('look ')).length < n) await new Promise((resolve) => { setTimeout(resolve, 5); });
+  };
+  const first = calls.chooseKonaiDraw();
+  await looks(1);
+  bench.chosen = null;
+  assert.equal(await calls.chooseKonaiDraw(), null);
+  bench.chosen = '/y/konai-draw';
+  const second = calls.chooseKonaiDraw();
+  assert.equal(await first, null);
+  await looks(2);
+  go();
+  assert.deepEqual(await second, { kind: 'ready', slow: false, isKept: true });
+  assert.deepEqual(log.filter((one) => one.startsWith('keep')), ['keep /y/konai-draw']);
+  // One that was cancelled ends no other.
+  bench.held = new Promise((resolve) => { go = resolve; });
+  bench.chosen = '/z/konai-draw';
+  const third = calls.chooseKonaiDraw();
+  await looks(3);
+  bench.chosen = null;
+  await calls.chooseKonaiDraw();
+  go();
+  assert.equal((await third)?.kind, 'ready');
+  assert.equal(log.filter((one) => one.startsWith('keep')).at(-1), 'keep /z/konai-draw');
+});
+
+test('openDrawing: one start at a time for each drawing; after stopWaiting it is asked for anew', async () => {
+  const { bench, calls, log } = await stage(['asset/konai/a.konai', 'asset/konai/b.konai']);
+  let go = (): void => {};
+  bench.held = new Promise((resolve) => { go = resolve; });
+  const opens = (): string[] => log.filter((one) => one.startsWith('open')).map((one) => path.basename(one)).sort();
+  const until = async (n: number): Promise<void> => { while (opens().length < n) await new Promise((resolve) => { setTimeout(resolve, 5); }); };
+  const [a, b] = ['asset/konai/a.konai', 'asset/konai/b.konai'] as const;
+  const all = Promise.all([calls.openDrawing(a), calls.openDrawing(a), calls.openDrawing(b)]);
+  await until(2);
+  const late = calls.openDrawing(a);
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  assert.deepEqual(opens(), ['a.konai', 'b.konai']);
+  calls.stopWaiting();
+  const anew = calls.openDrawing(a);
+  assert.deepEqual([...await all, await late], ['stopped', 'stopped', 'stopped', 'stopped']);
+  await until(3);
+  go();
+  assert.equal(await anew, 'opened');
+  assert.equal(await calls.openDrawing(a), 'opened');
+  assert.deepEqual(opens(), ['a.konai', 'a.konai', 'a.konai', 'b.konai']);
 });
 
 test('openDrawing: only a drawing right in asset/konai/, and konai-draw gets the file itself', async (t) => {

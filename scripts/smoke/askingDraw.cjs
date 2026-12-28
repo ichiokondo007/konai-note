@@ -205,10 +205,10 @@ exports.askingDraw = (tools) => async (debug, js, wc, logged) => {
 };
 
 /** The person chooses the konai-draw. The programs are real files here: see fakeProgram.cjs. */
-exports.choosingDraw = (tools) => async (debug, js, wc) => {
-  const { check, dialog, expectSoon, kept, menuItem, noteTools, shot, sleep, until } = tools;
+exports.choosingDraw = (tools) => async (debug, js, wc, logged) => {
+  const { answers, check, dialog, expectSoon, kept, menuItem, noteTools, shot, sleep, until } = tools;
   const { dir, disk, put, file } = noteTools('draw-choosing', debug, js);
-  const { starts, opened, line, said, stop, pressSaid } = askingTools(tools, debug, js, wc, dir);
+  const { starts, opened, line, said, stop, pressSaid, begin } = askingTools(tools, debug, js, wc, dir);
   const programs = process.env.KONAI_NOTE_DRAW_IN;
   const FAKE = path.join(__dirname, 'fakeDraw.cjs');
   const { make } = createPrograms(programs, process.env.KONAI_NOTE_NODE);
@@ -252,12 +252,18 @@ exports.choosingDraw = (tools) => async (debug, js, wc) => {
     ['other', other, NOT],
     ['in-folder', inside, ['開いているフォルダの中にあるプログラムは使いません。フォルダの外に置いた konai-draw を選んでください', '場所を選ぶ…']],
   ];
-  const [linkToOther, kd] = [path.join(programs, `konai-draw${end}`), path.join(programs, `kd${end}`)];
+  if (process.platform !== 'win32') {
+    const locked = await program('KonaiDraw.AppImage', 'new');
+    fs.chmodSync(locked, 0o644);
+    wrong.push(['not-executable', locked, ['このファイルには実行の許可がありません。ファイルのプロパティで実行を許可してから、もう一度選んでください', '場所を選ぶ…']]);
+  }
+  const [linkToOther, kd, linkInside] = [path.join(programs, `kg${end}`), path.join(programs, `kd${end}`), path.join(dir, `konai-draw${end}`)];
   const slow = await program('Konai-Draw 0.9.6', 'slow');
   let links = true;
   try {
     fs.symlinkSync(other, linkToOther, 'file');
     fs.symlinkSync(slow, kd, 'file');
+    fs.symlinkSync(slow, linkInside, 'file');
     wrong.push(['link', linkToOther, NOT]);
   } catch {
     // Windows without the right: the unit tests have it there on CI.
@@ -290,29 +296,150 @@ exports.choosingDraw = (tools) => async (debug, js, wc) => {
   check('draw:choosing:slow:open', await debug('drawOpen', A) === true, 'not opened');
   await expectSoon('draw:choosing:slow:once', async () => [await said(), opened()], [NOTHING, [A, A]], TRIES);
 
+  // A link in the opened folder would not be found later: the one that works stays.
+  if (links) {
+    byMenu(linkInside);
+    await expectSoon('draw:choosing:link-inside', async () => [(await said())[0], inSettings()], [wrong.find(([name]) => name === 'in-folder')[2][0], slow], TRIES);
+  }
+
   // --- The person stops, or goes on to another note: the first is none, the second still counts ---
-  const asked = () => starts('about').length;
-  const before = asked();
   process.env.FAKE_DRAW_GO = goFile();
-  fs.rmSync(goFile(), { force: true });
-  const third = await program('konai-draw third', 'waits');
-  byMenu(third);
-  await expectSoon('draw:choosing:stop:waiting', line, CHECKING, TRIES);
+  /** What `waits` gives no answer from here on, until the other. */
+  const hold = () => fs.rmSync(goFile(), { force: true });
+  const letGo = () => fs.writeFileSync(goFile(), '');
+  const asked = () => starts('about').length;
+  /** Chooses by the menu, and waits until the file is looked at. */
+  const looksAt = async (name, chosen) => {
+    byMenu(chosen);
+    await expectSoon(`draw:choosing:${name}:waiting`, line, CHECKING, TRIES);
+  };
+  const before = asked();
+  hold();
+  const third = await program('KonaiDraw third', 'waits');
+  await looksAt('stop', third);
+  // What waits for it goes with it.
+  const withIt = begin('drawOpen', A);
+  await sleep(300);
+  check('draw:choosing:stop:open-waits', !withIt.isOver && (await said())[0] === '', String(await said()));
   await stop();
+  check('draw:choosing:stop:open', await withIt.over === false, 'it was opened');
   await expectSoon('draw:choosing:stop', async () => [await line(), await said(), inSettings()], [null, NOTHING, slow]);
   await until(asked, (n) => n > before, TRIES);
-  byMenu(third);
-  await expectSoon('draw:choosing:goes-on:waiting', line, CHECKING, TRIES);
+  await looksAt('goes-on', third);
+  const leaving = begin('drawOpen', A);
   await debug('open', 'README.md');
-  fs.writeFileSync(goFile(), '');
-  await expectSoon('draw:choosing:goes-on', async () => [await file(), inSettings(), await line()], ['README.md', third, null], TRIES);
+  check('draw:choosing:goes-on:left', await leaving.over === false, 'it was opened');
+  await expectSoon('draw:choosing:goes-on:still', line, CHECKING);
+  let { length } = opened();
+  letGo();
+  await expectSoon('draw:choosing:goes-on', async () => [await file(), inSettings(), await line(), opened().length], ['README.md', third, null, length], TRIES);
+
+  // --- What is wanted while one is looked at waits for it, and goes on with it ---
+  const waits = async (name) => { hold(); return program(name, 'waits'); };
+  const opens = async (name, over, words = NOTHING) => {
+    check(`draw:choosing:${name}`, await over === true, 'not opened');
+    length++;
+    await expectSoon(`draw:choosing:${name}:once`, async () => [opened().length, await said(), await line()], [length, words, null], TRIES);
+  };
+  const fourth = await waits('konaidraw-4');
+  await looksAt('meanwhile', fourth);
+  const meanwhile = begin('drawOpen', A);
+  await sleep(300);
+  check('draw:choosing:meanwhile:waits', !meanwhile.isOver && String(await line()) === String(CHECKING), String([await said(), await line()]));
+  letGo();
+  await opens('meanwhile', meanwhile.over);
+  check('draw:choosing:meanwhile:kept', inSettings() === fourth, String(inSettings()));
+  // So does ready.
+  hold();
+  await looksAt('ready', third);
+  const isReady = begin('drawReady');
+  await sleep(300);
+  check('draw:choosing:ready:waits', !isReady.isOver, 'it did not wait');
+  letGo();
+  check('draw:choosing:ready', await isReady.over === true, 'not ready');
+  await expectSoon('draw:choosing:ready:kept', inSettings, third);
+  // It is none: that is still said when another one could open the drawing.
+  hold();
+  const lateMute = await make(path.join(programs, `konaidraw-late${end}`), `const waiting = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(goFile())})) clearInterval(waiting); }, 20);`);
+  await looksAt('refused', lateMute);
+  const refused = begin('drawOpen', A);
+  letGo();
+  await opens('refused', refused.over, NOT);
+  // With no other one, that is said, and not that there is none. The button there goes on with the drawing.
+  const real = { ...answers };
+  answers.openDrawing = async () => 'none';
+  hold();
+  await looksAt('refused:none', lateMute);
+  const refusedToo = begin('drawOpen', A);
+  letGo();
+  check('draw:choosing:refused:none', await refusedToo.over === false, 'it was opened');
+  await expectSoon('draw:choosing:refused:none:said', said, NOT);
+  Object.assign(answers, real);
+  takes(third);
+  await pressSaid();
+  length++;
+  await expectSoon('draw:choosing:refused:none:goes-on', async () => [opened().length, await said(), await line()], [length, NOTHING, null], TRIES);
+
+  // --- Chosen while konai-draw is to open a drawing: it is opened with the one that is there then ---
+  const slowToOpen = async () => { hold(); await program('KonaiDraw third', 'waits'); };
+  const quick = await program('konai-draw quick', 'new');
+  for (const chosen of [null, quick]) {
+    const name = `opening:${chosen === null ? 'cancelled' : 'chosen'}`;
+    // Another file at its place: it is asked anew.
+    await slowToOpen();
+    const pending = begin('drawOpen', A);
+    await expectSoon(`draw:choosing:${name}:waiting`, line, OPENING, TRIES);
+    byMenu(chosen);
+    if (chosen === null) {
+      await expectSoon(`draw:choosing:${name}:goes-on`, async () => [pending.isOver, await line()], [false, OPENING], TRIES);
+      letGo();
+    }
+    await opens(name, pending.over);
+    check(`draw:choosing:${name}:kept`, inSettings() === (chosen ?? third), String(inSettings()));
+  }
+
+  // --- Chosen again while one is looked at: that one counts until there is another ---
+  hold();
+  await looksAt('again', third);
+  byMenu(null);
+  await sleep(300);
+  check('draw:choosing:again:cancelled', String(await line()) === String(CHECKING), String(await line()));
+  byMenu(slow);
+  await expectSoon('draw:choosing:again', async () => [inSettings(), (await said())[0].startsWith('この konai-draw は起動に'), await line()], [slow, true, null], TRIES);
+  letGo();
+  await sleep(500);
+  check('draw:choosing:again:last-counts', inSettings() === slow, String(inSettings()));
+
+  // --- The settings cannot be written: it holds even so, and what was wanted goes on. The next time all is well ---
+  answers.openDrawing = async () => 'none';
+  await debug('drawOpen', A);
+  Object.assign(answers, real);
+  answers.chooseKonaiDraw = async () => ({ kind: 'ready', slow: true, isKept: false });
+  length = opened().length;
+  await pressSaid();
+  await expectSoon('draw:choosing:not-kept', async () => [opened().length, await said()],
+    [length + 1, ['設定を保存できませんでした。この konai-draw は起動に時間がかかるので、絵ができるまで毎回 10 秒ほどかかります。インストール版のほうが速く動きます', null]], TRIES);
+  answers.chooseKonaiDraw = async () => ({ kind: 'ready', slow: false, isKept: false });
+  byMenu(quick);
+  await expectSoon('draw:choosing:not-kept:quick', said, ['設定を保存できませんでした', null]);
+  // Anything else is no matter of the settings.
+  answers.chooseKonaiDraw = async () => { throw new Error('choosing on purpose'); };
+  byMenu(quick);
+  await expectSoon('draw:choosing:rejects', said, ['konai-draw を選べませんでした', '場所を選ぶ…']);
+  await logged('draw:choosing:rejects:logged', /choosing on purpose/);
+  answers.chooseKonaiDraw = async () => ({ kind: 'ready', slow: false, isKept: false });
+  byMenu(quick);
+  await expectSoon('draw:choosing:not-kept:again', said, ['設定を保存できませんでした', null]);
+  Object.assign(answers, real);
+  byMenu(quick);
+  await expectSoon('draw:choosing:kept', async () => [inSettings(), await said()], [quick, NOTHING], TRIES);
 
   // --- An old one makes pictures, and is kept; of a link, the link is kept ---
   const old = await program('konai-draw-0.9.5', 'old');
   byMenu(old);
   await expectSoon('draw:choosing:old', async () => [await said(), inSettings()], [OLD, old], TRIES);
   check('draw:choosing:old:open', await debug('drawOpen', A) === false, 'it was opened');
-  await expectSoon('draw:choosing:old:said', async () => [await said(), opened().length], [OLD, 2]);
+  await expectSoon('draw:choosing:old:said', async () => [await said(), opened().length], [OLD, length + 1]);
   if (links) {
     byMenu(kd);
     await expectSoon('draw:choosing:link', inSettings, kd, TRIES);

@@ -52,13 +52,13 @@ export type NewDrawing = { kind: 'made' | 'taken'; drawing: string | null; pictu
 export type DrawKind = 'ready' | 'old' | 'noAnswer' | 'none';
 /**
  * The same of a file that a person chose; none: it is not konai-draw. The rest was never started. installer: that of
- * konai-draw or of anything else. otherApp: by its name it is not konai-draw. inFolder: it is in the opened folder, and
- * nothing that is there is run.
+ * konai-draw or of anything else. otherApp: by its name it is not konai-draw. inFolder: it, or the link to it, is in the
+ * opened folder, and nothing that is there is run. notExecutable: the person has to allow first that it is run (Linux).
  */
-export type ChosenKind = DrawKind | 'installer' | 'otherApp' | 'inFolder';
+export type ChosenKind = DrawKind | 'installer' | 'otherApp' | 'inFolder' | 'notExecutable';
 
 /** opened: konai-draw was started with the drawing; see onNotOpened. stopped: by stopWaiting. */
-export type Opening = 'opened' | 'failed' | 'stopped' | DrawKind;
+export type Opening = 'opened' | 'failed' | 'stopped' | Exclude<DrawKind, 'ready'>;
 
 /**
  * root is the folder's absolute path in the OS's form, only to be shown; null when no folder is open. fullPathNeeded: the command line named something that cannot be
@@ -181,18 +181,22 @@ export interface KonaiNoteApi<OsFile> {
    * taken: there is a drawing or a picture of this name, in capitals or not, and nothing is made.
    */
   newDrawing(name: string): Promise<NewDrawing | WriteFailure>;
-  /** Opens a drawing (one of asset/konai/) in konai-draw. Rejects for anything else, and when it is not there. */
+  /**
+   * Opens a drawing (one of asset/konai/) in konai-draw. Rejects for anything else, and when it is not there. Asked again
+   * before this has answered: the same answer, and one start.
+   */
   openDrawing(drawing: string): Promise<Opening>;
-  /** konai-draw was started with a drawing by openDrawing, and ended with a failure within a minute. */
+  /** konai-draw was started with a drawing by openDrawing, for the last time, and ended with a failure within a minute. */
   onNotOpened(cb: () => void): void;
   /**
    * Asks the person where konai-draw is, and looks whether that is one: from then on (onLooking) it may take half a minute.
    * One that is ready or old goes into the settings, and the pictures that wait for one are made; else all stays. slow:
-   * each of its starts takes over five seconds. null: the person cancelled, or stopWaiting. Rejects when the settings could
-   * not be written; it holds even so.
+   * each of its starts takes over five seconds. isKept: it is in the settings; one that is ready or old, but could not be
+   * written there, holds until the app ends. null: the person cancelled, or stopWaiting, or they have chosen another file
+   * since: it may be called again while a file is looked at.
    */
-  chooseKonaiDraw(): Promise<{ kind: ChosenKind; slow: boolean } | null>;
-  /** The person has chosen a file: chooseKonaiDraw is looking at it now. */
+  chooseKonaiDraw(): Promise<{ kind: ChosenKind; slow: boolean; isKept: boolean } | null>;
+  /** The person has chosen a file: chooseKonaiDraw is looking at it now, and at none that was chosen before. */
   onLooking(cb: () => void): void;
   /** Ends the waiting for konaiDraw, openDrawing and chooseKonaiDraw: they answer at once, and start nothing any more. */
   stopWaiting(): Promise<void>;

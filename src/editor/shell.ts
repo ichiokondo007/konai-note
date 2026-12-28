@@ -30,7 +30,7 @@ export async function startShell(app: HTMLElement): Promise<void> {
   const turns = createTurns(frame.message);
   const goOn = createGoOn();
   const os = createOsRequests(frame.message);
-  const drawings = createDrawings(frame, () => right.note ?? right.pictures ?? right.file);
+  const drawings = createDrawings(frame, say, () => right.note ?? right.pictures ?? right.file);
   const right = createRightSide(frame, say, { turns, goOn, os, drawings }, {
     onShown: (path, keyboard) => folder.tree?.select(path, keyboard),
     onNewNote: () => void changes.newNote(),
