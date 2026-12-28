@@ -252,9 +252,16 @@ exports.askingName = (tools) => async (debug, js, wc) => {
   answers.openDrawing = async () => 'opened';
 
   // --- At the end of a long note, the drawing and the cursor are seen ---
+  // The cursor, not its line: that is higher, by how much is a matter of the font, and nothing is in what sticks out. When
+  // they are not seen, the numbers, so that a run on another computer tells what was where.
   const seen = () => js(`(() => {
-    const [area, img, p] = [document.querySelector('.note-scroll'), [...document.querySelectorAll('.content .ProseMirror img')].at(-1), [...document.querySelectorAll('.content .ProseMirror > p')].at(-1)].map((e) => e?.getBoundingClientRect());
-    return Boolean(img) && img.height > 20 && img.top >= area.top && img.bottom <= area.bottom && p.bottom <= area.bottom + 1;
+    const p = [...document.querySelectorAll('.content .ProseMirror > p')].at(-1);
+    const parts = { area: document.querySelector('.note-scroll'), img: [...document.querySelectorAll('.content .ProseMirror img')].at(-1), p, cursor: p?.querySelector('br') };
+    const [area, img, line, cursor] = Object.values(parts).map((e) => e?.getBoundingClientRect());
+    if (img && img.height > 20 && img.top >= area.top && img.bottom <= area.bottom && cursor && cursor.height > 0 && cursor.top >= img.bottom && cursor.bottom <= area.bottom) return true;
+    const { scrollTop, scrollHeight, clientHeight } = parts.area;
+    const at = (rect) => rect ? [rect.top, rect.bottom].map((y) => y.toFixed(1)).join('–') : 'none';
+    return ['area ' + at(area), 'img ' + at(img), 'p ' + at(line), 'cursor ' + at(cursor), 'scroll ' + [scrollTop, clientHeight, scrollHeight].join('/')].join(', ');
   })()`);
   await boxIn('long.md');
   await name('下');
